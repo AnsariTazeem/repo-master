@@ -3,7 +3,10 @@ import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 
 const clientRoot = resolve(import.meta.dirname, '../client');
-const app = createApp(existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined);
+const app = createApp({
+  clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
+  gitRoot: resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git'),
+});
 
 try {
   const address = await app.listen({
