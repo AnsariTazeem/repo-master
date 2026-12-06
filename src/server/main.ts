@@ -1,0 +1,17 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createApp } from './app.ts';
+
+const clientRoot = resolve(import.meta.dirname, '../client');
+const app = createApp(existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined);
+
+try {
+  const address = await app.listen({
+    host: process.env.HOST ?? '127.0.0.1',
+    port: Number(process.env.PORT ?? 3001),
+  });
+  process.stdout.write(`Repo Master listening at ${address}\n`);
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+}
