@@ -1,0 +1,62 @@
+import { deepStrictEqual, strictEqual } from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildFileGraph } from '../src/client/file-graph.ts';
+
+const summary = (graph: ReturnType<typeof buildFileGraph>) =>
+  graph.nodes
+    .map(({ id, label, parent, status, column, row }) => ({ id, label, parent, status, column, row }))
+    .sort((left, right) => left.row - right.row || left.column - right.column);
+
+test('groups the Rocket.Chat #40991 inventory by directory and keeps every file status', () => {
+  const graph = buildFileGraph('Rocket.Chat', [
+    { status: 'A', path: '.changeset/short-mice-cover.md' },
+    { status: 'M', path: 'apps/meteor/client/views/room/hooks/useOpenRoom.ts' },
+    { status: 'M', path: 'apps/meteor/client/views/room/providers/RoomProvider.tsx' },
+  ]);
+
+  deepStrictEqual(summary(graph), [
+    { id: 'directory:', label: 'Rocket.Chat', parent: undefined, status: undefined, column: 0, row: 0 },
+    { id: 'directory:.changeset', label: '.changeset', parent: 'directory:', status: undefined, column: 1, row: 1 },
+    { id: 'file:.changeset/short-mice-cover.md', label: 'short-mice-cover.md', parent: 'directory:.changeset', status: 'A', column: 2, row: 2 },
+    { id: 'directory:apps/meteor/client/views/room', label: 'apps/meteor/client/views/room', parent: 'directory:', status: undefined, column: 1, row: 3 },
+    { id: 'directory:apps/meteor/client/views/room/hooks', label: 'hooks', parent: 'directory:apps/meteor/client/views/room', status: undefined, column: 2, row: 4 },
+    { id: 'file:apps/meteor/client/views/room/hooks/useOpenRoom.ts', label: 'useOpenRoom.ts', parent: 'directory:apps/meteor/client/views/room/hooks', status: 'M', column: 3, row: 5 },
+    { id: 'directory:apps/meteor/client/views/room/providers', label: 'providers', parent: 'directory:apps/meteor/client/views/room', status: undefined, column: 2, row: 6 },
+    { id: 'file:apps/meteor/client/views/room/providers/RoomProvider.tsx', label: 'RoomProvider.tsx', parent: 'directory:apps/meteor/client/views/room/providers', status: 'M', column: 3, row: 7 },
+  ]);
+  strictEqual(graph.edges.length, graph.nodes.length - 1);
+  deepStrictEqual(graph.counts, { A: 1, D: 0, M: 2, T: 0 });
+  strictEqual(graph.rows, 8);
+  strictEqual(graph.columns, 4);
+});
+
+test('derives only containment edges and handles root files and type changes', () => {
+  const graph = buildFileGraph('widgets', [
+    { status: 'D', path: 'docs' },
+    { status: 'A', path: 'docs/index.md' },
+    { status: 'T', path: 'README.md' },
+  ]);
+  const ids = new Set(graph.nodes.map((node) => node.id));
+
+  strictEqual(ids.size, graph.nodes.length);
+  for (const edge of graph.edges) {
+    strictEqual(ids.has(edge.from) && ids.has(edge.to), true);
+    strictEqual(graph.nodes.find((node) => node.id === edge.to)?.parent, edge.from);
+  }
+  deepStrictEqual(
+    graph.nodes.filter((node) => node.kind === 'file').map(({ path, status, parent }) => ({ path, status, parent })),
+    [
+      { path: 'docs/index.md', status: 'A', parent: 'directory:docs' },
+      { path: 'README.md', status: 'T', parent: 'directory:' },
+      { path: 'docs', status: 'D', parent: 'directory:' },
+    ],
+  );
+  deepStrictEqual(graph.counts, { A: 1, D: 1, M: 0, T: 1 });
+});
+
+test('returns a lone root for an empty inventory', () => {
+  const graph = buildFileGraph('widgets', []);
+  deepStrictEqual(graph.nodes, [{ id: 'directory:', kind: 'root', path: '', label: 'widgets', parent: undefined, column: 0, row: 0 }]);
+  deepStrictEqual(graph.edges, []);
+  strictEqual(graph.rows, 1);
+});
