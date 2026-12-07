@@ -1,4 +1,5 @@
 import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
 import fastify from 'fastify';
 import {
   defaultCatalog,
@@ -9,7 +10,8 @@ import {
   type CatalogSource,
   type RepositoryRecord,
 } from './merges/catalog.ts';
-import { readMergeInventory } from './merges/inventory.ts';
+import { readFilePatch } from './git/file-patch.ts';
+import { localRepositoryPath, readMergeInventory } from './merges/inventory.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -19,6 +21,8 @@ export interface AppOptions {
   catalog?: RepositoryRecord[];
   /** Persistent source of repositories and merges. */
   store?: CatalogSource;
+  /** Largest patch, in bytes, returned for one file. */
+  patchLimit?: number;
 }
 
 interface RepositoryParams {
@@ -26,7 +30,7 @@ interface RepositoryParams {
   name: string;
 }
 
-export function createApp({ clientRoot, gitRoot, catalog = defaultCatalog, store }: AppOptions = {}) {
+export function createApp({ clientRoot, gitRoot, catalog = defaultCatalog, store, patchLimit }: AppOptions = {}) {
   const app = fastify();
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
@@ -63,6 +67,37 @@ export function createApp({ clientRoot, gitRoot, catalog = defaultCatalog, store
       if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
 
       return readMergeInventory(gitRoot, repository, merge);
+    },
+  );
+
+  app.get<{ Params: RepositoryParams & { number: string }; Querystring: { path?: string } }>(
+    '/api/repositories/:owner/:name/merges/:number/files',
+    async (request, reply) => {
+      const repository = lookup(request.params);
+      const merge = /^[1-9]\d*$/.test(request.params.number)
+        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
+        : undefined;
+      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const { path } = request.query;
+      if (typeof path !== 'string' || !path) return reply.code(400).send({ error: 'A path is required' });
+
+      const base = {
+        repository: repositoryId(repository),
+        merge: merge.number,
+        comparison: { before: merge.before, landed: merge.landed },
+        path,
+      };
+      const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
+      if (!repositoryPath || !existsSync(repositoryPath)) {
+        return {
+          ...base,
+          state: 'unavailable',
+          reason: `No local Git data is available for ${base.repository}.`,
+        };
+      }
+      const patch = await readFilePatch(repositoryPath, merge.before, merge.landed, path, { maxBytes: patchLimit });
+      if (patch.state === 'not-changed') return reply.code(404).send({ error: 'Path is not changed by this merge' });
+      return { ...base, ...patch };
     },
   );
 
