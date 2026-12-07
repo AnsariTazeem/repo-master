@@ -19,6 +19,7 @@ import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
 import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
+import { retrievalLimits, retrieveEvidence } from './retrieval/retrieve.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -174,6 +175,32 @@ export function createApp({
         depth: depth === undefined ? undefined : Number(depth),
         endpoint,
       });
+    },
+  );
+
+  app.post<{ Body: { repository?: unknown; merge?: unknown; question?: unknown; limit?: unknown } | null }>(
+    '/api/retrieve',
+    async (request, reply) => {
+      const body = request.body && typeof request.body === 'object' ? request.body : {};
+      const { repository: name, merge: number, question, limit = retrievalLimits.defaultLimit } = body;
+      const parts = typeof name === 'string' ? name.split('/') : [];
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        return reply.code(400).send({ error: 'The repository must be given as owner/name' });
+      }
+      if (typeof question !== 'string' || !question.trim() || question.length > retrievalLimits.maxQuestionLength) {
+        return reply.code(400).send({ error: `The question must be 1 to ${retrievalLimits.maxQuestionLength} characters` });
+      }
+      if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > retrievalLimits.maxLimit) {
+        return reply.code(400).send({ error: `The limit must be a whole number from 1 to ${retrievalLimits.maxLimit}` });
+      }
+      if (number !== undefined && (typeof number !== 'number' || !Number.isInteger(number) || number < 1)) {
+        return reply.code(400).send({ error: 'The merge must be a positive PR number' });
+      }
+      const repository = lookup({ owner: parts[0], name: parts[1] });
+      if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+      const merge = number === undefined ? undefined : repository.merges.find((candidate) => candidate.number === number);
+      if (number !== undefined && !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph });
     },
   );
 

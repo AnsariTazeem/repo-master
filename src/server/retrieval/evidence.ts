@@ -13,7 +13,7 @@ export type EvidenceKind = 'hunk' | 'symbol' | 'neighbor' | 'test';
 
 /** A bounded source excerpt pinned to one revision of one repository. */
 export interface EvidenceItem {
-  /** Stable for the same repository, revision, path and line range. */
+  /** Stable for the same merge, repository, revision, path and line range. */
   id: string;
   /** Why the excerpt was collected first; `roles` lists every reason. */
   kind: EvidenceKind;
@@ -130,7 +130,7 @@ class Collector {
       return;
     }
     this.byKey.set(key, {
-      id: `ev_${createHash('sha256').update(key).digest('hex').slice(0, 16)}`,
+      id: `ev_${createHash('sha256').update(`${this.merge}|${key}`).digest('hex').slice(0, 16)}`,
       kind,
       roles: [kind],
       repository: this.repository,
