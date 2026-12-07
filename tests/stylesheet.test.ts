@@ -12,3 +12,13 @@ test("client stylesheet has balanced braces", () => {
   }
   assert.equal(depth, 0, "unclosed rule in stylesheet");
 });
+
+const stylesheet = () =>
+  readFileSync(new URL("../src/client/style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+test("header wraps and the add-repository panel fits narrow screens", () => {
+  const css = stylesheet();
+  assert.match(css, /header\s*\{[^}]*flex-wrap:\s*wrap/);
+  const narrow = css.slice(css.indexOf("@media (max-width: 899px)"));
+  assert.match(narrow, /\.add-repository-panel\s*\{[^}]*width:\s*auto/);
+});
