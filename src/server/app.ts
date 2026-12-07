@@ -11,6 +11,7 @@ import {
   type RepositoryRecord,
 } from './merges/catalog.ts';
 import { readFilePatch } from './git/file-patch.ts';
+import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
 import { localRepositoryPath, readMergeInventory } from './merges/inventory.ts';
 
 export interface AppOptions {
@@ -100,6 +101,40 @@ export function createApp({ clientRoot, gitRoot, catalog = defaultCatalog, store
       return { ...base, ...patch };
     },
   );
+
+  app.get<{
+    Params: RepositoryParams;
+    Querystring: { revision?: string; path?: string; start?: string; end?: string };
+  }>('/api/repositories/:owner/:name/source', async (request, reply) => {
+    const repository = lookup(request.params);
+    if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+    const { revision, path, start, end } = request.query;
+    if (typeof revision !== 'string' || typeof path !== 'string' || !isTreePath(path)) {
+      return reply.code(400).send({ error: 'A revision and a path inside the tree are required' });
+    }
+    const range = parseRange(start, end);
+    if (!range) {
+      return reply.code(400).send({ error: `Give start and end lines, at most ${maxSourceLines} lines apart` });
+    }
+    const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
+    if (!repositoryPath || !existsSync(repositoryPath)) {
+      return reply.code(503).send({ error: `No local Git data is available for ${repositoryId(repository)}.` });
+    }
+
+    const result = await readSourceRange(repositoryPath, revision, path, range.start, range.end);
+    if (result.state === 'ok') {
+      return {
+        repository: repositoryId(repository),
+        revision,
+        path,
+        start: range.start,
+        totalLines: result.totalLines,
+        lines: result.lines,
+      };
+    }
+    const code = { invalid: 400, 'not-found': 404, binary: 422, 'too-large': 413 }[result.state];
+    return reply.code(code).send({ error: result.error });
+  });
 
   if (clientRoot) app.register(fastifyStatic, { root: clientRoot });
 
