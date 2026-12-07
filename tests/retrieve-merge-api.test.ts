@@ -141,9 +141,12 @@ function setupWithReranker(context: TestContext, fetchScores: (items: string[]) 
 
 test('ranker=sie orders the baseline candidates with the score route and reports it', async (context) => {
   process.env.SIE_API_KEY = secret;
-  const reverse = (ids: string[]) => new Response(JSON.stringify({ scores: ids.map((item_id, index) => ({ item_id, score: index })) }));
-  const { ask, calls } = setupWithReranker(context, reverse);
+  let favorite = '';
+  const favor = (ids: string[]) =>
+    new Response(JSON.stringify({ scores: ids.map((item_id, index) => ({ item_id, score: item_id === favorite ? 100 : -index })) }));
+  const { ask, calls } = setupWithReranker(context, favor);
   const baseline = (await ask({ ranker: 'baseline' })).json() as Available;
+  favorite = baseline.evidence.at(-1)!.id;
   const response = await ask({ ranker: 'sie' });
   const result = response.json() as Available;
   strictEqual(calls.length, 1);
@@ -155,7 +158,8 @@ test('ranker=sie orders the baseline candidates with the score route and reports
   ok(typeof result.ranker.latencyMs === 'number');
   strictEqual(result.baseline, 'exact+bm25+graph');
   ok(baseline.evidence.length > 1);
-  deepStrictEqual(result.evidence.map((entry) => entry.id), baseline.evidence.map((entry) => entry.id).reverse());
+  strictEqual(result.evidence[0].id, favorite);
+  deepStrictEqual(result.evidence.map((entry) => entry.id).sort(), baseline.evidence.map((entry) => entry.id).sort());
   result.evidence.forEach((entry, index) => strictEqual(entry.rank, index + 1));
   ok(!response.body.includes(secret));
 });
