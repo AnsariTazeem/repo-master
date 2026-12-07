@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createGraphStore, graphMigration, type GraphStore } from '../graph/graph-store.ts';
+import { createGraphStore, graphMigration, type GraphStore, type PublishInput } from '../graph/graph-store.ts';
 import {
   defaultCatalog,
   type CatalogSource,
   type ImportStatus,
+  type IndexStatus,
   type MergeBasis,
+  type MergeIndex,
   type MergeRecord,
   type RepositoryRecord,
 } from '../merges/catalog.ts';
@@ -69,6 +71,12 @@ const migrations = [
    );
    CREATE INDEX import_jobs_due ON import_jobs (status, run_after);`,
   graphMigration,
+  `ALTER TABLE import_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'import';
+   ALTER TABLE import_jobs ADD COLUMN merge_number INTEGER;
+   ALTER TABLE import_jobs ADD COLUMN outcome TEXT;
+   ALTER TABLE import_jobs ADD COLUMN progress_done INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE import_jobs ADD COLUMN progress_total INTEGER NOT NULL DEFAULT 0;
+   CREATE INDEX import_jobs_merge ON import_jobs (repository_id, kind, merge_number);`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -97,6 +105,25 @@ export interface ImportJob {
   token: string;
 }
 
+/** A claimed indexing job for one merge. Every later write must present its attempt token. */
+export interface IndexJob {
+  id: number;
+  repositoryId: number;
+  owner: string;
+  name: string;
+  number: number;
+  before: string;
+  landed: string;
+  attempt: number;
+  maxAttempts: number;
+  token: string;
+}
+
+type JobLease = Pick<ImportJob, 'id' | 'token'>;
+
+export const defaultIndexAttempts = 3;
+const indexStalled = 'Indexing stopped responding too many times.';
+
 export interface JobState {
   status: 'queued' | 'running' | 'done' | 'failed';
   attempts: number;
@@ -111,10 +138,18 @@ export interface Store extends CatalogSource {
   enqueueImport(request: ImportRequest, now: number): { repositoryId: number; jobId: number; created: boolean };
   /** Leases the next due job; a job whose lease expired is taken over with a new token. */
   claimJob(now: number, leaseMs: number): ImportJob | undefined;
-  extendLease(job: ImportJob, now: number, leaseMs: number): boolean;
-  completeJob(job: ImportJob): boolean;
-  retryJob(job: ImportJob, reason: string, runAfter: number): boolean;
-  failJob(job: ImportJob, reason: string): boolean;
+  extendLease(job: JobLease, now: number, leaseMs: number): boolean;
+  completeJob(job: JobLease): boolean;
+  retryJob(job: JobLease, reason: string, runAfter: number): boolean;
+  failJob(job: JobLease, reason: string): boolean;
+  /** Queues indexing for an imported merge unless a job for it is pending or finished. */
+  enqueueIndex(repositoryId: number, number: number, now: number, maxAttempts?: number): { jobId: number; created: boolean };
+  /** Leases the next due indexing job; an expired lease is taken over with a new token. */
+  claimIndexJob(now: number, leaseMs: number): IndexJob | undefined;
+  /** Records how far the claimed job has come; false when the attempt was superseded. */
+  setIndexProgress(job: JobLease, done: number, total: number): boolean;
+  /** Publishes the snapshots and finishes the job in one transaction; nothing is written when the attempt was superseded. */
+  publishIndex(job: JobLease, snapshots: PublishInput[], outcome: 'indexed' | 'partial'): boolean;
   jobState(jobId: number): JobState | undefined;
   setRepositoryStatus(repositoryId: number, status: ImportStatus, reason?: string): void;
   mergeStatuses(repositoryId: number): Map<number, ImportStatus>;
@@ -129,12 +164,32 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   migrate(db);
   seedCatalog(db, seed);
 
+  const graph = createGraphStore(db);
   const selectRepositories = db.prepare(
     'SELECT id, owner, name, default_branch, branch, status, failure_reason FROM repositories ORDER BY owner, name',
   );
   const selectMerges = db.prepare(
     'SELECT number, url, before, landed, basis, merged_at, status, reason, label FROM merges WHERE repository_id = ? ORDER BY number',
   );
+
+  const selectIndexJobs = db.prepare(
+    `SELECT merge_number, status, outcome, failure_reason, progress_done, progress_total
+     FROM import_jobs WHERE repository_id = ? AND kind = 'index' ORDER BY id`,
+  );
+  const indexOf = (row: Record<string, unknown>): MergeIndex => {
+    const progress = { done: Number(row.progress_done), total: Number(row.progress_total) };
+    const reason = row.failure_reason ? String(row.failure_reason) : undefined;
+    switch (row.status) {
+      case 'running':
+        return { status: 'indexing', progress };
+      case 'done':
+        return { status: (row.outcome === 'partial' ? 'partial' : 'indexed') as IndexStatus, ...(reason ? { reason } : {}) };
+      case 'failed':
+        return { status: 'failed', ...(reason ? { reason } : {}) };
+      default:
+        return { status: 'inventory-ready' };
+    }
+  };
 
   const transaction = <T>(work: () => T): T => {
     db.exec('BEGIN IMMEDIATE');
@@ -158,10 +213,15 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     maxAttempts: Number(row.max_attempts),
     token,
   });
+  const withIndex = (repositoryId: number, merges: Record<string, unknown>[]) => {
+    const latest = new Map<number, MergeIndex>();
+    for (const job of selectIndexJobs.all(repositoryId)) latest.set(Number(job.merge_number), indexOf(job));
+    return merges.map((merge) => [merge, latest.get(Number(merge.number))] as const);
+  };
   const owned = "id = ? AND status = 'running' AND attempt_token = ?";
 
   return {
-    graph: createGraphStore(db),
+    graph,
     repositories: () =>
       selectRepositories.all().map((row) => ({
         owner: String(row.owner),
@@ -170,7 +230,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         status: String(row.status),
         ...(row.branch ? { branch: String(row.branch) } : {}),
         ...(row.failure_reason ? { failureReason: String(row.failure_reason) } : {}),
-        merges: selectMerges.all(row.id as number).map((merge) => ({
+        merges: withIndex(row.id as number, selectMerges.all(row.id as number)).map(([merge, index]) => ({
           number: Number(merge.number),
           url: String(merge.url),
           before: String(merge.before),
@@ -180,6 +240,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           status: merge.status as ImportStatus,
           ...(merge.reason ? { reason: String(merge.reason) } : {}),
           ...(merge.label ? { label: String(merge.label) } : {}),
+          ...(index ? { index } : {}),
         })),
       })),
     close: () => db.close(),
@@ -195,7 +256,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ?').get(request.owner, request.name)?.id,
         );
         const pending = db
-          .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND status IN ('queued', 'running') ORDER BY id LIMIT 1")
+          .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'import' AND status IN ('queued', 'running') ORDER BY id LIMIT 1")
           .get(repositoryId);
         if (pending) return { repositoryId, jobId: Number(pending.id), created: false };
         db.prepare("UPDATE repositories SET status = 'queued', failure_reason = NULL WHERE id = ?").run(repositoryId);
@@ -212,7 +273,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       transaction(() => {
         const exhausted = db
           .prepare(
-            "SELECT id, repository_id FROM import_jobs WHERE status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts",
+            "SELECT id, repository_id FROM import_jobs WHERE kind = 'import' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts",
           )
           .all(now);
         for (const row of exhausted) {
@@ -223,7 +284,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         const row = db
           .prepare(
             `SELECT j.*, r.owner, r.name FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
-             WHERE (j.status = 'queued' AND j.run_after <= ?) OR (j.status = 'running' AND j.lease_expires_at <= ?)
+             WHERE j.kind = 'import' AND ((j.status = 'queued' AND j.run_after <= ?) OR (j.status = 'running' AND j.lease_expires_at <= ?))
              ORDER BY j.run_after, j.id LIMIT 1`,
           )
           .get(now, now);
@@ -256,6 +317,73 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       db
         .prepare(`UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL WHERE ${owned}`)
         .run(reason, job.id, job.token).changes > 0,
+
+    enqueueIndex: (repositoryId, number, now, maxAttempts = defaultIndexAttempts) =>
+      transaction(() => {
+        const known = db
+          .prepare(
+            `SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'index' AND merge_number = ?
+             AND status IN ('queued', 'running', 'done') ORDER BY id LIMIT 1`,
+          )
+          .get(repositoryId, number);
+        if (known) return { jobId: Number(known.id), created: false };
+        const inserted = db
+          .prepare(
+            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
+             VALUES (?, '', 0, 'queued', ?, ?, 'index', ?)`,
+          )
+          .run(repositoryId, maxAttempts, now, number);
+        return { jobId: Number(inserted.lastInsertRowid), created: true };
+      }),
+
+    claimIndexJob: (now, leaseMs) =>
+      transaction(() => {
+        db.prepare(
+          `UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL
+           WHERE kind = 'index' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts`,
+        ).run(indexStalled, now);
+        const row = db
+          .prepare(
+            `SELECT j.*, r.owner, r.name, m.before, m.landed FROM import_jobs j
+             JOIN repositories r ON r.id = j.repository_id
+             JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number
+             WHERE j.kind = 'index' AND ((j.status = 'queued' AND j.run_after <= ?) OR (j.status = 'running' AND j.lease_expires_at <= ?))
+             ORDER BY j.run_after, j.id LIMIT 1`,
+          )
+          .get(now, now);
+        if (!row) return undefined;
+        const token = randomUUID();
+        db.prepare(
+          "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, progress_done = 0, progress_total = 0 WHERE id = ?",
+        ).run(token, now + leaseMs, row.id as number);
+        return {
+          id: Number(row.id),
+          repositoryId: Number(row.repository_id),
+          owner: String(row.owner),
+          name: String(row.name),
+          number: Number(row.merge_number),
+          before: String(row.before),
+          landed: String(row.landed),
+          attempt: Number(row.attempts) + 1,
+          maxAttempts: Number(row.max_attempts),
+          token,
+        };
+      }),
+
+    setIndexProgress: (job, done, total) =>
+      db.prepare(`UPDATE import_jobs SET progress_done = ?, progress_total = ? WHERE ${owned}`).run(done, total, job.id, job.token).changes > 0,
+
+    publishIndex: (job, snapshots, outcome) =>
+      transaction(() => {
+        const current = db.prepare(`SELECT id FROM import_jobs WHERE ${owned}`).get(job.id, job.token);
+        if (!current) return false;
+        for (const snapshot of snapshots) graph.publishSnapshot(snapshot);
+        db.prepare(
+          `UPDATE import_jobs SET status = 'done', outcome = ?, failure_reason = NULL, progress_done = progress_total,
+           attempt_token = NULL, lease_expires_at = NULL WHERE id = ?`,
+        ).run(outcome, job.id);
+        return true;
+      }),
 
     jobState: (jobId) => {
       const row = db.prepare('SELECT status, attempts, failure_reason FROM import_jobs WHERE id = ?').get(jobId);

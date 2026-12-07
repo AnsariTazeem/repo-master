@@ -195,11 +195,13 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
 
     publishSnapshot(input) {
       const key = { repository: input.repository, commit: input.commit, indexerVersion: input.indexerVersion ?? indexerVersion };
-      db.exec('BEGIN IMMEDIATE');
+      // Inside a caller's transaction the snapshot commits or rolls back with it.
+      const own = !db.isTransaction;
+      if (own) db.exec('BEGIN IMMEDIATE');
       try {
         const existing = findSnapshot(key);
         if (existing) {
-          db.exec('COMMIT');
+          if (own) db.exec('COMMIT');
           return { snapshot: existing, created: false };
         }
         const { lastInsertRowid } = insertSnapshot.run(
@@ -216,10 +218,10 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
           insertGap.run(snapshotId, gap.kind, gap.path, gap.specifier ?? null, ...spanValues(gap.span), gap.detail);
         }
         const snapshot = findSnapshot(key)!;
-        db.exec('COMMIT');
+        if (own) db.exec('COMMIT');
         return { snapshot, created: true };
       } catch (error) {
-        db.exec('ROLLBACK');
+        if (own) db.exec('ROLLBACK');
         throw error;
       }
     },
