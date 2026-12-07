@@ -1,9 +1,4 @@
-import { commitPattern, requireCommit, runGit } from './run-git.ts';
-
-async function readGit(repository: string, args: string[]): Promise<string> {
-  const stdout = await runGit(repository, args);
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout);
-}
+import { commitPattern, decode, requireCommit, runGit } from './run-git.ts';
 
 export interface ChangedPath {
   status: 'A' | 'D' | 'M' | 'T';
@@ -18,10 +13,10 @@ export async function inspectLandedChanges(repository: string, before: string, l
   await requireCommit(repository, before);
   await requireCommit(repository, landed);
 
-  const diff = await readGit(repository, [
+  const diff = decode(await runGit(repository, [
     'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none',
     '--name-status', '-z', before, landed, '--',
-  ]);
+  ]));
   const files: ChangedPath[] = [];
 
   if (diff) {
