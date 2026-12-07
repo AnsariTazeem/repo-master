@@ -23,13 +23,9 @@ export interface GithubRepository {
 export interface MergedPull {
   number: number;
   mergedAt: string;
-  /** SHA of the merge commit, when present in the provider response. */
+  /** Merge commit reported by the pull list, when present. */
   mergeCommitSha?: string;
-  /** Number of commits on the branch. */
-  commits?: number;
-  /** SHA of the base commit at the time of merge. */
   baseSha?: string;
-  /** SHA of the head commit on the branch. */
   headSha?: string;
 }
 
@@ -122,8 +118,9 @@ export function createGithubClient({
     const limited =
       response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0');
     if (limited) {
-      const resetHeader = response.headers.get('x-ratelimit-reset');
-      const resetAt = resetHeader ? Number(resetHeader) : undefined;
+      const reset = Number(response.headers.get('x-ratelimit-reset'));
+      const wait = Number(response.headers.get('retry-after'));
+      const resetAt = reset > 0 ? reset : wait > 0 ? Math.ceil(Date.now() / 1000) + wait : undefined;
       throw new GithubError('The GitHub API rate limit was reached.', 429, true, resetAt);
     }
     if (response.status === 404) throw new GithubError('Not found on GitHub. The repository must be public.', 404, false);
@@ -158,13 +155,14 @@ export function createGithubClient({
         for (const item of body) {
           const pull = object(item);
           if (typeof pull.merged_at !== 'string' || !Number.isSafeInteger(pull.number)) continue;
-          const mergeCommitSha = typeof pull.merge_commit_sha === 'string' && sha.test(pull.merge_commit_sha) ? pull.merge_commit_sha : undefined;
-          const commits = Number.isSafeInteger(pull.commits) ? (pull.commits as number) : undefined;
-          const baseObj = pull.base && typeof pull.base === 'object' ? pull.base as Record<string, unknown> : undefined;
-          const baseSha = baseObj && typeof baseObj.sha === 'string' && sha.test(baseObj.sha) ? baseObj.sha : undefined;
-          const headObj = pull.head && typeof pull.head === 'object' ? pull.head as Record<string, unknown> : undefined;
-          const headSha = headObj && typeof headObj.sha === 'string' && sha.test(headObj.sha) ? headObj.sha : undefined;
-          found.push({ number: pull.number as number, mergedAt: pull.merged_at, mergeCommitSha, commits, baseSha, headSha });
+          const shaOf = (value: unknown) => (typeof value === 'string' && sha.test(value) ? value : undefined);
+          found.push({
+            number: pull.number as number,
+            mergedAt: pull.merged_at,
+            mergeCommitSha: shaOf(pull.merge_commit_sha),
+            baseSha: shaOf(object(pull.base ?? {}).sha),
+            headSha: shaOf(object(pull.head ?? {}).sha),
+          });
         }
         if (body.length < 100) break;
       }

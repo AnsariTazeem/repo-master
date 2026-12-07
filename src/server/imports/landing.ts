@@ -1,7 +1,7 @@
 import { fetchCommits, firstParentChain } from '../git/fetch.ts';
 import { inspectLandedChanges } from '../git/landed-changes.ts';
 import type { MergeBasis } from '../merges/catalog.ts';
-import type { GithubClient, PullDetail } from './github.ts';
+import type { GithubClient, MergedPull, PullDetail } from './github.ts';
 
 /** A failure while importing one merged pull request. */
 export class ImportFailure extends Error {
@@ -40,7 +40,10 @@ const refs = (number: number) => ({
   landed: `refs/imports/pull-${number}/landed`,
 });
 
-async function pin(context: LandingContext, pull: PullDetail, before: string, landed: string, depth: number) {
+/** A pull request as listed; fields the list lacks are read from the pull request itself only when needed. */
+export type ListedPull = MergedPull & Partial<Pick<PullDetail, 'commits' | 'mergeCommit'>>;
+
+async function pin(context: LandingContext, pull: { number: number }, before: string, landed: string, depth: number) {
   try {
     const names = refs(pull.number);
     await fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: names.landed }, { revision: before, ref: names.before }], depth);
@@ -57,9 +60,14 @@ const sameSubjects = (a: string[], b: string[]) => a.length === b.length && a.ev
  * A merge commit compares against its first parent, a squash or single commit against its parent, and a
  * rebased sequence against the parent of its first commit. Otherwise the submitted patch is used and labelled.
  */
-export async function resolveLanding(context: LandingContext, pull: PullDetail): Promise<ResolvedLanding> {
+export async function resolveLanding(context: LandingContext, listed: ListedPull | PullDetail): Promise<ResolvedLanding> {
   const { github, owner, name } = context;
-  const landed = pull.mergeCommit;
+  const listedMerge = 'mergeCommitSha' in listed ? listed.mergeCommitSha : undefined;
+  let detail: PullDetail | undefined = 'url' in listed ? listed : undefined;
+  const load = async () => (detail ??= await github.pull(owner, name, listed.number));
+  const pull = { number: listed.number };
+
+  const landed = listedMerge ?? ('mergeCommit' in listed ? listed.mergeCommit : undefined) ?? (await load()).mergeCommit;
   const proven = (before: string, basis: MergeBasis): ResolvedLanding => ({ before, landed: landed!, basis, status: 'ready' });
 
   if (landed) {
@@ -70,12 +78,13 @@ export async function resolveLanding(context: LandingContext, pull: PullDetail):
     }
     if (commit.parents.length === 1) {
       const [parent] = commit.parents;
-      if (pull.commits <= 1) {
+      const commits = (await load()).commits;
+      if (commits <= 1) {
         await pin(context, pull, parent, landed, 1);
         return proven(parent, 'squash');
       }
-      if (pull.commits <= maxRebaseCommits) {
-        const count = pull.commits;
+      if (commits <= maxRebaseCommits) {
+        const count = commits;
         try {
           await fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1);
         } catch {
@@ -96,6 +105,8 @@ export async function resolveLanding(context: LandingContext, pull: PullDetail):
     }
   }
 
-  await pin(context, pull, pull.baseSha, pull.headSha, 1);
-  return { before: pull.baseSha, landed: pull.headSha, basis: 'submitted-patch', status: 'partial', label: submittedPatchLabel };
+  const baseSha = listed.baseSha ?? (await load()).baseSha;
+  const headSha = listed.headSha ?? (await load()).headSha;
+  await pin(context, pull, baseSha, headSha, 1);
+  return { before: baseSha, landed: headSha, basis: 'submitted-patch', status: 'partial', label: submittedPatchLabel };
 }
