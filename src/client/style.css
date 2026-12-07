@@ -46,21 +46,183 @@ select {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(12rem, 16rem) minmax(16rem, 1fr) minmax(22rem, 34rem);
-  min-height: calc(100vh - 3.25rem);
+  grid-template-columns: minmax(13rem, 16rem) minmax(0, 1fr) minmax(14rem, 18rem);
+  height: calc(100vh - 3.25rem);
+  min-height: 24rem;
+}
+
+.left-panel,
+.chat {
+  overflow: auto;
+}
+
+.left-panel {
+  border-right: 1px solid #2b2b31;
+}
+
+.chat {
+  border-left: 1px solid #2b2b31;
+}
+
+.center {
+  display: grid;
+  grid-template-rows: minmax(10rem, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.center.dock-open {
+  grid-template-rows: minmax(10rem, 1fr) minmax(0, 50%);
+}
+
+.map-area {
+  min-height: 0;
+  overflow: auto;
+}
+
+.dock {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid #2b2b31;
+  overflow: auto;
+}
+
+.dock:not(.is-open) .tab-panel {
+  display: none;
+}
+
+.dock-toggle {
+  align-self: flex-end;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: inherit;
+  background: #1a1a1f;
+  border: 1px solid #3a3a42;
+  border-radius: 4px;
+  padding: 0.125rem 0.5rem;
+  cursor: pointer;
+}
+
+.dock-tabs {
+  display: contents;
+}
+
+input[type='search'],
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: #1a1a1f;
+  border: 1px solid #3a3a42;
+  border-radius: 4px;
+  padding: 0.25rem 0.5rem;
+}
+
+textarea:disabled {
+  opacity: 0.6;
+  resize: none;
+}
+
+.filter {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: #aeadb7;
+  font-size: 0.8125rem;
+}
+
+.explorer-tree {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  font-size: 0.8125rem;
+}
+
+.explorer-folder {
+  display: block;
+  padding: 0.125rem 0.25rem;
+  color: #aeadb7;
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+.explorer-file {
+  display: block;
+  width: 100%;
+  padding: 0.125rem 0.25rem;
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.explorer-file:hover {
+  background: #1a1a1f;
+}
+
+.explorer-file.is-selected {
+  background: rgba(241, 241, 243, 0.1);
+  border-color: #f1f1f3;
+}
+
+.chat-scope,
+.chat-note {
+  font-size: 0.8125rem;
+}
+
+[role='tab']:focus-visible,
+.dock-toggle:focus-visible,
+.explorer-file:focus-visible,
+.merge-list button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #f1f1f3;
+  outline-offset: 1px;
+}
+
+@media (max-width: 899px) {
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+
+  .left-panel {
+    max-height: 18rem;
+    border-right: 0;
+    border-bottom: 1px solid #2b2b31;
+  }
+
+  .center,
+  .center.dock-open {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .map-area {
+    min-height: 18rem;
+    max-height: 60vh;
+  }
+
+  .dock {
+    max-height: 60vh;
+  }
+
+  .chat {
+    border-left: 0;
+    border-top: 1px solid #2b2b31;
+  }
 }
 
 .panel {
   padding: 1rem 1.25rem;
   min-width: 0;
-}
-
-.merged-prs {
-  border-right: 1px solid #2b2b31;
-}
-
-.report {
-  border-left: 1px solid #2b2b31;
 }
 
 h1,
@@ -239,7 +401,7 @@ code {
 }
 
 .graph-canvas {
-  max-height: calc(100vh - 13rem);
+  max-height: 40vh;
   overflow: auto;
   border: 1px solid #2b2b31;
   border-radius: 4px;
