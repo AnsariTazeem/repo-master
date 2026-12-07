@@ -179,6 +179,19 @@ textarea:disabled {
   font-size: 0.8125rem;
 }
 
+button:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid #f1f1f3;
+  outline-offset: 2px;
+}
+
+button {
+  min-height: 1.5rem;
+}
+
 [role='tab']:focus-visible,
 .dock-toggle:focus-visible,
 .explorer-file:focus-visible,

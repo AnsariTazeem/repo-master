@@ -22,3 +22,11 @@ test("header wraps and the add-repository panel fits narrow screens", () => {
   const narrow = css.slice(css.indexOf("@media (max-width: 899px)"));
   assert.match(narrow, /\.add-repository-panel\s*\{[^}]*width:\s*auto/);
 });
+
+test("every button, select, field, summary and link shows a focus ring and buttons reach 24 px", () => {
+  const css = stylesheet();
+  for (const selector of ["button", "select", "textarea", "summary", "a"]) {
+    assert.ok(css.includes(`${selector}:focus-visible`), `${selector} has no focus-visible rule`);
+  }
+  assert.match(css, /\bbutton\s*\{[^}]*min-height:\s*1\.5rem/);
+});
