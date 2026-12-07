@@ -11,7 +11,7 @@ export const defaultGitTimeout = 15_000;
 /** Arguments and environment applied to every Git command. */
 export const readOnlyPolicy = {
   args: ['--literal-pathspecs'],
-  env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
+  env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
 } as const;
 
 /** Configuration and environment for commands that touch an untrusted repository or remote. */

@@ -1,4 +1,4 @@
-import { prepareRepository } from '../git/fetch.ts';
+import { prepareRepository, repairPartialClone } from '../git/fetch.ts';
 import { localRepositoryPath } from '../merges/inventory.ts';
 import type { ImportStatus } from '../merges/catalog.ts';
 import type { ImportJob, Store } from '../store/store.ts';
@@ -33,6 +33,13 @@ export interface Importer {
 const unexpected = 'The import failed unexpectedly.';
 const done = (status: ImportStatus) => status === 'ready' || status === 'partial';
 
+/** Unix epoch milliseconds from a rate-limit reset header value (seconds), or undefined. */
+function resetMs(resetAt: number | undefined): number | undefined {
+  return resetAt !== undefined && Number.isFinite(resetAt) && resetAt > 0 ? resetAt * 1000 : undefined;
+}
+
+const resetTime = (resetAtMs: number) => new Date(resetAtMs).toISOString();
+
 export function createImporter({
   store,
   github,
@@ -42,11 +49,30 @@ export function createImporter({
   leaseMs = 120_000,
   retryDelayMs = 5_000,
 }: ImporterOptions): Importer {
-  async function importJob(job: ImportJob): Promise<'finished' | 'retry' | 'lost'> {
+  const backoffAt = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
+
+  /** Fetches the file contents that a repository imported as a partial clone is missing. */
+  async function repairImported(job: ImportJob, gitPath: string, remote: string) {
+    const merges = store.repositories().find((item) => item.owner === job.owner && item.name === job.name)?.merges ?? [];
+    const wanted = merges
+      .filter((merge) => done(merge.status ?? 'ready') && merge.before && merge.landed)
+      .flatMap((merge) => [
+        { revision: merge.landed, ref: `refs/imports/pull-${merge.number}/landed` },
+        { revision: merge.before, ref: `refs/imports/pull-${merge.number}/before` },
+      ]);
+    try {
+      await repairPartialClone(gitPath, remote, wanted);
+    } catch {
+      throw new ImportFailure('The existing repository data could not be repaired.', true);
+    }
+  }
+
+  async function importJob(job: ImportJob): Promise<'finished' | 'retry' | 'lost' | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
     const { owner, name, repositoryId } = job;
     const gitPath = localRepositoryPath(gitRoot, job);
     const remote = remoteUrl(owner, name);
     await prepareRepository(gitPath, remote);
+    await repairImported(job, gitPath, remote);
 
     const pulls = await github.mergedPulls(owner, name, job.branch, job.limit);
     const known = store.mergeStatuses(repositoryId);
@@ -63,15 +89,31 @@ export function createImporter({
     }
 
     let retryable = 0;
-    for (const { number } of pending) {
+    for (const [index, listed] of pending.entries()) {
       if (!store.extendLease(job, now(), leaseMs)) return 'lost';
+      const { number } = listed;
       const merge = { number, url: `https://github.com/${owner}/${name}/pull/${number}`, before: '', landed: '' };
       store.saveMerge(repositoryId, { ...merge, status: 'importing' });
       try {
-        const pull = await github.pull(owner, name, number);
-        const landing = await resolveLanding({ github, owner, name, gitPath, remote }, pull);
-        store.saveMerge(repositoryId, { ...merge, url: pull.url, mergedAt: pull.mergedAt, ...landing });
+        const landing = await resolveLanding({ github, owner, name, gitPath, remote }, listed);
+        store.saveMerge(repositoryId, { ...merge, mergedAt: listed.mergedAt, ...landing });
       } catch (error) {
+        if (error instanceof GithubError && error.status === 429) {
+          const retryAfterMs = resetMs(error.resetAt) ?? backoffAt(job);
+          const reason = `${error.message} Retrying after ${resetTime(retryAfterMs)}.`;
+          for (const waiting of pending.slice(index)) {
+            store.saveMerge(repositoryId, {
+              number: waiting.number,
+              url: `https://github.com/${owner}/${name}/pull/${waiting.number}`,
+              before: '',
+              landed: '',
+              mergedAt: waiting.mergedAt,
+              status: 'queued',
+              reason,
+            });
+          }
+          return { outcome: 'rate-limited', retryAfterMs, reason };
+        }
         const failure =
           error instanceof ImportFailure || error instanceof GithubError
             ? { reason: error.message, retryable: error.retryable }
@@ -102,14 +144,18 @@ export function createImporter({
     }
   }
 
-  const backoff = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
+  const backoff = backoffAt;
 
   async function runOnce() {
     const job = store.claimJob(now(), leaseMs);
     if (!job) return false;
     try {
       const outcome = await importJob(job);
-      if (outcome === 'retry') {
+      if (typeof outcome === 'object' && outcome.outcome === 'rate-limited') {
+        if (store.retryJob(job, outcome.reason, outcome.retryAfterMs)) {
+          store.setRepositoryStatus(job.repositoryId, 'queued', outcome.reason);
+        }
+      } else if (outcome === 'retry') {
         if (store.retryJob(job, 'Some commits could not be fetched.', backoff(job))) {
           store.setRepositoryStatus(job.repositoryId, 'queued');
         }
@@ -121,7 +167,11 @@ export function createImporter({
         error instanceof GithubError || error instanceof ImportFailure
           ? { reason: error.message, retryable: error.retryable }
           : { reason: unexpected, retryable: true };
-      if (failure.retryable && job.attempt < job.maxAttempts) {
+      if (error instanceof GithubError && error.status === 429) {
+        const retryAfterMs = resetMs(error.resetAt) ?? backoff(job);
+        const reason = `${error.message} Retrying after ${resetTime(retryAfterMs)}.`;
+        if (store.retryJob(job, reason, retryAfterMs)) store.setRepositoryStatus(job.repositoryId, 'queued', reason);
+      } else if (failure.retryable && job.attempt < job.maxAttempts) {
         if (store.retryJob(job, failure.reason, backoff(job))) store.setRepositoryStatus(job.repositoryId, 'queued');
       } else if (store.failJob(job, failure.reason)) {
         finish(job, failure.reason);

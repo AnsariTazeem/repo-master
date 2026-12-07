@@ -20,18 +20,53 @@ export interface WantedCommit {
   ref: string;
 }
 
-/** Fetches only the named commits with a bounded history depth and without file contents. */
+const partialCloneKeys = ['remote.origin.promisor', 'remote.origin.partialclonefilter', 'extensions.partialclone'];
+
+/** True when the repository still carries a promisor remote or blob filter from an earlier partial fetch. */
+export async function isPartialClone(path: string): Promise<boolean> {
+  for (const key of partialCloneKeys) {
+    try {
+      await runGit(path, ['config', '--get', key]);
+      return true;
+    } catch {
+      // Not set.
+    }
+  }
+  return false;
+}
+
+/** Removes the promisor remote and blob filter so later fetches transfer file contents. */
+async function dropPartialClone(path: string): Promise<void> {
+  for (const key of partialCloneKeys) {
+    try {
+      await runGit(path, ['config', '--unset-all', key]);
+    } catch {
+      // Not set.
+    }
+  }
+}
+
+const fetchArguments = (depth: number, wanted: WantedCommit[], extra: string[] = []) => [
+  'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--force',
+  `--depth=${depth}`, ...extra, 'origin',
+  ...wanted.map(({ revision, ref }) => `${revision}:${ref}`),
+];
+
+/** Fetches only the named commits with a bounded history depth, including their file contents. */
 export async function fetchCommits(path: string, remote: string, wanted: WantedCommit[], depth: number): Promise<void> {
-  await git(
-    path,
-    remote,
-    [
-      'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--force',
-      `--depth=${depth}`, '--filter=blob:none', 'origin',
-      ...wanted.map(({ revision, ref }) => `${revision}:${ref}`),
-    ],
-    180_000,
-  );
+  await dropPartialClone(path);
+  await git(path, remote, fetchArguments(depth, wanted), 180_000);
+}
+
+/**
+ * Turns a repository that was fetched without file contents into a complete one for the named commits.
+ * Does nothing when the repository is not a partial clone.
+ */
+export async function repairPartialClone(path: string, remote: string, wanted: WantedCommit[], depth = 1): Promise<boolean> {
+  if (!(await isPartialClone(path))) return false;
+  await dropPartialClone(path);
+  if (wanted.length > 0) await git(path, remote, fetchArguments(depth, wanted, ['--refetch']), 180_000);
+  return true;
 }
 
 export interface ChainCommit {

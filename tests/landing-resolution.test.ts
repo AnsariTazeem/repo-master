@@ -58,7 +58,7 @@ test('keeps unrelated later commits out of the rebased range', async (context) =
 test('fetches only the needed commits', async (context) => {
   const { remote, gitPath, resolve } = setup(context);
   await resolve('squash');
-  const count = execFileSync('git', ['-C', gitPath, 'rev-list', '--all', '--count'], { encoding: 'utf8' }).trim();
+  const count = execFileSync('git', ['-C', gitPath, 'rev-list', '--all', '--count'], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
   strictEqual(count, '2');
   strictEqual(Number(remote.git('rev-list', '--all', '--count')) > 2, true);
 });

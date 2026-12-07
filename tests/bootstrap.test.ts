@@ -19,7 +19,7 @@ test('exposes a health endpoint', async (context) => {
 test('reads only the pinned commit trees and preserves unusual filenames', async (context) => {
   const repository = mkdtempSync(join(tmpdir(), 'repo-master-git-'));
   context.after(() => rmSync(repository, { recursive: true, force: true }));
-  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
+  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
   const path = 'notes with\ta tab\nand newline.txt';
 
   git('init', '--quiet');

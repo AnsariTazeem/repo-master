@@ -30,7 +30,7 @@ for (const { repository: id, merge: number, paths } of cases) {
       const expected = execFileSync(
         'git',
         ['-C', path, 'diff', '--name-status', '--no-renames', '-z', merge.before, merge.landed],
-        { encoding: 'utf8' },
+        { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } },
       )
         .split('\0')
         .filter(Boolean)

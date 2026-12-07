@@ -31,7 +31,7 @@ export async function readRevisionBlobs(repository: string, commit: string, path
   if (!commitPattern.test(commit)) throw new Error('Revision must be a full lowercase Git commit ID');
   if (paths.length === 0) return [];
   const child = spawn('git', ['--literal-pathspecs', '-C', repository, 'cat-file', '--batch'], {
-    env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
+    env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const chunks: Buffer[] = [];

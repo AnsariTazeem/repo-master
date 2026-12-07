@@ -10,7 +10,7 @@ function createFixture() {
   const gitRoot = mkdtempSync(join(tmpdir(), 'repo-master-source-'));
   const repository = join(gitRoot, 'acme', 'widgets.git');
   mkdirSync(join(repository, 'src'), { recursive: true });
-  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
+  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
   git('init', '--quiet');
   git('config', 'user.name', 'Repo Master fixture');
   git('config', 'user.email', 'fixture@users.noreply.github.com');

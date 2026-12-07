@@ -16,7 +16,7 @@ function createFixture() {
   const gitRoot = mkdtempSync(join(tmpdir(), 'repo-master-patch-'));
   const repository = join(gitRoot, 'acme', 'widgets.git');
   mkdirSync(repository, { recursive: true });
-  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
+  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
   const write = (name: string, content: string | Buffer) => writeFileSync(join(repository, name), content);
 
   git('init', '--quiet');
@@ -169,7 +169,7 @@ test(
     const expected = execFileSync(
       'git',
       ['-C', localRepositoryPath(gitRoot, defaultCatalog[0]), 'diff', '--no-ext-diff', '--no-textconv', '--unified=3', merge.before, merge.landed, '--', path],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } },
     );
     const lines = expected.split('\n');
     const headers = lines.filter((line) => line.startsWith('@@'));

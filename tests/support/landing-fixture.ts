@@ -17,7 +17,8 @@ export interface PullFixture {
 /** A local Git repository standing in for a public remote, with one pull request per landing shape. */
 export function createLandingRemote() {
   const path = mkdtempSync(join(tmpdir(), 'repo-master-remote-'));
-  const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8' }).trim();
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
   const commit = (file: string, subject: string) => {
     writeFileSync(join(path, file), subject);
     git('add', '--all');
