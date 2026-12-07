@@ -1,0 +1,122 @@
+import { useState } from 'react';
+import {
+  type OverviewReport,
+  type OverviewResult,
+} from '../api.ts';
+import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-view.ts';
+import { type Loadable } from '../hooks.ts';
+import { statusLabels, plural } from '../format.ts';
+
+function OverviewGroups({
+  report,
+  onOpenDiff,
+  onSelectPath,
+}: {
+  report: OverviewReport;
+  onOpenDiff: () => void;
+  onSelectPath: (path: string) => void;
+}) {
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const initiallyOpen = initiallyOpenGroups(report.groups);
+  const symbolsByPath = new Map(report.symbols.map((entry) => [entry.path, entry.symbols]));
+
+  return (
+    <div className="overview">
+      <p className="overview-scope">
+        <code>{report.scope}</code> ·{' '}
+        <button type="button" className="count-link" onClick={onOpenDiff}>
+          {plural(report.changedFiles, 'changed file')}
+        </button>
+      </p>
+      {report.groups.length === 0 && <p>The pinned revisions have identical trees.</p>}
+      {report.groups.map((group) => {
+        const open = toggled[group.id] ?? initiallyOpen.has(group.id);
+        const files = visibleItems(group.files, overviewBudget.groupFiles, expanded[group.id] === true);
+        return (
+          <section key={group.id} className="overview-group" data-group={group.id} aria-label={group.label}>
+            <h3>
+              <button
+                type="button"
+                className="overview-toggle"
+                aria-expanded={open}
+                onClick={() => setToggled({ ...toggled, [group.id]: !open })}
+              >
+                {group.label}
+              </button>{' '}
+              <button type="button" className="count-link" data-count={group.id} onClick={onOpenDiff} title="Open the full inventory in Diff">
+                {plural(group.count, 'file')}
+              </button>
+            </h3>
+            {open && (
+              <>
+                <ul className="overview-files">
+                  {files.shown.map((file) => {
+                    const symbols = visibleItems(symbolsByPath.get(file.path) ?? [], overviewBudget.fileSymbols, expanded[group.id] === true);
+                    return (
+                      <li key={file.path}>
+                        <span className={`status status-${file.status}`}>{statusLabels[file.status]}</span>{' '}
+                        <button type="button" className="path-button" onClick={() => onSelectPath(file.path)}>
+                          <code>{file.path}</code>
+                        </button>
+                        {symbols.shown.length > 0 && (
+                          <ul className="overview-symbols" aria-label={`Changed symbols in ${file.path}`}>
+                            {symbols.shown.map((symbol) => (
+                              <li key={symbol.id}>
+                                <code>{symbol.name}</code> <span className="impact-note">{symbol.side === 'removed' ? `removed ${symbol.kind}` : symbol.kind}</span>
+                              </li>
+                            ))}
+                            {symbols.hidden > 0 && <li className="impact-note">{plural(symbols.hidden, 'more symbol')} not shown</li>}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {files.hidden > 0 && (
+                  <button type="button" className="overview-expand" onClick={() => setExpanded({ ...expanded, [group.id]: true })}>
+                    Show {files.hidden} more {files.hidden === 1 ? 'file' : 'files'}
+                  </button>
+                )}
+              </>
+            )}
+          </section>
+        );
+      })}
+      <p className={`overview-coverage coverage-${report.coverage.state}`} data-coverage={report.coverage.state}>
+        <strong>Coverage:</strong> {report.coverage.sentence}
+      </p>
+    </div>
+  );
+}
+
+export function OverviewPanel({
+  overview,
+  onOpenDiff,
+  onSelectPath,
+}: {
+  overview?: Loadable<OverviewResult>;
+  onOpenDiff: () => void;
+  onSelectPath: (path: string) => void;
+}) {
+  if (!overview) return <p>Select a merged PR to see what landed.</p>;
+  if (overview.state === 'loading') return <p role="status">Reading the overview…</p>;
+  if (overview.state === 'error') {
+    return (
+      <div className="unavailable" role="status">
+        <strong>Overview unavailable</strong>
+        <p>The overview service could not be reached.</p>
+      </div>
+    );
+  }
+  if (overview.value.state === 'unavailable') {
+    return (
+      <div className="unavailable" role="status">
+        <strong>Overview unavailable</strong>
+        <p>{overview.value.reason}</p>
+      </div>
+    );
+  }
+  const report = overview.value;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+}
