@@ -1,0 +1,45 @@
+export interface RepositoryRef {
+  owner: string;
+  name: string;
+}
+
+export class RequestError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const ownerPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const namePattern = /^[A-Za-z0-9._-]{1,100}$/;
+const urlPattern = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)$/;
+const branchPattern = /^[A-Za-z0-9._\/-]{1,200}$/;
+
+/** Accepts only `https://github.com/<owner>/<name>`; anything else is rejected. */
+export function parseRepositoryUrl(value: unknown): RepositoryRef {
+  const match = typeof value === 'string' ? urlPattern.exec(value.trim()) : null;
+  if (!match) throw new RequestError('Enter a repository URL like https://github.com/owner/name.');
+  const [, owner, name] = match;
+  if (!ownerPattern.test(owner) || !namePattern.test(name) || name === '.' || name === '..' || name.endsWith('.git')) {
+    throw new RequestError('Enter a repository URL like https://github.com/owner/name.');
+  }
+  return { owner, name };
+}
+
+export function parseBranch(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (
+    typeof value !== 'string' ||
+    !branchPattern.test(value) ||
+    value.startsWith('-') ||
+    value.startsWith('/') ||
+    value.endsWith('/') ||
+    value.endsWith('.lock') ||
+    value.includes('..') ||
+    value.includes('//')
+  ) {
+    throw new RequestError('The branch name is not valid.');
+  }
+  return value;
+}
