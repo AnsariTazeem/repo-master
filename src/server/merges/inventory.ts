@@ -19,6 +19,12 @@ export type MergeInventory =
   | (InventoryBase & { state: 'unavailable'; reason: string });
 
 /** Local Git data for `owner/name` lives at `<gitRoot>/<owner>/<name>.git`. */
+/** Returns the local Git directory of a repository, or undefined when no data root is set or the directory is missing. */
+export function localGitPath(gitRoot: string | undefined, repository: Pick<RepositoryRecord, 'owner' | 'name'>) {
+  const path = gitRoot && localRepositoryPath(gitRoot, repository);
+  return path && existsSync(path) ? path : undefined;
+}
+
 export function localRepositoryPath(gitRoot: string, repository: Pick<RepositoryRecord, 'owner' | 'name'>) {
   return join(gitRoot, repository.owner, `${repository.name}.git`);
 }
@@ -33,9 +39,9 @@ export async function readMergeInventory(
     merge: merge.number,
     comparison: { before: merge.before, landed: merge.landed },
   };
-  const path = gitRoot && localRepositoryPath(gitRoot, repository);
+  const path = localGitPath(gitRoot, repository);
 
-  if (!path || !existsSync(path)) {
+  if (!path) {
     return { ...base, state: 'unavailable', reason: `No local Git data is available for ${base.repository}.` };
   }
 

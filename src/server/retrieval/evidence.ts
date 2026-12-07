@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { readFilePatch } from '../git/file-patch.ts';
 import { inspectLandedChanges, type ChangedPath } from '../git/landed-changes.ts';
 import { runGit, commitPattern } from '../git/run-git.ts';
@@ -8,7 +7,7 @@ import type { GraphStore, SnapshotKey } from '../graph/graph-store.ts';
 import type { GraphNode } from '../graph/types.ts';
 import { isSourcePath } from '../graph/revision-files.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
-import { localRepositoryPath } from '../merges/inventory.ts';
+import { localGitPath } from '../merges/inventory.ts';
 import { buildImpactReport } from '../impact/report.ts';
 import { baselineOrder, maxCandidates, terms } from './baseline.ts';
 import { findTestReferences } from './test-references.ts';
@@ -168,8 +167,8 @@ export async function buildEvidencePool(
   options: { gitRoot?: string; graph?: GraphStore; testSearchGit?: typeof runGit },
 ): Promise<EvidencePool | { unavailable: string }> {
   const id = repositoryId(repository);
-  const repositoryPath = options.gitRoot && localRepositoryPath(options.gitRoot, repository);
-  if (!repositoryPath || !existsSync(repositoryPath)) return { unavailable: `No local Git data is available for ${id}.` };
+  const repositoryPath = localGitPath(options.gitRoot, repository);
+  if (!repositoryPath) return { unavailable: `No local Git data is available for ${id}.` };
 
   let files: ChangedPath[];
   try {

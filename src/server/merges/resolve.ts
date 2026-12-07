@@ -1,6 +1,7 @@
-import { existsSync } from 'node:fs';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from './catalog.ts';
-import { localRepositoryPath } from './inventory.ts';
+import { localGitPath } from './inventory.ts';
+
+export { localGitPath };
 
 /** Shown when a merge has no more specific import reason. */
 export const defaultUnavailableReason = 'This merged PR has not finished importing.';
@@ -8,11 +9,6 @@ export const defaultUnavailableReason = 'This merged PR has not finished importi
 /** A merge can be analysed once it is fully or partly imported; records without a status are ready. */
 export const isUsable = (merge: MergeRecord) => !merge.status || merge.status === 'ready' || merge.status === 'partial';
 
-/** Returns the local Git directory of a repository, or undefined when no data root is set or the directory is missing. */
-export function localGitPath(gitRoot: string | undefined, repository: Pick<RepositoryRecord, 'owner' | 'name'>) {
-  const path = gitRoot && localRepositoryPath(gitRoot, repository);
-  return path && existsSync(path) ? path : undefined;
-}
 
 /** The standard response body for a merge that cannot be analysed yet. */
 export const unavailableMerge = (repository: RepositoryRecord, merge: MergeRecord) => ({
