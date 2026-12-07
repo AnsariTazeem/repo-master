@@ -8,7 +8,7 @@ import {
   type MergeRecord,
   type RepositorySummary,
 } from './api.ts';
-import { buildFileGraph } from './file-graph.ts';
+import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth } from './file-graph.ts';
 import type { ChangedPath } from '../server/git/landed-changes.ts';
 import './style.css';
 
@@ -190,23 +190,22 @@ function DiffInventory({ merge, inventory }: { merge: MergeRecord; inventory: Lo
   );
 }
 
-const graphLayout = { rowHeight: 30, indent: 26, characterWidth: 7.4, padding: 14 } as const;
+const formatCount = (count: number) => count.toLocaleString('en-US');
 
 function FileGraphView({ repository, files }: { repository: RepositorySummary; files: ChangedPath[] }) {
   const graph = buildFileGraph(repository.name, files);
-  const { rowHeight, indent, characterWidth, padding } = graphLayout;
+  const { rowHeight, padding } = fileGraphLayout;
   const position = new Map(
-    graph.nodes.map((node) => [
-      node.id,
-      { x: padding + 9 + node.column * indent, y: padding + (node.row + 0.5) * rowHeight },
-    ]),
+    graph.nodes.map((node) => [node.id, { x: fileGraphNodeX(node.column), y: padding + (node.row + 0.5) * rowHeight }]),
   );
-  const width = Math.max(
-    ...graph.nodes.map((node) => position.get(node.id)!.x + 16 + node.label.length * characterWidth + padding),
-  );
+  const width = fileGraphWidth(graph.nodes);
   const height = graph.rows * rowHeight + 2 * padding;
   const directories = graph.nodes.filter((node) => node.kind === 'directory').length;
-  const summary = `${files.length} landed ${files.length === 1 ? 'file' : 'files'} grouped into ${directories} ${directories === 1 ? 'folder' : 'folders'}`;
+  const folders = `${formatCount(directories)} ${directories === 1 ? 'folder' : 'folders'}`;
+  const preview = graph.shownFiles < graph.totalFiles;
+  const summary = preview
+    ? `Showing ${formatCount(graph.shownFiles)} of ${formatCount(graph.totalFiles)} landed files, grouped into ${folders}`
+    : `${formatCount(graph.totalFiles)} landed ${graph.totalFiles === 1 ? 'file' : 'files'} grouped into ${folders}`;
 
   return (
     <figure className="file-graph">
@@ -265,7 +264,10 @@ function FileGraphView({ repository, files }: { repository: RepositorySummary; f
           })}
         </svg>
       </div>
-      <figcaption>{summary}. Lines show folder containment from the changed paths.</figcaption>
+      <figcaption>
+        {summary}. Lines show folder containment from the changed paths.
+        {preview && ' The full inventory is listed in Diff.'}
+      </figcaption>
     </figure>
   );
 }

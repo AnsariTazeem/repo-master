@@ -28,7 +28,29 @@ export interface FileGraph {
   edges: FileGraphEdge[];
   rows: number;
   columns: number;
+  /** Status counts for the whole inventory, including files left out of the preview. */
   counts: Record<ChangeStatus, number>;
+  totalFiles: number;
+  /** Files drawn in the graph: the first `limit` paths in path order. */
+  shownFiles: number;
+}
+
+/** Most files drawn in the map; the Diff panel always lists the whole inventory. */
+export const fileGraphPreviewLimit = 200;
+
+export const fileGraphLayout = { rowHeight: 30, indent: 26, characterWidth: 7.4, padding: 14 } as const;
+
+export const fileGraphNodeX = (column: number) =>
+  fileGraphLayout.padding + 9 + column * fileGraphLayout.indent;
+
+/** Canvas width that fits every label. Uses a loop so very large node lists cannot overflow the call stack. */
+export function fileGraphWidth(nodes: Iterable<Pick<FileGraphNode, 'column' | 'label'>>) {
+  const { characterWidth, padding } = fileGraphLayout;
+  let width = 2 * padding;
+  for (const node of nodes) {
+    width = Math.max(width, fileGraphNodeX(node.column) + 16 + node.label.length * characterWidth + padding);
+  }
+  return width;
 }
 
 interface TreeDirectory {
@@ -53,12 +75,18 @@ const fileId = (path: string) => `file:${path}`;
  * Groups landed paths by directory. A directory with no files and a single subdirectory is merged
  * into that subdirectory's node (`apps/meteor/client`) so deep paths stay readable.
  */
-export function buildFileGraph(repositoryName: string, files: readonly ChangedPath[]): FileGraph {
+export function buildFileGraph(
+  repositoryName: string,
+  files: readonly ChangedPath[],
+  limit = fileGraphPreviewLimit,
+): FileGraph {
   const root = directory('', repositoryName);
   const counts: Record<ChangeStatus, number> = { A: 0, D: 0, M: 0, T: 0 };
+  for (const file of files) counts[file.status] += 1;
+  const shown =
+    files.length > limit ? [...files].sort((left, right) => byName(left.path, right.path)).slice(0, limit) : files;
 
-  for (const file of files) {
-    counts[file.status] += 1;
+  for (const file of shown) {
     const segments = file.path.split('/');
     segments.pop();
     let current = root;
@@ -110,5 +138,5 @@ export function buildFileGraph(repositoryName: string, files: readonly ChangedPa
   };
 
   visit(root, undefined, 0, repositoryName);
-  return { nodes, edges, rows, columns, counts };
+  return { nodes, edges, rows, columns, counts, totalFiles: files.length, shownFiles: shown.length };
 }

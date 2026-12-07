@@ -1,6 +1,7 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildFileGraph } from '../src/client/file-graph.ts';
+import type { ChangedPath } from '../src/server/git/landed-changes.ts';
+import { buildFileGraph, fileGraphNodeX, fileGraphPreviewLimit, fileGraphWidth } from '../src/client/file-graph.ts';
 
 const summary = (graph: ReturnType<typeof buildFileGraph>) =>
   graph.nodes
@@ -59,4 +60,40 @@ test('returns a lone root for an empty inventory', () => {
   deepStrictEqual(graph.nodes, [{ id: 'directory:', kind: 'root', path: '', label: 'widgets', parent: undefined, column: 0, row: 0 }]);
   deepStrictEqual(graph.edges, []);
   strictEqual(graph.rows, 1);
+});
+
+test('bounds the graph for a very wide merge and keeps full-inventory counts', () => {
+  const statuses = ['A', 'M', 'D', 'T'] as const;
+  const files: ChangedPath[] = Array.from({ length: 150_000 }, (_, index) => ({
+    status: statuses[index % 4],
+    path: `packages/pkg-${String(index % 50).padStart(2, '0')}/src/file-${String(index).padStart(6, '0')}.ts`,
+  }));
+  const graph = buildFileGraph('wide', [...files].reverse());
+  const shown = graph.nodes.filter((node) => node.kind === 'file');
+
+  strictEqual(graph.totalFiles, 150_000);
+  strictEqual(graph.shownFiles, fileGraphPreviewLimit);
+  strictEqual(shown.length, fileGraphPreviewLimit);
+  strictEqual(graph.nodes.length <= 4 * fileGraphPreviewLimit + 1, true);
+  deepStrictEqual(graph.counts, { A: 37_500, D: 37_500, M: 37_500, T: 37_500 });
+  deepStrictEqual(
+    shown.map((node) => node.path),
+    files.map((file) => file.path).sort().slice(0, fileGraphPreviewLimit),
+  );
+  strictEqual(Number.isFinite(fileGraphWidth(graph.nodes)), true);
+});
+
+test('measures the canvas width without spreading the node list', () => {
+  function* nodes() {
+    for (let index = 0; index < 500_000; index += 1) yield { column: index % 7, label: 'x'.repeat(index % 40) };
+    yield { column: 3, label: 'x'.repeat(120) };
+  }
+  strictEqual(fileGraphWidth(nodes()), fileGraphNodeX(3) + 16 + 120 * 7.4 + 14);
+  strictEqual(fileGraphWidth([]), 28);
+});
+
+test('draws every file when the inventory fits the preview', () => {
+  const graph = buildFileGraph('widgets', [{ status: 'M', path: 'b.ts' }, { status: 'A', path: 'a.ts' }], 2);
+  strictEqual(graph.shownFiles, 2);
+  strictEqual(graph.totalFiles, 2);
 });
