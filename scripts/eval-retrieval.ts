@@ -1,49 +1,36 @@
+// Runs the fixed retrieval questions over the fixed candidate pools and writes recall@3 and latency to .cache/.
+// The baseline run also scores the labeled merge questions and writes .cache/retrieval-eval.json.
+// Usage: npm run eval:retrieval -- [--ranker baseline|sie]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { createApp } from '../src/server/app.ts';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
-import { scoreQuestion, summarize, type RetrievalFixture } from '../src/server/retrieval/evaluate.ts';
-import type { RetrievalResult } from '../src/server/retrieval/retrieve.ts';
-import { openStore } from '../src/server/store/store.ts';
+import { resolve } from 'node:path';
+import { evaluateRanker, type EvalCase } from '../src/server/retrieval/evaluate.ts';
+import { evaluateFixture } from './eval-retrieval-fixture.ts';
+import { sieKey } from '../src/server/retrieval/sie.ts';
 
-const fixturePath = resolve('tests/fixtures/retrieval-questions.json');
-const outputPath = resolve(process.env.REPO_MASTER_EVAL_OUTPUT ?? '.cache/retrieval-eval.json');
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
-
-const store = openStore(':memory:', defaultCatalog);
-const app = createApp({ gitRoot, store, graph: store.graph });
-try {
-  const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as RetrievalFixture;
-  const scores = [];
-  let ranker = '';
-  for (const question of fixture.questions) {
-    const merge = fixture.merges.find((candidate) => candidate.merge === question.merge)!;
-    const response = await app.inject({
-      method: 'POST',
-      url: '/api/retrieve',
-      payload: { repository: merge.repository, merge: question.merge, question: question.question, limit: 10 },
-    });
-    const result = response.json() as RetrievalResult;
-    if (response.statusCode !== 200 || result.state !== 'available') {
-      throw new Error(`Retrieval for ${question.id} was not available: ${'reason' in result ? result.reason : response.body}`);
-    }
-    ranker = result.ranker;
-    scores.push(scoreQuestion(question, result.evidence, fixture));
-  }
-
-  const overall = summarize(scores);
-  for (const score of scores) {
-    process.stdout.write(`${score.id.padEnd(22)} recall@3 ${score.recallAt3.toFixed(2)}  (${score.found.length}/${score.required})${score.missed.length ? `  missed: ${score.missed.join(', ')}` : ''}\n`);
-  }
-  process.stdout.write(`overall recall@3: ${overall.macroRecallAt3.toFixed(3)} per question, ${overall.microRecallAt3.toFixed(3)} per required span\n`);
-
-  mkdirSync(dirname(outputPath), { recursive: true });
-  writeFileSync(outputPath, `${JSON.stringify({ ranker, overall, questions: scores }, null, 2)}\n`);
-  process.stdout.write(`wrote ${outputPath}\n`);
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-} finally {
-  await app.close();
-  store.close();
+const args = process.argv.slice(2);
+const flag = args.indexOf('--ranker');
+const ranker = flag === -1 ? 'baseline' : args[flag + 1];
+if (ranker !== 'baseline' && ranker !== 'sie') {
+  console.error('Usage: npm run eval:retrieval -- [--ranker baseline|sie]');
+  process.exit(2);
 }
+if (ranker === 'sie' && !sieKey()) {
+  console.error('The sie ranker needs SIE_API_KEY in the environment. Set it and run again, or use --ranker baseline.');
+  process.exit(1);
+}
+
+const cases = JSON.parse(readFileSync(resolve(import.meta.dirname, 'retrieval-eval-cases.json'), 'utf8')) as EvalCase[];
+const report = await evaluateRanker(cases, ranker);
+const output = resolve('.cache', `retrieval-eval-${ranker}.json`);
+mkdirSync(resolve('.cache'), { recursive: true });
+writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
+process.stdout.write(
+  `${ranker}: recall@3 ${report.found}/${report.required} = ${report.recallAt3.toFixed(3)}, median latency ${report.medianLatencyMs} ms\nWrote ${output}\n`,
+);
+const failed = report.questions.filter((item) => item.status !== 'ok');
+if (failed.length) {
+  console.error(`${failed.length} question(s) fell back to the baseline order: ${failed[0].reason}`);
+  process.exitCode = 1;
+}
+
+if (ranker === 'baseline') await evaluateFixture();

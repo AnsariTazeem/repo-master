@@ -7,7 +7,7 @@ import { createApp } from '../src/server/app.ts';
 import { readSourceRange } from '../src/server/git/source-range.ts';
 import { defaultCatalog } from '../src/server/merges/catalog.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
-import { covers, scoreQuestion, summarize, type RetrievalFixture } from '../src/server/retrieval/evaluate.ts';
+import { covers, scoreQuestion, summarize, type RetrievalFixture } from '../src/server/retrieval/fixture-eval.ts';
 import type { RetrievalResult } from '../src/server/retrieval/retrieve.ts';
 import { openStore } from '../src/server/store/store.ts';
 

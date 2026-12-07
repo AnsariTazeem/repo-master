@@ -1,7 +1,7 @@
 import type { GraphStore } from '../graph/graph-store.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
 import { buildEvidencePool, type EvidenceItem, type PoolNote } from './evidence.ts';
-import { rankEvidence, rankerName } from './rank.ts';
+import { rankScopedEvidence, rankerName } from './scoped-rank.ts';
 
 export const retrievalLimits = { defaultLimit: 10, maxLimit: 50, maxQuestionLength: 1000 };
 
@@ -65,7 +65,7 @@ export async function retrieveEvidence(
   for (const failure of failures) notes.push({ kind: 'out-of-scope', detail: failure });
 
   const commits = selected.filter((candidate) => merges.includes(candidate.number)).flatMap((candidate) => [candidate.before, candidate.landed]);
-  const ranked = rankEvidence(items, question, { repository: id, commits, merge: merge?.number }, { limit });
+  const ranked = rankScopedEvidence(items, question, { repository: id, commits, merge: merge?.number }, { limit });
   if (ranked.capped) notes.push({ kind: 'truncated', detail: 'More excerpts matched than the candidate cap allows; lower-scoring matches were not considered.' });
   if (!ranked.matched) notes.push({ kind: 'out-of-scope', detail: 'No excerpt in the pinned revisions matched this question.' });
 

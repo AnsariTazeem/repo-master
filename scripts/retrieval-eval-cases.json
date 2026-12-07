@@ -1,0 +1,36 @@
+[
+  {
+    "id": "uploads",
+    "candidates": [
+      { "id": "upload.send", "text": "src/uploads/send.ts\nsendUpload\nexport function sendUpload(file, threadId) {\n  const message = { file };\n  if (threadId) message.threadId = threadId;\n  return post(message);\n}" },
+      { "id": "upload.validate", "text": "src/uploads/validate.ts\nvalidateThread\nexport function validateThread(room, parent) {\n  if (parent.roomId !== room.id) throw new Error('Thread parent must be in the same room');\n}" },
+      { "id": "upload.test.present", "text": "tests/uploads.test.ts\nsends the thread id\nit('sends threadId when present', () => {\n  expect(sendUpload(file, 't1').threadId).toBe('t1');\n});" },
+      { "id": "upload.test.absent", "text": "tests/uploads.test.ts\nomits the thread id\nit('omits threadId when absent', () => {\n  expect(sendUpload(file).threadId).toBeUndefined();\n});" },
+      { "id": "ui.sidebar", "text": "src/ui/sidebar.tsx\nSidebar\nexport function Sidebar() { return <nav>Rooms</nav>; }" },
+      { "id": "ui.avatar", "text": "src/ui/avatar.tsx\nAvatar\nexport function Avatar({ user }) { return <img src={user.picture} />; }" },
+      { "id": "util.format", "text": "src/util/format.ts\nformatBytes\nexport function formatBytes(n) { return `${n} B`; }" },
+      { "id": "util.retry", "text": "src/util/retry.ts\nretry\nexport async function retry(task, attempts = 3) { for (let i = 0; i < attempts; i++) { try { return await task(); } catch {} } }" }
+    ],
+    "questions": [
+      { "id": "uploads.thread-field", "question": "Which field tells a file message what thread it belongs to?", "required": ["upload.send", "upload.test.present"] },
+      { "id": "uploads.omitted", "question": "What happens to the message when no threadId is given?", "required": ["upload.send", "upload.test.absent"] },
+      { "id": "uploads.same-room", "question": "Must the thread parent be in the same room before the upload proceeds?", "required": ["upload.validate"] }
+    ]
+  },
+  {
+    "id": "reviews",
+    "candidates": [
+      { "id": "cmd.flag", "text": "cmd/review/review.go\nNewCmdReview\nfunc NewCmdReview() { cmd.Flags().StringArrayVar(&opts.Attach, \"attach\", nil, \"attach media\") }" },
+      { "id": "cmd.run", "text": "cmd/review/review.go\nreviewRun\nfunc reviewRun(opts) error { urls, err := uploadAll(opts.Attach); body = rewriteBody(body, urls); return submit(body) }" },
+      { "id": "cmd.upload", "text": "pkg/attachments/upload.go\nuploadAll\nfunc uploadAll(paths []string) ([]string, error) { for _, p := range paths { upload(p) } }" },
+      { "id": "cmd.list", "text": "cmd/list/list.go\nNewCmdList\nfunc NewCmdList() { cmd.Flags().IntVar(&opts.Limit, \"limit\", 30, \"max items\") }" },
+      { "id": "cmd.view", "text": "cmd/view/view.go\nviewRun\nfunc viewRun(opts) error { return render(opts.Number) }" },
+      { "id": "docs.readme", "text": "README.md\nInstallation\nInstall the tool with your package manager." }
+    ],
+    "questions": [
+      { "id": "reviews.flag", "question": "Where does the review command register the attach flag?", "required": ["cmd.flag"] },
+      { "id": "reviews.upload", "question": "Where does review upload the media and rewrite the body?", "required": ["cmd.run"] },
+      { "id": "reviews.uploader", "question": "Which function uploads each attached path?", "required": ["cmd.upload"] }
+    ]
+  }
+]

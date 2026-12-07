@@ -14,10 +14,10 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "verify": "npm run typecheck && npm test && npm run build",
+    "eval:retrieval": "node scripts/eval-retrieval.ts",
     "index": "node scripts/index-revision.ts",
     "inspect:merge": "node scripts/inspect-merge.ts",
-    "fixture:fetch": "node scripts/fetch-fixture.ts",
-    "eval:retrieval": "node scripts/eval-retrieval.ts"
+    "fixture:fetch": "node scripts/fetch-fixture.ts"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",

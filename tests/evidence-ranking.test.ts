@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { EvidenceItem } from '../src/server/retrieval/evidence.ts';
-import { rankEvidence, rankerName } from '../src/server/retrieval/rank.ts';
+import { rankScopedEvidence, rankerName } from '../src/server/retrieval/scoped-rank.ts';
 
 const commitA = 'a'.repeat(40);
 const commitB = 'b'.repeat(40);
@@ -44,7 +44,7 @@ test('puts exact identifier and path matches before lexical matches', () => {
   const identifier = item({ text: 'const x = openRoomOnce();', path: 'src/other.ts' });
   const symbol = item({ text: 'function useOpenRoom() {}', symbols: ['useOpenRoom'], kind: 'symbol', roles: ['symbol'], path: 'src/hooks.ts' });
   const byPath = item({ text: 'nothing relevant here', path: 'src/views/RoomRoute.tsx' });
-  const result = rankEvidence([lexical, identifier, symbol, byPath], 'How does useOpenRoom open the room in RoomRoute.tsx?', scope, { limit: 10 });
+  const result = rankScopedEvidence([lexical, identifier, symbol, byPath], 'How does useOpenRoom open the room in RoomRoute.tsx?', scope, { limit: 10 });
   strictEqual(result.ranker, rankerName);
   const order = result.results.map((entry) => entry.item.id);
   deepStrictEqual(order.slice(0, 2).sort(), [symbol.id, byPath.id].sort());
@@ -55,7 +55,7 @@ test('puts exact identifier and path matches before lexical matches', () => {
 test('boosts items on an evidenced impact path among lexically similar items', () => {
   const plain = item({ text: 'retry failed rooms', path: 'src/a.ts' });
   const onPath = item({ text: 'retry failed rooms', path: 'src/b.ts', kind: 'neighbor', roles: ['neighbor'], onImpactPath: true, hops: 1 });
-  const result = rankEvidence([plain, onPath], 'retry failed rooms', scope, { limit: 5 });
+  const result = rankScopedEvidence([plain, onPath], 'retry failed rooms', scope, { limit: 5 });
   strictEqual(result.results[0].item.id, onPath.id);
   ok(result.results[0].signals.graph > 0 && result.results[1].signals.graph === 0);
 });
@@ -67,19 +67,19 @@ test('never returns evidence from another repository, revision or merge, even un
     item({ text: 'retry retry retry retry', repository: 'acme/other' }),
     item({ text: 'retry retry retry retry', merge: 2 }),
   ];
-  const result = rankEvidence([...foreign, inScope], 'retry', scope, { limit: 10, candidateCap: 1 });
+  const result = rankScopedEvidence([...foreign, inScope], 'retry', scope, { limit: 10, candidateCap: 1 });
   deepStrictEqual(result.results.map((entry) => entry.item.id), [inScope.id]);
   strictEqual(result.scoped, 1);
 
-  const open = rankEvidence([...foreign, inScope], 'retry', { repository: 'acme/app', commits: [commitC] }, { limit: 10 });
+  const open = rankScopedEvidence([...foreign, inScope], 'retry', { repository: 'acme/app', commits: [commitC] }, { limit: 10 });
   ok(open.results.length === 5 && open.results.every((entry) => entry.item.commit === commitC));
 });
 
 test('returns unique IDs and the same order for any input order', () => {
   const items = Array.from({ length: 12 }, (_, index) => item({ text: `retry the call number ${index % 3}`, path: `src/same${index % 4}.ts`, startLine: index }));
   const question = 'retry the call';
-  const first = rankEvidence(items, question, scope, { limit: 12 });
-  const second = rankEvidence([...items].reverse(), question, scope, { limit: 12 });
+  const first = rankScopedEvidence(items, question, scope, { limit: 12 });
+  const second = rankScopedEvidence([...items].reverse(), question, scope, { limit: 12 });
   const ids = first.results.map((entry) => entry.item.id);
   strictEqual(new Set(ids).size, ids.length);
   deepStrictEqual(second.results.map((entry) => [entry.item.id, entry.score]), first.results.map((entry) => [entry.item.id, entry.score]));
@@ -88,7 +88,7 @@ test('returns unique IDs and the same order for any input order', () => {
 
 test('returns nothing for a question without matches and honors the limit', () => {
   const items = [item({ text: 'alpha beta' }), item({ text: 'alpha gamma' })];
-  strictEqual(rankEvidence(items, 'zebra', scope, { limit: 5 }).results.length, 0);
-  strictEqual(rankEvidence(items, 'alpha', scope, { limit: 1 }).results.length, 1);
-  strictEqual(rankEvidence(items, 'alpha', scope, { limit: 1 }).matched, 2);
+  strictEqual(rankScopedEvidence(items, 'zebra', scope, { limit: 5 }).results.length, 0);
+  strictEqual(rankScopedEvidence(items, 'alpha', scope, { limit: 1 }).results.length, 1);
+  strictEqual(rankScopedEvidence(items, 'alpha', scope, { limit: 1 }).matched, 2);
 });
