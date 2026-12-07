@@ -64,7 +64,7 @@ Run the retrieval evaluation, which reports recall@3 and median latency over fix
 
 ```sh
 npm run eval:retrieval                      # baseline
-SIE_API_KEY=... npm run eval:retrieval -- --ranker sie
+npm run eval:retrieval -- --ranker sie      # requires SIE_API_KEY in the environment
 ```
 
 ## Known limits
