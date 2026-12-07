@@ -16,6 +16,7 @@ const app = createApp({
   imports: createImportService({ store, github, importer }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
+  graph: store.graph,
 });
 
 app.addHook('onClose', async () => {

@@ -15,6 +15,9 @@ import { RequestError } from './imports/repository-url.ts';
 import { readFilePatch } from './git/file-patch.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
 import { localRepositoryPath, readMergeInventory } from './merges/inventory.ts';
+import type { GraphStore } from './graph/graph-store.ts';
+import { buildImpactReport } from './impact/report.ts';
+import { impactDefaults } from './impact/traverse.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -26,6 +29,8 @@ export interface AppOptions {
   store?: CatalogSource;
   /** Accepts repository imports; without it importing is disabled. */
   imports?: ImportService;
+  /** Revision-pinned graph snapshots used for impact analysis; without it changes stay file-level. */
+  graph?: GraphStore;
   /** Largest patch, in bytes, returned for one file. */
   patchLimit?: number;
 }
@@ -41,6 +46,7 @@ export function createApp({
   catalog = defaultCatalog,
   store,
   imports,
+  graph,
   patchLimit,
 }: AppOptions = {}) {
   const app = fastify();
@@ -111,6 +117,40 @@ export function createApp({
         };
       }
       return readMergeInventory(gitRoot, repository, merge);
+    },
+  );
+
+  app.get<{ Params: RepositoryParams & { number: string }; Querystring: { depth?: string; endpoint?: string } }>(
+    '/api/repositories/:owner/:name/merges/:number/impact',
+    async (request, reply) => {
+      const repository = lookup(request.params);
+      const merge = /^[1-9]\d*$/.test(request.params.number)
+        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
+        : undefined;
+      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const { depth, endpoint } = request.query;
+      if (depth !== undefined && (!/^[1-9]$/.test(depth) || Number(depth) > impactDefaults.maxDepth)) {
+        return reply.code(400).send({ error: `Depth must be a whole number from 1 to ${impactDefaults.maxDepth}` });
+      }
+      if (endpoint !== undefined && (typeof endpoint !== 'string' || !endpoint || endpoint.length > 1000)) {
+        return reply.code(400).send({ error: 'The endpoint must be the ID of a changed node' });
+      }
+
+      if (merge.status && merge.status !== 'ready' && merge.status !== 'partial') {
+        return {
+          repository: repositoryId(repository),
+          merge: merge.number,
+          comparison: { before: merge.before, landed: merge.landed },
+          state: 'unavailable',
+          reason: merge.reason ?? 'This merged PR has not finished importing.',
+        };
+      }
+      return buildImpactReport(repository, merge, {
+        gitRoot,
+        graph,
+        depth: depth === undefined ? undefined : Number(depth),
+        endpoint,
+      });
     },
   );
 
