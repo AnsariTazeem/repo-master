@@ -59,7 +59,7 @@ test('Rocket.Chat #40991 retrieval returns the retry change and its embedded dep
     store.close();
   });
   const post = async () =>
-    (await app.inject({ method: 'POST', url: '/api/retrieve', payload: { repository: 'RocketChat/Rocket.Chat', merge: 40991, question: 'Where does RoomRoute choose the embedded opener, and what does useOpenRoom retry?', limit: 10 } })).json() as RetrievalResult;
+    (await app.inject({ method: 'POST', url: '/api/retrieve', payload: { repository: 'RocketChat/Rocket.Chat', merge: 40991, question: 'Where does RoomRoute choose the embedded opener, and what does useOpenRoom retry?', limit: 10, ranker: 'baseline' } })).json() as RetrievalResult;
   const result = await post();
   strictEqual(result.state, 'available');
   if (result.state !== 'available') return;
