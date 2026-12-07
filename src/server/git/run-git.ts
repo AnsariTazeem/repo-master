@@ -5,17 +5,20 @@ const exec = promisify(execFile);
 
 export const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
+/** Default time limit for one Git command, in milliseconds. */
+export const defaultGitTimeout = 15_000;
+
 /** Runs a read-only Git command with replacement refs and lazy fetching disabled. */
 export async function runGit(
   repository: string,
   args: string[],
-  { maxBuffer = 8 * 1024 * 1024 }: { maxBuffer?: number } = {},
+  { maxBuffer = 8 * 1024 * 1024, timeout = defaultGitTimeout }: { maxBuffer?: number; timeout?: number } = {},
 ): Promise<Buffer> {
   const { stdout } = await exec('git', ['--literal-pathspecs', '-C', repository, ...args], {
     encoding: 'buffer',
     env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
     maxBuffer,
-    timeout: 15_000,
+    timeout,
   });
   return stdout;
 }
