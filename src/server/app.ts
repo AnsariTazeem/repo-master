@@ -1,6 +1,6 @@
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
-import fastify from 'fastify';
+import fastify, { type FastifyReply } from 'fastify';
 import {
   defaultCatalog,
   findMerge,
@@ -21,6 +21,7 @@ import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
 import { buildEvidencePool } from './retrieval/pool.ts';
 import { isRankerChoice, rankEvidence, type RankOptions } from './retrieval/rank.ts';
+import { retrievalLimits, retrieveEvidence } from './retrieval/retrieve.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -182,6 +183,71 @@ export function createApp({
     },
   );
 
+  /** Ranks evidence from one pinned revision with the baseline or hosted reranker. */
+  const retrieveAtRevision = async (
+    body: { repository?: unknown; revision?: unknown; question?: unknown; ranker?: unknown },
+    reply: FastifyReply,
+  ) => {
+      const { revision, question, ranker = 'auto' } = body;
+      const [owner, name, ...rest] = typeof body.repository === 'string' ? body.repository.split('/') : [];
+      if (!owner || !name || rest.length) return reply.code(400).send({ error: 'The repository must be owner/name' });
+      if (typeof revision !== 'string') return reply.code(400).send({ error: 'A revision is required' });
+      if (typeof question !== 'string' || !question.trim() || question.length > 1000) {
+        return reply.code(400).send({ error: 'A question of at most 1000 characters is required' });
+      }
+      if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
+      const repository = lookup({ owner, name });
+      if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+
+      const id = repositoryId(repository);
+      const pool = await buildEvidencePool({
+        graph,
+        repository: id,
+        repositoryPath: gitRoot && existsSync(localRepositoryPath(gitRoot, repository)) ? localRepositoryPath(gitRoot, repository) : undefined,
+        revision,
+        question,
+      });
+      if (pool.state === 'unavailable') return { repository: id, revision, question, state: 'unavailable', reason: pool.reason };
+
+      const ranked = await rankEvidence(question, pool.items.map(({ id, name, path, text }) => ({ id, text: `${path}\n${name}\n${text}` })), ranker, rerank);
+      const byId = new Map(pool.items.map((item) => [item.id, item]));
+      return {
+        repository: id,
+        revision,
+        question,
+        state: 'available',
+        ranker: ranked.ranker,
+        evidence: ranked.ids.map((evidenceId, index) => ({ rank: index + 1, ...byId.get(evidenceId)! })),
+      };
+  };
+
+  app.post<{ Body: { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown } | null }>(
+    '/api/retrieve',
+    async (request, reply) => {
+      const body = request.body && typeof request.body === 'object' ? request.body : {};
+      if (body.revision !== undefined) return retrieveAtRevision(body, reply);
+      const { repository: name, merge: number, question, limit = retrievalLimits.defaultLimit } = body;
+      const parts = typeof name === 'string' ? name.split('/') : [];
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        return reply.code(400).send({ error: 'The repository must be given as owner/name' });
+      }
+      if (typeof question !== 'string' || !question.trim() || question.length > retrievalLimits.maxQuestionLength) {
+        return reply.code(400).send({ error: `The question must be 1 to ${retrievalLimits.maxQuestionLength} characters` });
+      }
+      if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > retrievalLimits.maxLimit) {
+        return reply.code(400).send({ error: `The limit must be a whole number from 1 to ${retrievalLimits.maxLimit}` });
+      }
+      if (number !== undefined && (typeof number !== 'number' || !Number.isInteger(number) || number < 1)) {
+        return reply.code(400).send({ error: 'The merge must be a positive PR number' });
+      }
+      const repository = lookup({ owner: parts[0], name: parts[1] });
+      if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+      const merge = number === undefined ? undefined : repository.merges.find((candidate) => candidate.number === number);
+      if (number !== undefined && !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph });
+    },
+  );
+
   app.get<{ Params: RepositoryParams & { number: string }; Querystring: { path?: string } }>(
     '/api/repositories/:owner/:name/merges/:number/files',
     async (request, reply) => {
@@ -246,44 +312,6 @@ export function createApp({
     const code = { invalid: 400, 'not-found': 404, binary: 422, 'too-large': 413 }[result.state];
     return reply.code(code).send({ error: result.error });
   });
-
-  app.post<{ Body: { repository?: unknown; revision?: unknown; question?: unknown; ranker?: unknown } | null }>(
-    '/api/retrieve',
-    async (request, reply) => {
-      const body = request.body && typeof request.body === 'object' ? request.body : {};
-      const { revision, question, ranker = 'auto' } = body;
-      const [owner, name, ...rest] = typeof body.repository === 'string' ? body.repository.split('/') : [];
-      if (!owner || !name || rest.length) return reply.code(400).send({ error: 'The repository must be owner/name' });
-      if (typeof revision !== 'string') return reply.code(400).send({ error: 'A revision is required' });
-      if (typeof question !== 'string' || !question.trim() || question.length > 1000) {
-        return reply.code(400).send({ error: 'A question of at most 1000 characters is required' });
-      }
-      if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
-      const repository = lookup({ owner, name });
-      if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
-
-      const id = repositoryId(repository);
-      const pool = await buildEvidencePool({
-        graph,
-        repository: id,
-        repositoryPath: gitRoot && existsSync(localRepositoryPath(gitRoot, repository)) ? localRepositoryPath(gitRoot, repository) : undefined,
-        revision,
-        question,
-      });
-      if (pool.state === 'unavailable') return { repository: id, revision, question, state: 'unavailable', reason: pool.reason };
-
-      const ranked = await rankEvidence(question, pool.items.map(({ id, name, path, text }) => ({ id, text: `${path}\n${name}\n${text}` })), ranker, rerank);
-      const byId = new Map(pool.items.map((item) => [item.id, item]));
-      return {
-        repository: id,
-        revision,
-        question,
-        state: 'available',
-        ranker: ranked.ranker,
-        evidence: ranked.ids.map((evidenceId, index) => ({ rank: index + 1, ...byId.get(evidenceId)! })),
-      };
-    },
-  );
 
   if (clientRoot) app.register(fastifyStatic, { root: clientRoot });
 

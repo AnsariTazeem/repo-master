@@ -1,0 +1,249 @@
+{
+  "version": 1,
+  "merges": [
+    {
+      "repository": "RocketChat/Rocket.Chat",
+      "merge": 40991,
+      "landed": "096b993ac674a676a7a6d169f45d5c157f1872db"
+    },
+    {
+      "repository": "RocketChat/Rocket.Chat",
+      "merge": 43647,
+      "landed": "370295b5a1d4c81b56505c5c8136f6624eecb6f6"
+    },
+    {
+      "repository": "cli/cli",
+      "merge": 15238,
+      "landed": "5f8ac9e06ca509c0f71babc294e1f9b243e800c5"
+    }
+  ],
+  "spans": [
+    {
+      "id": "retry-policy",
+      "merge": 40991,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/client/views/room/hooks/useOpenRoom.ts",
+      "startLine": 146,
+      "endLine": 154,
+      "anchor": "failureCount < 4"
+    },
+    {
+      "id": "loading-fallback",
+      "merge": 40991,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/client/views/room/providers/RoomProvider.tsx",
+      "startLine": 110,
+      "endLine": 112,
+      "anchor": "<RoomSkeleton />"
+    },
+    {
+      "id": "embedded-choice",
+      "merge": 40991,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/client/views/room/RoomRoute.tsx",
+      "startLine": 30,
+      "endLine": 34,
+      "anchor": "<RoomOpenerEmbedded"
+    },
+    {
+      "id": "embedded-opens-room",
+      "merge": 40991,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/client/views/room/RoomOpenerEmbedded.tsx",
+      "startLine": 30,
+      "endLine": 30,
+      "anchor": "useOpenRoom({ type, reference })"
+    },
+    {
+      "id": "embedded-skeleton",
+      "merge": 40991,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/client/views/room/RoomOpenerEmbedded.tsx",
+      "startLine": 54,
+      "endLine": 55,
+      "anchor": "isLoading && <RoomSkeleton />"
+    },
+    {
+      "id": "thread-room-check",
+      "merge": 43647,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/server/modules/apps/bridges/uploads.ts",
+      "startLine": 36,
+      "endLine": 38,
+      "anchor": "parent.rid !== rid"
+    },
+    {
+      "id": "thread-message-data",
+      "merge": 43647,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/server/modules/apps/bridges/uploads.ts",
+      "startLine": 85,
+      "endLine": 89,
+      "anchor": "msgData: { tmid: details.threadId }"
+    },
+    {
+      "id": "strip-thread-id",
+      "merge": 43647,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/server/modules/apps/bridges/uploads.ts",
+      "startLine": 13,
+      "endLine": 20,
+      "anchor": "const { threadId, ...rest } = details;"
+    },
+    {
+      "id": "test-thread-set",
+      "merge": 43647,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/server/modules/apps/bridges/uploads.test.ts",
+      "startLine": 49,
+      "endLine": 54,
+      "anchor": "passes msgData.tmid"
+    },
+    {
+      "id": "test-thread-absent",
+      "merge": 43647,
+      "repository": "RocketChat/Rocket.Chat",
+      "path": "apps/meteor/server/modules/apps/bridges/uploads.test.ts",
+      "startLine": 56,
+      "endLine": 60,
+      "anchor": "passes no msgData without threadId"
+    },
+    {
+      "id": "attach-flag",
+      "merge": 15238,
+      "repository": "cli/cli",
+      "path": "pkg/cmd/pr/review/review.go",
+      "startLine": 187,
+      "endLine": 187,
+      "anchor": "attachments.AddFlag(cmd)"
+    },
+    {
+      "id": "upload-and-attach",
+      "merge": 15238,
+      "repository": "cli/cli",
+      "path": "pkg/cmd/pr/review/review.go",
+      "startLine": 236,
+      "endLine": 246,
+      "anchor": "uploader.UploadAndAttach"
+    },
+    {
+      "id": "attach-limit-help",
+      "merge": 15238,
+      "repository": "cli/cli",
+      "path": "pkg/cmd/pr/review/review.go",
+      "startLine": 71,
+      "endLine": 71,
+      "anchor": "up to 50 files"
+    },
+    {
+      "id": "test-attach-alone",
+      "merge": 15238,
+      "repository": "cli/cli",
+      "path": "pkg/cmd/pr/review/review_test.go",
+      "startLine": 183,
+      "endLine": 187,
+      "anchor": "attach alone without review type fails non-interactively"
+    }
+  ],
+  "questions": [
+    {
+      "id": "retry-policy",
+      "merge": 40991,
+      "question": "Which errors does the open room query refuse to retry, and how many attempts does it allow?",
+      "required": [
+        "retry-policy"
+      ]
+    },
+    {
+      "id": "loading-fallback",
+      "merge": 40991,
+      "question": "What does RoomProvider show while the room is not loaded yet?",
+      "required": [
+        "loading-fallback"
+      ]
+    },
+    {
+      "id": "embedded-choice",
+      "merge": 40991,
+      "question": "Where does RoomRoute choose the embedded opener?",
+      "required": [
+        "embedded-choice"
+      ]
+    },
+    {
+      "id": "embedded-flow",
+      "merge": 40991,
+      "question": "Does the embedded room opener use useOpenRoom and show a skeleton while loading?",
+      "required": [
+        "embedded-opens-room",
+        "embedded-skeleton"
+      ]
+    },
+    {
+      "id": "thread-room-check",
+      "merge": 43647,
+      "question": "Must the thread parent message belong to the same room before an app upload proceeds?",
+      "required": [
+        "thread-room-check"
+      ]
+    },
+    {
+      "id": "thread-message-data",
+      "merge": 43647,
+      "question": "How is threadId passed on as msgData when an app creates an upload?",
+      "required": [
+        "thread-message-data",
+        "test-thread-set"
+      ]
+    },
+    {
+      "id": "thread-absent",
+      "merge": 43647,
+      "question": "What happens to msgData when an app omits threadId?",
+      "required": [
+        "thread-message-data",
+        "test-thread-absent"
+      ]
+    },
+    {
+      "id": "strip-thread-id",
+      "merge": 43647,
+      "question": "Is threadId removed from the upload details before the file is stored?",
+      "required": [
+        "strip-thread-id"
+      ]
+    },
+    {
+      "id": "attach-flag",
+      "merge": 15238,
+      "question": "Where does gh pr review register the attach flag?",
+      "required": [
+        "attach-flag"
+      ]
+    },
+    {
+      "id": "upload-and-attach",
+      "merge": 15238,
+      "question": "Where does review upload the attached files and rewrite the body?",
+      "required": [
+        "upload-and-attach"
+      ]
+    },
+    {
+      "id": "attach-limit",
+      "merge": 15238,
+      "question": "How many files can be attached with one review command?",
+      "required": [
+        "attach-limit-help"
+      ]
+    },
+    {
+      "id": "attach-without-type",
+      "merge": 15238,
+      "question": "Which test shows --attach alone failing when the command is not interactive?",
+      "required": [
+        "test-attach-alone"
+      ]
+    }
+  ]
+}
