@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createGraphStore, graphMigration, type GraphStore } from '../graph/graph-store.ts';
 import { defaultCatalog, type CatalogSource, type MergeBasis, type RepositoryRecord } from '../merges/catalog.ts';
 
 export const defaultDatabasePath = '.cache/data/repo-master.db';
@@ -25,9 +26,12 @@ const migrations = [
      merged_at TEXT,
      UNIQUE (repository_id, number)
    );`,
+  graphMigration,
 ];
 
 export interface Store extends CatalogSource {
+  /** Revision-pinned source graph snapshots. */
+  graph: GraphStore;
   close(): void;
 }
 
@@ -46,6 +50,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   );
 
   return {
+    graph: createGraphStore(db),
     repositories: () =>
       selectRepositories.all().map((row) => ({
         owner: String(row.owner),
