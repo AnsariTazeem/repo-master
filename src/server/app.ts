@@ -17,6 +17,7 @@ import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/s
 import { localRepositoryPath, readMergeInventory } from './merges/inventory.ts';
 import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
+import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
 
 export interface AppOptions {
@@ -117,6 +118,28 @@ export function createApp({
         };
       }
       return readMergeInventory(gitRoot, repository, merge);
+    },
+  );
+
+  app.get<{ Params: RepositoryParams & { number: string } }>(
+    '/api/repositories/:owner/:name/merges/:number/overview',
+    async (request, reply) => {
+      const repository = lookup(request.params);
+      const merge = /^[1-9]\d*$/.test(request.params.number)
+        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
+        : undefined;
+      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+
+      if (merge.status && merge.status !== 'ready' && merge.status !== 'partial') {
+        return {
+          repository: repositoryId(repository),
+          merge: merge.number,
+          comparison: { before: merge.before, landed: merge.landed },
+          state: 'unavailable',
+          reason: merge.reason ?? 'This merged PR has not finished importing.',
+        };
+      }
+      return buildOverviewReport(repository, merge, { gitRoot, graph });
     },
   );
 
