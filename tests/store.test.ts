@@ -64,6 +64,6 @@ test('serves the same API responses from the store and from an injected catalog'
     deepStrictEqual(a.json(), b.json());
   }
   const merges = (await fromStore.inject('/api/repositories/RocketChat/Rocket.Chat/merges')).json();
-  deepStrictEqual(Object.keys(merges.merges[0]), ['number', 'url', 'before', 'landed']);
+  deepStrictEqual(Object.keys(merges.merges[0]), ['number', 'url', 'before', 'landed', 'basis', 'status']);
   strictEqual((await fromStore.inject('/api/repositories/nobody/none/merges')).statusCode, 404);
 });

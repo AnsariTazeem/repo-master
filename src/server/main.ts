@@ -1,23 +1,35 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createApp } from './app.ts';
+import { createGithubClient } from './imports/github.ts';
+import { createImporter } from './imports/importer.ts';
+import { createImportService } from './imports/service.ts';
 import { defaultDatabasePath, openStore } from './store/store.ts';
 
 const clientRoot = resolve(import.meta.dirname, '../client');
 const store = openStore(resolve(process.env.REPO_MASTER_DATA ?? defaultDatabasePath));
+const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const github = createGithubClient();
+const importer = createImporter({ store, github, gitRoot });
 const app = createApp({
   store,
+  imports: createImportService({ store, github, importer }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
-  gitRoot: resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git'),
+  gitRoot,
 });
 
-app.addHook('onClose', () => store.close());
+app.addHook('onClose', async () => {
+  importer.stop();
+  await importer.idle();
+  store.close();
+});
 
 try {
   const address = await app.listen({
     host: process.env.HOST ?? '127.0.0.1',
     port: Number(process.env.PORT ?? 3001),
   });
+  importer.start(5_000);
   process.stdout.write(`Repo Master listening at ${address}\n`);
 } catch (error) {
   console.error(error);
