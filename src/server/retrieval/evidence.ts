@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFilePatch } from '../git/file-patch.ts';
 import { inspectLandedChanges, type ChangedPath } from '../git/landed-changes.ts';
-import { runGit } from '../git/run-git.ts';
+import { runGit, commitPattern } from '../git/run-git.ts';
+import { readSourceRange } from '../git/source-range.ts';
 import type { GraphStore, SnapshotKey } from '../graph/graph-store.ts';
+import type { GraphNode } from '../graph/types.ts';
 import { isSourcePath } from '../graph/revision-files.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
 import { localRepositoryPath } from '../merges/inventory.ts';
 import { buildImpactReport } from '../impact/report.ts';
+import { baselineOrder, maxCandidates, terms } from './baseline.ts';
 import { findTestReferences } from './test-references.ts';
 
 export type EvidenceKind = 'hunk' | 'symbol' | 'neighbor' | 'test';
@@ -20,12 +23,16 @@ export interface EvidenceItem {
   kind: EvidenceKind;
   roles: EvidenceKind[];
   repository: string;
-  merge: number;
+  /** The merge the excerpt was collected for; absent when it was collected from one revision alone. */
+  merge?: number;
   commit: string;
   path: string;
   startLine: number;
   endLine: number;
   text: string;
+  /** Name and graph kind of the indexed symbol, set on excerpts that were read from the graph. */
+  name?: string;
+  nodeKind?: GraphNode['kind'];
   /** Names of indexed symbols that the excerpt covers or is about. */
   symbols: string[];
   /** True for changed symbols and the dependents and use sites on their evidenced impact paths. */
@@ -316,4 +323,61 @@ async function collectTests(
       added++;
     }
   }
+}
+
+const maxNodes = 5000;
+
+export type RevisionPool =
+  | { state: 'available'; items: EvidenceItem[] }
+  | { state: 'unavailable'; reason: string };
+
+/**
+ * Builds the candidate pool for one question from the graph snapshot of a single revision, the one-revision case of the merge pool.
+ * Symbols are shortlisted by name and path, then their source is read from that same revision.
+ */
+export async function buildRevisionPool(options: {
+  graph?: GraphStore;
+  repository: string;
+  repositoryPath?: string;
+  revision: string;
+  question: string;
+}): Promise<RevisionPool> {
+  const { graph, repository, repositoryPath, revision, question } = options;
+  if (!commitPattern.test(revision)) return { state: 'unavailable', reason: 'The revision must be a full lowercase commit ID' };
+  if (!graph || !graph.findSnapshot({ repository, commit: revision })) {
+    return { state: 'unavailable', reason: 'This revision has not been indexed.' };
+  }
+  if (!repositoryPath) return { state: 'unavailable', reason: `No local Git data is available for ${repository}.` };
+
+  const nodes = graph
+    .readNodes({ repository, commit: revision }, { limit: maxNodes })
+    .filter((node) => node.kind !== 'file' && node.span);
+  const labels = nodes.map((node) => ({ id: node.id, text: `${node.name} ${node.path} ${terms(node.name).join(' ')}` }));
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+
+  const items: EvidenceItem[] = [];
+  for (const id of baselineOrder(labels, question)) {
+    if (items.length === maxCandidates) break;
+    const node = byId.get(id)!;
+    const startLine = node.span!.startLine;
+    const endLine = Math.min(node.span!.endLine, startLine + poolLimits.excerptLines - 1);
+    const source = await readSourceRange(repositoryPath, revision, node.path, startLine, endLine);
+    if (source.state !== 'ok') continue;
+    items.push({
+      id: node.id,
+      kind: 'symbol',
+      roles: ['symbol'],
+      repository,
+      commit: revision,
+      path: node.path,
+      startLine,
+      endLine,
+      text: source.lines.map((line) => line.text).join('\n'),
+      name: node.name,
+      nodeKind: node.kind,
+      symbols: [node.name],
+      onImpactPath: false,
+    });
+  }
+  return { state: 'available', items };
 }

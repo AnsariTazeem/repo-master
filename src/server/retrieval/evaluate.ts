@@ -1,5 +1,5 @@
-import type { Candidate } from './baseline.ts';
-import { rankEvidence, type RankOptions } from './rank.ts';
+import { maxCandidates, type Candidate } from './baseline.ts';
+import { rank, type RankOptions } from './rank.ts';
 
 export interface EvalCase {
   id: string;
@@ -34,9 +34,9 @@ export async function evaluateRanker(cases: EvalCase[], ranker: 'baseline' | 'si
   for (const group of cases) {
     for (const item of group.questions) {
       const began = performance.now();
-      const ranked = await rankEvidence(item.question, group.candidates, ranker, options);
+      const ranked = await rank(group.candidates.slice(0, maxCandidates), item.question, { ranker, describe: (candidate) => candidate.text, rerank: options });
       const latencyMs = Math.round((performance.now() - began) * 100) / 100;
-      const top3 = ranked.ids.slice(0, 3);
+      const top3 = ranked.items.slice(0, 3).map(({ id }) => id);
       questions.push({
         id: item.id,
         found: item.required.filter((id) => top3.includes(id)).length,

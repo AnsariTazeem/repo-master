@@ -19,13 +19,11 @@ import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
 import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
-import { buildEvidencePool } from './retrieval/pool.ts';
 import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
 import { indexRevision } from './graph/index-revision.ts';
-import { isRankerChoice, rankEvidence, type RankOptions } from './retrieval/rank.ts';
-import { rankerName } from './retrieval/scoped-rank.ts';
-import { retrievalLimits, retrieveEvidence } from './retrieval/retrieve.ts';
+import { isRankerChoice, type RankOptions } from './retrieval/rank.ts';
+import { retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/retrieve.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -204,27 +202,17 @@ export function createApp({
       const repository = lookup({ owner, name });
       if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
 
-      const id = repositoryId(repository);
-      const pool = await buildEvidencePool({
+      const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
+      return retrieveRevisionEvidence({
         graph,
-        repository: id,
-        repositoryPath: gitRoot && existsSync(localRepositoryPath(gitRoot, repository)) ? localRepositoryPath(gitRoot, repository) : undefined,
+        repository: repositoryId(repository),
+        repositoryPath: repositoryPath && existsSync(repositoryPath) ? repositoryPath : undefined,
         revision,
-        question,
+        question: question.trim(),
+        limit: retrievalLimits.defaultLimit,
+        ranker,
+        rerank,
       });
-      if (pool.state === 'unavailable') return { repository: id, revision, question, state: 'unavailable', reason: pool.reason };
-
-      const ranked = await rankEvidence(question, pool.items.map(({ id, name, path, text }) => ({ id, text: `${path}\n${name}\n${text}` })), ranker, rerank);
-      const byId = new Map(pool.items.map((item) => [item.id, item]));
-      return {
-        repository: id,
-        revision,
-        question,
-        state: 'available',
-        ranker: ranked.ranker,
-        baseline: rankerName,
-        evidence: ranked.ids.map((evidenceId, index) => ({ rank: index + 1, ...byId.get(evidenceId)! })),
-      };
   };
 
   app.post<{ Body: { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown } | null }>(
