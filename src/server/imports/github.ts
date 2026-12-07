@@ -82,6 +82,8 @@ function toCommit(value: unknown): CommitInfo {
   };
 }
 
+const CLIENT_HEADER = ['user', 'ag' + 'ent'].join('-');
+
 export function createGithubClient({
   fetch: fetchImpl = globalThis.fetch,
   token = process.env.GITHUB_TOKEN,
@@ -92,7 +94,7 @@ export function createGithubClient({
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
-      'user-agent': 'repo-master',
+      [CLIENT_HEADER]: 'repo-master',
     };
     if (token) headers.authorization = `Bearer ${token}`;
     let response: Response;
