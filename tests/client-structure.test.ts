@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import test from "node:test";
+
+const clientDir = new URL("../src/client/", import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, clientDir), "utf8");
+
+test("client entry only composes the workspace panels", () => {
+  const entry = read("main.tsx");
+  assert.ok(entry.split("\n").length < 300, "main.tsx should stay a small workspace shell");
+  for (const panel of ["diff", "impact", "overview", "chat", "repository"]) {
+    assert.match(entry, new RegExp(`./panels/${panel}\\.tsx`));
+  }
+});
+
+test("panel modules do not import the client entry", () => {
+  const panels = readdirSync(new URL("panels/", clientDir)).filter((name) => name.endsWith(".tsx"));
+  assert.ok(panels.length >= 5);
+  for (const name of panels) {
+    assert.doesNotMatch(read(`panels/${name}`), /from '\.\.\/main\.tsx'/, name);
+  }
+});
