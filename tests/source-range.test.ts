@@ -13,7 +13,7 @@ function createFixture() {
   const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
   git('init', '--quiet');
   git('config', 'user.name', 'Repo Master fixture');
-  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.email', 'fixture@users.noreply.github.com');
   git('config', 'commit.gpgsign', 'false');
   writeFileSync(join(repository, 'src', 'long.txt'), Array.from({ length: 500 }, (_, i) => `row ${i + 1}`).join('\n') + '\n');
   writeFileSync(join(repository, 'blob.bin'), Buffer.from([0, 1, 2]));

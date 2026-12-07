@@ -21,7 +21,7 @@ function createFixture() {
 
   git('init', '--quiet');
   git('config', 'user.name', 'Repo Master fixture');
-  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.email', 'fixture@users.noreply.github.com');
   git('config', 'commit.gpgsign', 'false');
   write('modified.txt', numbered(20));
   write('deleted.txt', 'one\ntwo\n');
@@ -46,7 +46,7 @@ function createFixture() {
       owner: 'acme',
       name: 'widgets',
       defaultBranch: 'main',
-      merges: [{ number: 7, url: 'https://example.invalid/acme/widgets/pull/7', before, landed }],
+      merges: [{ number: 7, url: 'https://github.com/acme/widgets/pull/7', before, landed }],
     },
   ];
   const blobPath = (revision: string, path: string) => {
