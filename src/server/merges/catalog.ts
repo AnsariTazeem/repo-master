@@ -7,7 +7,16 @@ export interface MergeRecord {
   basis?: MergeBasis;
   /** ISO-8601 time the pull request was merged. */
   mergedAt?: string;
+  /** Import progress; records without a status are ready. */
+  status?: ImportStatus;
+  /** Why the import failed or is incomplete. */
+  reason?: string;
+  /** Explains a basis that is weaker than a proven landed range. */
+  label?: string;
 }
+
+export const importStatuses = ['queued', 'importing', 'ready', 'partial', 'failed'] as const;
+export type ImportStatus = (typeof importStatuses)[number];
 
 export const mergeBases = ['merge-commit', 'squash', 'rebase', 'submitted-patch'] as const;
 export type MergeBasis = (typeof mergeBases)[number];
@@ -16,7 +25,11 @@ export interface RepositoryRecord {
   owner: string;
   name: string;
   defaultBranch: string;
+  /** `active` marks built-in data and counts as ready. */
   status?: string;
+  /** Tracked branch when it differs from the default branch. */
+  branch?: string;
+  failureReason?: string;
   merges: MergeRecord[];
 }
 

@@ -18,11 +18,11 @@ test('runs migrations once and seeds the demo catalog without duplicates', (cont
   const first = openStore(path);
   const snapshot = first.repositories();
   first.close();
-  strictEqual(schemaVersion(path), 1);
+  strictEqual(schemaVersion(path), 2);
 
   const second = openStore(path);
   context.after(() => second.close());
-  strictEqual(schemaVersion(path), 1);
+  strictEqual(schemaVersion(path), 2);
   deepStrictEqual(second.repositories(), snapshot);
   strictEqual(snapshot.length, defaultCatalog.length);
   strictEqual(snapshot[0].merges.length, defaultCatalog[0].merges.length);
