@@ -8,6 +8,8 @@ export interface RepositorySummary {
   owner: string;
   name: string;
   defaultBranch: string;
+  status: 'queued' | 'importing' | 'ready' | 'partial' | 'failed';
+  failureReason?: string;
 }
 
 async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -27,3 +29,14 @@ export const listMerges = (repository: RepositorySummary, signal: AbortSignal) =
 
 export const readInventory = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
   getJson<MergeInventory>(`${repositoryPath(repository)}/merges/${merge}/inventory`, signal);
+
+export async function addRepository(url: string, branch: string): Promise<RepositorySummary> {
+  const response = await fetch('/api/repositories', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url, ...(branch ? { branch } : {}) }),
+  });
+  const body = (await response.json().catch(() => ({}))) as { error?: string; repository?: RepositorySummary };
+  if (!response.ok || !body.repository) throw new Error(body.error ?? `The repository could not be added (${response.status}).`);
+  return body.repository;
+}
