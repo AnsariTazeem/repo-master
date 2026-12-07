@@ -23,7 +23,7 @@ import { buildEvidencePool } from './retrieval/pool.ts';
 import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
 import { indexRevision } from './graph/index-revision.ts';
-import { isRankerChoice, rankEvidence, type RankOptions } from './retrieval/rank.ts';
+import { isRankerChoice, rank, type RankOptions } from './retrieval/rank.ts';
 import { rankerName } from './retrieval/scoped-rank.ts';
 import { retrievalLimits, retrieveEvidence } from './retrieval/retrieve.ts';
 
@@ -214,8 +214,7 @@ export function createApp({
       });
       if (pool.state === 'unavailable') return { repository: id, revision, question, state: 'unavailable', reason: pool.reason };
 
-      const ranked = await rankEvidence(question, pool.items.map(({ id, name, path, text }) => ({ id, text: `${path}\n${name}\n${text}` })), ranker, rerank);
-      const byId = new Map(pool.items.map((item) => [item.id, item]));
+      const ranked = await rank(pool.items, question, { ranker, describe: ({ name, path, text }) => `${path}\n${name}\n${text}`, rerank });
       return {
         repository: id,
         revision,
@@ -223,7 +222,7 @@ export function createApp({
         state: 'available',
         ranker: ranked.ranker,
         baseline: rankerName,
-        evidence: ranked.ids.map((evidenceId, index) => ({ rank: index + 1, ...byId.get(evidenceId)! })),
+        evidence: ranked.items.map((item, index) => ({ rank: index + 1, ...item })),
       };
   };
 

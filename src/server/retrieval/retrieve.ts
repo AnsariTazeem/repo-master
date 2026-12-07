@@ -2,9 +2,8 @@ import type { GraphStore } from '../graph/graph-store.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
 import { buildEvidencePool, type EvidenceItem, type PoolNote } from './evidence.ts';
 import { maxCandidates } from './baseline.ts';
-import { rankEvidence, type RankerChoice, type RankerReport, type RankOptions } from './rank.ts';
+import { rank, type RankerChoice, type RankerReport, type RankOptions } from './rank.ts';
 import { rankScopedEvidence, rankerName } from './scoped-rank.ts';
-import { sieKey } from './sie.ts';
 
 export const retrievalLimits = { defaultLimit: 10, maxLimit: 50, maxQuestionLength: 1000 };
 
@@ -71,29 +70,28 @@ export async function retrieveEvidence(
   for (const failure of failures) notes.push({ kind: 'out-of-scope', detail: failure });
 
   const commits = selected.filter((candidate) => merges.includes(candidate.number)).flatMap((candidate) => [candidate.before, candidate.landed]);
-  const requested = options.ranker ?? 'auto';
   const ranked = rankScopedEvidence(items, question, { repository: id, commits, merge: merge?.number }, { limit: Math.max(limit, maxCandidates) });
   if (ranked.capped) notes.push({ kind: 'truncated', detail: 'More excerpts matched than the candidate cap allows; lower-scoring matches were not considered.' });
   if (!ranked.matched) notes.push({ kind: 'out-of-scope', detail: 'No excerpt in the pinned revisions matched this question.' });
 
-  // The reranker orders the same capped head of the baseline results that the chat route ranks.
-  let results = ranked.results;
-  let ranker: RankerReport = { requested, used: 'baseline', status: 'ok' };
-  if (requested === 'sie' || (requested === 'auto' && sieKey() !== undefined)) {
-    const head = results.slice(0, maxCandidates);
-    const candidates = head.map(({ item }) => ({ id: item.id, text: `${item.path}\n${item.symbols.join(' ')}\n${item.text}` }));
-    const reranked = await rankEvidence(question, candidates, 'sie', options.rerank);
-    ranker = { ...reranked.ranker, requested };
-    if (reranked.ranker.used === 'sie') {
-      const byId = new Map(head.map((entry) => [entry.item.id, entry]));
-      results = [...reranked.ids.map((evidenceId) => byId.get(evidenceId)!), ...results.slice(maxCandidates)];
-    }
-  }
+  // The reranker orders the same capped head of the scored results that the chat route ranks.
+  const scored = new Map(ranked.results.map((entry) => [entry.item.id, entry]));
+  const reranked = await rank(
+    ranked.results.map(({ item }) => item),
+    question,
+    {
+      ranker: options.ranker,
+      describe: (item) => `${item.path}\n${item.symbols.join(' ')}\n${item.text}`,
+      order: (ordered) => ordered,
+      rerank: options.rerank,
+    },
+  );
+  const results = reranked.items.map((item) => scored.get(item.id)!);
 
   return {
     ...base,
     state: 'available',
-    ranker,
+    ranker: reranked.ranker,
     baseline: rankerName,
     evidence: results.slice(0, limit).map(({ score, item, signals }, index) => ({ ...item, rank: index + 1, score, signals })),
     coverage: { merges, poolSize: ranked.scoped, matched: ranked.matched, notes },

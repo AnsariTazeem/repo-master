@@ -2,7 +2,7 @@ import { readSourceRange } from '../git/source-range.ts';
 import type { GraphStore } from '../graph/graph-store.ts';
 import type { ImpactResult } from '../impact/report.ts';
 import { baselineOrder, maxCandidates } from '../retrieval/baseline.ts';
-import { rankEvidence, type RankerChoice, type RankerReport, type RankOptions } from '../retrieval/rank.ts';
+import { rank, type RankerChoice, type RankerReport, type RankOptions } from '../retrieval/rank.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
 
 const maxGroups = 6;
@@ -132,14 +132,14 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
   const ordered = baselineOrder(items.map(label), question);
   const anchors = ordered.filter((id) => byId.get(id)!.role === 'changed').slice(0, maxAnchors);
   const shortlist = [...anchors, ...ordered.filter((id) => !anchors.includes(id))].slice(0, maxCandidates);
-  const ranked = await rankEvidence(question, shortlist.map((id) => label(byId.get(id)!)), requested, options.rerank);
+  const ranked = await rank(shortlist.map((id) => byId.get(id)!), question, { ranker: requested, describe: (item) => label(item).text, rerank: options.rerank });
   actions.push({ step: 'rank', outcome: `${ranked.ranker.used} ${ranked.ranker.status}${ranked.ranker.reason ? `: ${ranked.ranker.reason}` : ''}` });
   if (ranked.ranker.status === 'unavailable') {
     unverified.push(`The ${ranked.ranker.requested} ranker was unavailable (${ranked.ranker.reason}); evidence is ordered by keyword match.`);
   }
 
   // Evidence on a verified impact path precedes keyword matches; the ranker orders each part.
-  const rankedItems = ranked.ids.map((id) => byId.get(id)!);
+  const rankedItems = ranked.items;
   const groups = new Map<string, ChatEvidence[]>();
   for (const item of [...rankedItems.filter((item) => item.impact), ...rankedItems.filter((item) => !item.impact)]) {
     groups.set(item.path, [...(groups.get(item.path) ?? []), item]);

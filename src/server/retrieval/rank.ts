@@ -1,4 +1,4 @@
-import { baselineOrder, maxCandidates, type Candidate } from './baseline.ts';
+import { baselineOrder, maxCandidates } from './baseline.ts';
 import { rerankWithSie, sieKey, type RerankOptions } from './sie.ts';
 
 export type RankerChoice = 'baseline' | 'sie' | 'auto';
@@ -17,31 +17,51 @@ export interface RankerReport {
   latencyMs?: number;
 }
 
-export interface RankedEvidence {
-  ids: string[];
+export type RankOptions = Pick<RerankOptions, 'fetch' | 'sleep' | 'timeoutMs' | 'maxRetries' | 'model' | 'baseUrl'>;
+
+export interface RankedItems<T> {
+  items: T[];
   ranker: RankerReport;
 }
 
-export type RankOptions = Pick<RerankOptions, 'fetch' | 'sleep' | 'timeoutMs' | 'maxRetries' | 'model' | 'baseUrl'>;
+export interface RankConfig<T> {
+  ranker?: RankerChoice;
+  /** Text the baseline and the reranker read for one item. */
+  describe: (item: T) => string;
+  /**
+   * First stage that orders the items before any reranking, such as the scoped signals.
+   * Without it the keyword baseline orders them.
+   */
+  order?: (items: T[]) => T[];
+  rerank?: RankOptions;
+}
 
-/** Orders at most `maxCandidates` candidates; the baseline order is always the fallback. */
-export async function rankEvidence(
-  question: string,
-  candidates: Candidate[],
-  requested: RankerChoice = 'auto',
-  options: RankOptions = {},
-): Promise<RankedEvidence> {
-  const pool = candidates.slice(0, maxCandidates);
-  const baseline = baselineOrder(pool, question);
-  const byId = new Map(pool.map((candidate) => [candidate.id, candidate]));
-  const ordered = baseline.map((id) => byId.get(id)!);
-  const useSie = requested === 'sie' || (requested === 'auto' && sieKey() !== undefined);
-  if (!useSie) return { ids: baseline, ranker: { requested, used: 'baseline', status: 'ok' } };
-  if (!ordered.length) return { ids: [], ranker: { requested, used: 'sie', status: 'ok' } };
-
-  const result = await rerankWithSie({ ...options, question, candidates: ordered });
-  if (result.status === 'ok') {
-    return { ids: result.ids, ranker: { requested, used: 'sie', status: 'ok', model: result.model, latencyMs: result.latencyMs } };
+/**
+ * Orders evidence for a question. The first stage (keyword baseline or the given order) always runs.
+ * When the SIE reranker is requested, or chosen by `auto` because a key is set, it reorders the first
+ * `maxCandidates` items; any failure keeps the first-stage order and reports why.
+ */
+export async function rank<T extends { id: string }>(items: T[], question: string, config: RankConfig<T>): Promise<RankedItems<T>> {
+  const requested = config.ranker ?? 'auto';
+  const { describe } = config;
+  let ordered: T[];
+  if (config.order) ordered = config.order(items);
+  else {
+    const byId = new Map(items.map((item) => [item.id, item]));
+    ordered = baselineOrder(items.map((item) => ({ id: item.id, text: describe(item) })), question).map((id) => byId.get(id)!);
   }
-  return { ids: baseline, ranker: { requested, used: 'baseline', status: 'unavailable', reason: result.reason } };
+  const useSie = requested === 'sie' || (requested === 'auto' && sieKey() !== undefined);
+  if (!useSie) return { items: ordered, ranker: { requested, used: 'baseline', status: 'ok' } };
+  const head = ordered.slice(0, maxCandidates);
+  if (!head.length) return { items: ordered, ranker: { requested, used: 'sie', status: 'ok' } };
+
+  const result = await rerankWithSie({ ...config.rerank, question, candidates: head.map((item) => ({ id: item.id, text: describe(item) })) });
+  if (result.status === 'ok') {
+    const byId = new Map(head.map((item) => [item.id, item]));
+    return {
+      items: [...result.ids.map((id) => byId.get(id)!), ...ordered.slice(maxCandidates)],
+      ranker: { requested, used: 'sie', status: 'ok', model: result.model, latencyMs: result.latencyMs },
+    };
+  }
+  return { items: ordered, ranker: { requested, used: 'baseline', status: 'unavailable', reason: result.reason } };
 }
