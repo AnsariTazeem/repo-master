@@ -1,5 +1,6 @@
 import { inspectLandedChanges, type ChangedPath } from './landed-changes.ts';
 import { runGit } from './run-git.ts';
+import { prepareMergeBlobs, skipDetail, skippedFile } from '../merges/merge-blobs.ts';
 
 export interface PatchLine {
   kind: 'context' | 'add' | 'remove';
@@ -87,6 +88,7 @@ export async function readFilePatch(
   }
   if (!changed) return { state: 'not-changed' };
   const { status } = changed;
+  const blobs = await prepareMergeBlobs(repository, { before, landed }).catch(() => undefined);
 
   let output: Buffer;
   try {
@@ -104,6 +106,8 @@ export async function readFilePatch(
       return { state: 'oversized', status, reason: `The patch is larger than ${maxBytes} bytes and is not shown.` };
     }
     if (typeof code === 'number') {
+      const skipped = skippedFile(blobs, landed, path) ?? skippedFile(blobs, before, path);
+      if (blobs && skipped) return { state: 'missing', status, reason: skipDetail(blobs, skipped.reason) };
       return { state: 'missing', status, reason: 'A file version needed for this patch is missing from the local Git data.' };
     }
     return { state: 'unavailable', status, reason: 'The patch could not be read from the local Git data.' };

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { missingBlobIds, treeBlobs } from '../git/blob-fetch.ts';
 import { commitPattern, requireCommit, runGit } from '../git/run-git.ts';
 
 export const defaultFileBudget = 600;
@@ -22,13 +23,25 @@ export interface RevisionBlob {
   path: string;
   /** Present when the blob was read and is valid UTF-8 text within the size limit. */
   text?: string;
-  /** Why the blob could not be read as text. */
-  skipped?: 'missing' | 'too-large' | 'binary';
+  /** Why the blob could not be read as text. `fetch-limit` means its contents were not fetched within the merge limits. */
+  skipped?: 'missing' | 'too-large' | 'binary' | 'fetch-limit';
 }
 
-/** Reads blobs for paths at a commit with one `git cat-file --batch` process. Never touches a working tree. */
+/**
+ * Reads blobs for paths at a commit with one `git cat-file --batch` process. Never touches a working tree.
+ * Files whose contents are not stored locally are reported as `missing` without being read.
+ */
 export async function readRevisionBlobs(repository: string, commit: string, paths: string[]): Promise<RevisionBlob[]> {
   if (!commitPattern.test(commit)) throw new Error('Revision must be a full lowercase Git commit ID');
+  if (paths.length === 0) return [];
+  const ids = await treeBlobs(repository, commit, paths);
+  const absent = await missingBlobIds(repository, commit);
+  const readable = paths.filter((path) => ids.has(path) && !absent.has(ids.get(path)!));
+  const read = new Map((await readBlobBatch(repository, commit, readable)).map((blob) => [blob.path, blob]));
+  return paths.map((path) => read.get(path) ?? { path, skipped: 'missing' });
+}
+
+async function readBlobBatch(repository: string, commit: string, paths: string[]): Promise<RevisionBlob[]> {
   if (paths.length === 0) return [];
   const child = spawn('git', ['--literal-pathspecs', '-C', repository, 'cat-file', '--batch'], {
     env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },

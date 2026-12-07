@@ -8,6 +8,7 @@ import { isSourcePath } from '../graph/revision-files.ts';
 import type { GraphEdge, GraphNode, SourceSpan } from '../graph/types.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
 import { localGitPath } from '../merges/inventory.ts';
+import { prepareMergeBlobs, skipDetail } from '../merges/merge-blobs.ts';
 import { mapHunksToSymbols, type HunkRef } from './changed-symbols.ts';
 import {
   impactDefaults,
@@ -153,6 +154,7 @@ export async function buildImpactReport(
   const defaults = normalizeBudgets({ fanOut: options.fanOut, nodes: options.nodes });
   const budgetsFor = (id: string): TraversalBudgets => (options.endpoint === undefined || options.endpoint === id ? requested : defaults);
 
+  const blobs = await prepareMergeBlobs(repositoryPath, comparison).catch(() => undefined);
   const indexable = files.filter((file) => isSourcePath(file.path));
   const afterKey: SnapshotKey = { repository: base.repository, commit: merge.landed };
   const beforeKey: SnapshotKey = { repository: base.repository, commit: merge.before };
@@ -160,7 +162,7 @@ export async function buildImpactReport(
   if (indexable.length && options.graph) {
     try {
       const changedPaths = files.map((file) => file.path);
-      const index = (commit: string) => indexRevision({ graph: options.graph!, repositoryPath, repository: base.repository, commit, changedPaths });
+      const index = (commit: string) => indexRevision({ graph: options.graph!, repositoryPath, repository: base.repository, commit, changedPaths, blobs });
       snapshots = { after: (await index(merge.landed)).snapshot, before: (await index(merge.before)).snapshot };
     } catch {
       return unavailable('The pinned revisions could not be indexed from the local Git data.');
@@ -274,6 +276,14 @@ export async function buildImpactReport(
     }
     if (patch.state !== 'available') {
       addLimit('patch', { kind: 'out-of-scope', detail: 'Some hunks could not be read, so those files stay file-level.' }, file.path);
+    }
+  }
+
+  for (const reason of ['limit', 'unavailable'] as const) {
+    const paths = [...new Set(blobs?.skipped.filter((item) => item.reason === reason).map((item) => item.path))].sort(compare);
+    if (blobs && paths.length) {
+      addLimit(`fetch:${reason}`, { kind: 'out-of-scope', detail: skipDetail(blobs, reason) }, '', paths.length);
+      limits.get(`fetch:${reason}`)!.paths.push(...paths.slice(0, 100));
     }
   }
 
