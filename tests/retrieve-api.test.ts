@@ -103,3 +103,17 @@ test('rejects bad input and reports an unindexed revision', async (context) => {
   const unindexed = (await retrieve({ revision: 'a'.repeat(40) })).json();
   strictEqual(unindexed.state, 'unavailable');
 });
+
+test('revision evidence carries the same fields as merge evidence', async (context) => {
+  const { retrieve } = await setup(context);
+  const body = (await retrieve({})).json();
+  const item = body.evidence[0];
+  deepStrictEqual(Object.keys(body.coverage).sort(), ['matched', 'merges', 'notes', 'poolSize']);
+  strictEqual(body.baseline, 'exact+bm25+graph');
+  strictEqual(item.rank, 1);
+  ok(typeof item.score === 'number');
+  deepStrictEqual(Object.keys(item.signals).sort(), ['bm25', 'exact', 'graph']);
+  strictEqual(item.repository, 'acme/app');
+  strictEqual(item.commit, body.revision);
+  deepStrictEqual(item.roles, ['symbol']);
+});
