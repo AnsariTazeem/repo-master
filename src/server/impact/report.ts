@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
 import { readFilePatch } from '../git/file-patch.ts';
 import { inspectLandedChanges, type ChangedPath } from '../git/landed-changes.ts';
@@ -8,7 +7,7 @@ import { indexRevision } from '../graph/index-revision.ts';
 import { isSourcePath } from '../graph/revision-files.ts';
 import type { GraphEdge, GraphNode, SourceSpan } from '../graph/types.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
-import { localRepositoryPath } from '../merges/inventory.ts';
+import { localGitPath } from '../merges/inventory.ts';
 import { mapHunksToSymbols, type HunkRef } from './changed-symbols.ts';
 import {
   impactDefaults,
@@ -141,8 +140,8 @@ export async function buildImpactReport(
   const base = { repository: repositoryId(repository), merge: merge.number, comparison };
   const unavailable = (reason: string): ImpactResult => ({ ...base, state: 'unavailable', reason });
 
-  const repositoryPath = options.gitRoot && localRepositoryPath(options.gitRoot, repository);
-  if (!repositoryPath || !existsSync(repositoryPath)) return unavailable(`No local Git data is available for ${base.repository}.`);
+  const repositoryPath = localGitPath(options.gitRoot, repository);
+  if (!repositoryPath) return unavailable(`No local Git data is available for ${base.repository}.`);
   let files: ChangedPath[];
   try {
     files = (await inspectLandedChanges(repositoryPath, merge.before, merge.landed)).files;

@@ -1,6 +1,7 @@
 import { readSourceRange } from '../git/source-range.ts';
 import type { GraphStore } from '../graph/graph-store.ts';
 import type { ImpactResult } from '../impact/report.ts';
+import { indexRevision } from '../graph/index-revision.ts';
 import { baselineOrder, maxCandidates } from '../retrieval/baseline.ts';
 import { rank, type RankerChoice, type RankerReport, type RankOptions } from '../retrieval/rank.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
@@ -121,6 +122,11 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
   const unverified = coverageNotes(impact, scope);
   if (merge) {
     actions.push({ step: 'impact', outcome: impact?.state === 'available' ? `${impact.findings.length} changed endpoints` : 'unavailable' });
+  }
+
+  // A question about a bare revision has no merge to pin a snapshot, so the revision is indexed on first use.
+  if (!merge && options.graph && repositoryPath && !options.graph.findSnapshot({ repository, commit: revision })) {
+    await indexRevision({ graph: options.graph, repositoryPath, repository, commit: revision }).catch(() => undefined);
   }
 
   const { items, poolReason } = await collectEvidence({ graph: options.graph, repository, repositoryPath, revision, question, impact, path });

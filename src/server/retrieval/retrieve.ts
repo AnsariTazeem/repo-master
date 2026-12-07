@@ -1,5 +1,6 @@
 import type { GraphStore } from '../graph/graph-store.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
+import { defaultUnavailableReason, isUsable } from '../merges/resolve.ts';
 import { buildEvidencePool, buildRevisionPool, type EvidenceItem, type PoolNote } from './evidence.ts';
 import { maxCandidates } from './baseline.ts';
 import { rank, type RankerChoice, type RankerReport, type RankOptions } from './rank.ts';
@@ -31,8 +32,6 @@ export type RetrievalResult =
     }
   | { repository: string; revision?: string; merge?: number; question: string; limit: number; state: 'unavailable'; reason: string };
 
-const usable = (merge: MergeRecord) => !merge.status || merge.status === 'ready' || merge.status === 'partial';
-
 /**
  * Retrieves ranked evidence for a question about one merge, or about every ready merge of the repository
  * when no merge is named. Only excerpts from the pinned revisions of the selected merges are considered.
@@ -46,10 +45,10 @@ export async function retrieveEvidence(
 ): Promise<RetrievalResult> {
   const id = repositoryId(repository);
   const base = { repository: id, ...(merge ? { merge: merge.number } : {}), question, limit };
-  const selected = merge ? [merge] : repository.merges.filter(usable);
+  const selected = merge ? [merge] : repository.merges.filter(isUsable);
   const unavailable = (reason: string): RetrievalResult => ({ ...base, state: 'unavailable', reason });
 
-  if (merge && !usable(merge)) return unavailable(merge.reason ?? 'This merged PR has not finished importing.');
+  if (merge && !isUsable(merge)) return unavailable(merge.reason ?? defaultUnavailableReason);
   if (!selected.length) return unavailable('This repository has no merged PRs ready for retrieval.');
 
   const items: EvidenceItem[] = [];

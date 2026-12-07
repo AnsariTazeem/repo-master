@@ -87,3 +87,17 @@ test('rejects bad input and unknown logs', async (context) => {
   strictEqual((await chat({ merge: 99 })).statusCode, 404);
   strictEqual((await app.inject('/api/chat/unknown/log')).statusCode, 404);
 });
+
+test('a question about a bare revision is indexed on first use', async (context) => {
+  const { chat, landed } = setup(context);
+  const response = await chat({ merge: undefined, revision: landed });
+  strictEqual(response.statusCode, 200);
+  ok(response.json().citations.length > 0);
+});
+
+test('chat rejects a blank question and an unknown ranker', async (context) => {
+  const { chat } = setup(context);
+  strictEqual((await chat({ question: '  ' })).statusCode, 400);
+  strictEqual((await chat({ question: 'x'.repeat(1001) })).statusCode, 400);
+  strictEqual((await chat({ ranker: 'other' })).statusCode, 400);
+});
