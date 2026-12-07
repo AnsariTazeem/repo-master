@@ -15,6 +15,8 @@ import {
   fileGraphWidth,
   fileSelectionScope,
   isSelectKey,
+  keepSelectionInScope,
+  scrollRowIntoView,
   resolveSelectedPath,
   type FileSelection,
 } from './file-graph.ts';
@@ -153,9 +155,7 @@ function DiffInventory({
 }) {
   const rows = useRef<HTMLTableSectionElement>(null);
   useEffect(() => {
-    if (!selectedPath) return;
-    const row = [...(rows.current?.rows ?? [])].find((candidate) => candidate.dataset.path === selectedPath);
-    row?.scrollIntoView?.({ block: 'nearest' });
+    scrollRowIntoView(rows.current?.rows ?? [], selectedPath);
   }, [selectedPath]);
 
   let body;
@@ -388,6 +388,7 @@ function Workspace() {
 
   const scope = fileSelectionScope(repository?.id, merge?.number);
   const [fileSelection, setFileSelection] = useState<FileSelection>();
+  if (keepSelectionInScope(fileSelection, scope) !== fileSelection) setFileSelection(undefined);
   const selectedPath = resolveSelectedPath(
     fileSelection,
     scope,

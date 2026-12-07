@@ -163,4 +163,22 @@ export function resolveSelectedPath(
   return files.some((file) => file.path === selection.path) ? selection.path : undefined;
 }
 
+/** Drops a selection made in another repository or merge so it cannot return later. */
+export const keepSelectionInScope = (selection: FileSelection | undefined, scope: string) =>
+  selection && selection.scope === scope ? selection : undefined;
+
+/** Scrolls the row for the path into view; returns whether a row was found. */
+export function scrollRowIntoView(
+  rows: Iterable<{ dataset: { path?: string }; scrollIntoView?: (options?: { block: 'nearest' }) => void }>,
+  path: string | undefined,
+) {
+  if (!path) return false;
+  for (const row of rows) {
+    if (row.dataset.path !== path) continue;
+    row.scrollIntoView?.({ block: 'nearest' });
+    return true;
+  }
+  return false;
+}
+
 export const isSelectKey = (key: string) => key === 'Enter' || key === ' ' || key === 'Spacebar';

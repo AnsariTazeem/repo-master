@@ -113,3 +113,31 @@ test('selection resolves only for the same merge scope and a path in the invento
   strictEqual(isSelectKey('Enter') && isSelectKey(' '), true);
   strictEqual(isSelectKey('a'), false);
 });
+
+test('a selection is cleared when the merge or repository changes and does not return', async () => {
+  const { fileSelectionScope, keepSelectionInScope } = await import('../src/client/file-graph.ts');
+  const scope = fileSelectionScope('RocketChat/Rocket.Chat', 40991);
+  const selection = { scope, path: 'a.ts' };
+  strictEqual(keepSelectionInScope(selection, scope), selection);
+  let state: typeof selection | undefined = selection;
+  for (const next of [
+    fileSelectionScope('RocketChat/Rocket.Chat', 99999),
+    fileSelectionScope('other/repo', 40991),
+  ]) {
+    state = keepSelectionInScope(state, next);
+    strictEqual(state, undefined);
+    state = keepSelectionInScope(state, scope);
+    strictEqual(state, undefined);
+  }
+});
+
+test('scrolls only the row for the selected path into view', async () => {
+  const { scrollRowIntoView } = await import('../src/client/file-graph.ts');
+  const calls: string[] = [];
+  const row = (path: string) => ({ dataset: { path }, scrollIntoView: () => void calls.push(path) });
+  strictEqual(scrollRowIntoView([row('a.ts'), row('b.ts')], 'b.ts'), true);
+  deepStrictEqual(calls, ['b.ts']);
+  strictEqual(scrollRowIntoView([row('a.ts')], 'missing.ts'), false);
+  strictEqual(scrollRowIntoView([row('a.ts')], undefined), false);
+  deepStrictEqual(calls, ['b.ts']);
+});
