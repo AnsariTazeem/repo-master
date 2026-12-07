@@ -14,3 +14,7 @@ export function citationImpact(citation: Pick<Citation, 'impact'>): ImpactSelect
 
 /** Sentence text without its `[n]` citation markers; the citations are shown as links instead. */
 export const stripCitationMarkers = (text: string) => text.replace(/\s*(?:\[\d+\])+\s*$/, '').trim();
+
+export function submitsOnKey(key: string, shiftKey: boolean, composing: boolean): boolean {
+  return key === 'Enter' && !shiftKey && !composing;
+}

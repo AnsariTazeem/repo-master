@@ -45,7 +45,7 @@ import {
   spanLabel,
   type ImpactSelection,
 } from './impact-graph.ts';
-import { citationImpact, citationLabel, stripCitationMarkers } from './chat-view.ts';
+import { citationImpact, citationLabel, stripCitationMarkers, submitsOnKey } from './chat-view.ts';
 import { buildExplorerRows, filterExplorerRows, filterMerges, nextTabIndex } from './workspace-panels.ts';
 import type { ChangedPath } from '../server/git/landed-changes.ts';
 import './style.css';
@@ -1337,7 +1337,10 @@ function ChatPanel({
           placeholder="Ask a question about the code"
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) event.currentTarget.form?.requestSubmit();
+            if (submitsOnKey(event.key, event.shiftKey, event.nativeEvent.isComposing)) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
           }}
         />
         <button type="submit" disabled={!repository || !draft.trim()}>
