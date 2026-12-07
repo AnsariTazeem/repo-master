@@ -878,12 +878,13 @@ code {
   font: inherit;
   color: inherit;
   background: transparent;
-  border: 1px solid #3a3a44;
+  border: 1px solid #2b2b31;
   border-radius: 4px;
   cursor: pointer;
 }
 
 .overview-toggle {
+  font-size: 0.9375rem;
   font-weight: 650;
 }
 

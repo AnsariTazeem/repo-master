@@ -30,3 +30,9 @@ test("every button, select, field, summary and link shows a focus ring and butto
   }
   assert.match(css, /\bbutton\s*\{[^}]*min-height:\s*1\.5rem/);
 });
+
+test("overview group toggles use the dock text scale and a subtle border", () => {
+  const css = stylesheet();
+  assert.match(css, /\.overview-toggle\s*\{[^}]*font-size:\s*0\.9375rem/);
+  assert.doesNotMatch(css, /#3a3a44/);
+});
