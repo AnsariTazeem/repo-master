@@ -29,7 +29,7 @@ export async function evaluateFixture(): Promise<void> {
       if (response.statusCode !== 200 || result.state !== 'available') {
         throw new Error(`Retrieval for ${question.id} was not available: ${'reason' in result ? result.reason : response.body}`);
       }
-      ranker = result.ranker;
+      ranker = result.baseline;
       scores.push(scoreQuestion(question, result.evidence, fixture));
     }
 

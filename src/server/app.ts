@@ -24,6 +24,7 @@ import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
 import { indexRevision } from './graph/index-revision.ts';
 import { isRankerChoice, rankEvidence, type RankOptions } from './retrieval/rank.ts';
+import { rankerName } from './retrieval/scoped-rank.ts';
 import { retrievalLimits, retrieveEvidence } from './retrieval/retrieve.ts';
 
 export interface AppOptions {
@@ -221,6 +222,7 @@ export function createApp({
         question,
         state: 'available',
         ranker: ranked.ranker,
+        baseline: rankerName,
         evidence: ranked.ids.map((evidenceId, index) => ({ rank: index + 1, ...byId.get(evidenceId)! })),
       };
   };
@@ -230,7 +232,7 @@ export function createApp({
     async (request, reply) => {
       const body = request.body && typeof request.body === 'object' ? request.body : {};
       if (body.revision !== undefined) return retrieveAtRevision(body, reply);
-      const { repository: name, merge: number, question, limit = retrievalLimits.defaultLimit } = body;
+      const { repository: name, merge: number, question, limit = retrievalLimits.defaultLimit, ranker = 'auto' } = body;
       const parts = typeof name === 'string' ? name.split('/') : [];
       if (parts.length !== 2 || !parts[0] || !parts[1]) {
         return reply.code(400).send({ error: 'The repository must be given as owner/name' });
@@ -244,11 +246,12 @@ export function createApp({
       if (number !== undefined && (typeof number !== 'number' || !Number.isInteger(number) || number < 1)) {
         return reply.code(400).send({ error: 'The merge must be a positive PR number' });
       }
+      if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
       const repository = lookup({ owner: parts[0], name: parts[1] });
       if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
       const merge = number === undefined ? undefined : repository.merges.find((candidate) => candidate.number === number);
       if (number !== undefined && !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
-      return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph });
+      return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph, ranker, rerank });
     },
   );
 
