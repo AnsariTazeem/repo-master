@@ -1,8 +1,8 @@
 // Fetches only the commits pinned in a merge catalog (depth 1, with their blobs) into local bare
 // repositories, so both the inventory and source reading work.
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { repositoryId, type RepositoryRecord } from './catalog.ts';
+import { runGitSync } from '../git/run-git.ts';
 import { localRepositoryPath } from './inventory.ts';
 
 export const defaultFetchBase = 'https://github.com/';
@@ -20,13 +20,14 @@ export function fetchPinnedRevisions(
 ) {
   for (const repository of catalog) {
     const path = localRepositoryPath(gitRoot, repository);
+    const remote = remoteUrl(repository, options.base);
     const git = (...args: string[]) =>
-      execFileSync('git', ['-C', path, ...args], { stdio: options.quiet ? 'ignore' : 'inherit' });
+      runGitSync(path, args, { network: { remote }, stdio: options.quiet ? 'ignore' : 'inherit', timeout: 180_000 });
 
     if (!existsSync(path)) {
       mkdirSync(path, { recursive: true });
       git('init', '--quiet', '--bare');
-      git('remote', 'add', 'origin', remoteUrl(repository, options.base));
+      git('remote', 'add', 'origin', remote);
     }
 
     const revisions = repository.merges.flatMap((merge) => [merge.before, merge.landed]);

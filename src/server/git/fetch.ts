@@ -1,30 +1,16 @@
-import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { promisify } from 'node:util';
-
-const exec = promisify(execFile);
+import { dirname, resolve } from 'node:path';
+import { runGit } from './run-git.ts';
 
 async function git(repository: string, remote: string | undefined, args: string[], timeout = 15_000) {
-  // Only the repository's own transport is allowed, and no hook or filter from fetched data can run.
-  const transport = remote?.startsWith('https://') === false ? ['-c', 'protocol.file.allow=always'] : [];
-  const { stdout } = await exec(
-    'git',
-    ['-C', repository, '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', ...transport, '-c', 'core.hooksPath=/dev/null', ...args],
-    {
-      encoding: 'utf8',
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
-      maxBuffer: 8 * 1024 * 1024,
-      timeout,
-    },
-  );
-  return stdout;
+  const stdout = await runGit(repository, args, { network: { remote }, maxBuffer: 8 * 1024 * 1024, timeout });
+  return stdout.toString('utf8');
 }
 
 /** Creates the bare repository if needed and points `origin` at the remote. */
 export async function prepareRepository(path: string, remote: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await exec('git', ['init', '--bare', '--quiet', path], { timeout: 15_000 });
+  await runGit(dirname(resolve(path)), ['init', '--bare', '--quiet', resolve(path)], { network: { remote } });
   await git(path, remote, ['config', 'remote.origin.url', remote]);
 }
 
