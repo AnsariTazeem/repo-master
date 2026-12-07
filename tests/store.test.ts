@@ -1,0 +1,69 @@
+import { deepStrictEqual, strictEqual } from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createApp } from '../src/server/app.ts';
+import { defaultCatalog, findMerge, listMerges, listRepositories, type RepositoryRecord } from '../src/server/merges/catalog.ts';
+import { openStore, schemaVersion } from '../src/server/store/store.ts';
+
+const tempDatabase = (context: { after(fn: () => void): void }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'repo-master-db-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, 'nested', 'repo-master.db');
+};
+
+test('runs migrations once and seeds the demo catalog without duplicates', (context) => {
+  const path = tempDatabase(context);
+  const first = openStore(path);
+  const snapshot = first.repositories();
+  first.close();
+  strictEqual(schemaVersion(path), 1);
+
+  const second = openStore(path);
+  context.after(() => second.close());
+  strictEqual(schemaVersion(path), 1);
+  deepStrictEqual(second.repositories(), snapshot);
+  strictEqual(snapshot.length, defaultCatalog.length);
+  strictEqual(snapshot[0].merges.length, defaultCatalog[0].merges.length);
+  strictEqual(snapshot[0].merges[0].basis, 'squash');
+  strictEqual(snapshot[0].status, 'active');
+});
+
+test('keeps imported data after closing and reopening', (context) => {
+  const path = tempDatabase(context);
+  const extra: RepositoryRecord[] = [
+    {
+      owner: 'acme',
+      name: 'widgets',
+      defaultBranch: 'main',
+      merges: [{ number: 3, url: 'https://github.com/acme/widgets/pull/3', before: 'a'.repeat(40), landed: 'b'.repeat(40), basis: 'rebase' }],
+    },
+  ];
+  openStore(path).close();
+  openStore(path, extra).close();
+
+  const reopened = openStore(path, []);
+  context.after(() => reopened.close());
+  const repositories = listRepositories(reopened);
+  deepStrictEqual(repositories.map((repository) => `${repository.owner}/${repository.name}`), ['RocketChat/Rocket.Chat', 'acme/widgets']);
+  strictEqual(findMerge(reopened, 'acme', 'widgets', 3)?.basis, 'rebase');
+  deepStrictEqual(listMerges(reopened, 'acme', 'missing'), []);
+});
+
+test('serves the same API responses from the store and from an injected catalog', async (context) => {
+  const store = openStore(tempDatabase(context));
+  context.after(() => store.close());
+  const fromStore = createApp({ store });
+  const fromCatalog = createApp({ catalog: defaultCatalog });
+  context.after(() => Promise.all([fromStore.close(), fromCatalog.close()]));
+
+  for (const url of ['/api/repositories', '/api/repositories/RocketChat/Rocket.Chat/merges']) {
+    const [a, b] = await Promise.all([fromStore.inject(url), fromCatalog.inject(url)]);
+    strictEqual(a.statusCode, 200);
+    deepStrictEqual(a.json(), b.json());
+  }
+  const merges = (await fromStore.inject('/api/repositories/RocketChat/Rocket.Chat/merges')).json();
+  deepStrictEqual(Object.keys(merges.merges[0]), ['number', 'url', 'before', 'landed']);
+  strictEqual((await fromStore.inject('/api/repositories/nobody/none/merges')).statusCode, 404);
+});

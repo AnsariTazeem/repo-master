@@ -3,12 +3,20 @@ export interface MergeRecord {
   url: string;
   before: string;
   landed: string;
+  /** How the change landed on the default branch. */
+  basis?: MergeBasis;
+  /** ISO-8601 time the pull request was merged. */
+  mergedAt?: string;
 }
+
+export const mergeBases = ['merge-commit', 'squash', 'rebase', 'submitted-patch'] as const;
+export type MergeBasis = (typeof mergeBases)[number];
 
 export interface RepositoryRecord {
   owner: string;
   name: string;
   defaultBranch: string;
+  status?: string;
   merges: MergeRecord[];
 }
 
@@ -26,7 +34,25 @@ export const defaultCatalog: RepositoryRecord[] = [
         url: 'https://github.com/RocketChat/Rocket.Chat/pull/40991',
         before: '73e12e1707baea845395e0582892f65456598672',
         landed: '096b993ac674a676a7a6d169f45d5c157f1872db',
+        basis: 'squash',
+        mergedAt: '2026-06-19T13:02:58Z',
       },
     ],
   },
 ];
+
+/** Read access to repositories and their merges; backed by memory or SQLite. */
+export interface CatalogSource {
+  repositories(): RepositoryRecord[];
+}
+
+export const listRepositories = (source: CatalogSource) => source.repositories();
+
+export const findRepository = (source: CatalogSource, owner: string, name: string) =>
+  source.repositories().find((repository) => repository.owner === owner && repository.name === name);
+
+export const listMerges = (source: CatalogSource, owner: string, name: string) =>
+  findRepository(source, owner, name)?.merges ?? [];
+
+export const findMerge = (source: CatalogSource, owner: string, name: string, number: number) =>
+  listMerges(source, owner, name).find((merge) => merge.number === number);
