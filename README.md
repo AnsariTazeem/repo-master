@@ -100,7 +100,7 @@ npm run examples:prepare  # fetch and index the reference merges
 npm run check:clean-start # start from an empty data directory and check the server
 ```
 
-The reference merges are pinned merges from public repositories, such as Rocket.Chat #40991, that the test suite and the clean-start check use.
+The reference merges are pinned merges from public repositories used by the test suite and the clean-start check.
 
 ## License
 
