@@ -46,7 +46,7 @@ test('keeps imported data after closing and reopening', (context) => {
   const reopened = openStore(path, []);
   context.after(() => reopened.close());
   const repositories = listRepositories(reopened);
-  deepStrictEqual(repositories.map((repository) => `${repository.owner}/${repository.name}`), ['RocketChat/Rocket.Chat', 'acme/widgets']);
+  deepStrictEqual(repositories.map((repository) => `${repository.owner}/${repository.name}`), ['RocketChat/Rocket.Chat', 'acme/widgets', 'cli/cli']);
   strictEqual(findMerge(reopened, 'acme', 'widgets', 3)?.basis, 'rebase');
   deepStrictEqual(listMerges(reopened, 'acme', 'missing'), []);
 });
