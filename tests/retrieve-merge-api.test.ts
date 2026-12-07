@@ -1,5 +1,5 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
-import { test, type TestContext } from 'node:test';
+import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import type { RetrievalResult } from '../src/server/retrieval/retrieve.ts';
 import { openStore } from '../src/server/store/store.ts';
@@ -33,7 +33,8 @@ test('returns ranked evidence with provenance, scores, the ranker and coverage n
   strictEqual(response.statusCode, 200);
   const result = response.json() as Extract<RetrievalResult, { state: 'available' }>;
   strictEqual(result.state, 'available');
-  strictEqual(result.ranker, 'exact+bm25+graph');
+  strictEqual(result.baseline, 'exact+bm25+graph');
+  deepStrictEqual(result.ranker, { requested: 'auto', used: 'baseline', status: 'ok' });
   ok(result.evidence.length > 0 && result.evidence.length <= 5);
   result.evidence.forEach((entry, index) => {
     strictEqual(entry.rank, index + 1);
@@ -101,4 +102,94 @@ test('gives the same excerpt a different ID in each merge that includes it', asy
   const keys = result.evidence.map((entry) => `${entry.commit}:${entry.path}:${entry.startLine}:${entry.endLine}`);
   ok(new Set(keys).size < keys.length, 'the shared revision appears in both merges');
   strictEqual(new Set(result.evidence.map((entry) => entry.id)).size, result.evidence.length);
+});
+
+const secret = 'test-secret-value';
+type Available = Extract<RetrievalResult, { state: 'available' }>;
+const savedKey = process.env.SIE_API_KEY;
+beforeEach(() => delete process.env.SIE_API_KEY);
+afterEach(() => {
+  if (savedKey === undefined) delete process.env.SIE_API_KEY;
+  else process.env.SIE_API_KEY = savedKey;
+});
+
+function setupWithReranker(context: TestContext, fetchScores: (items: string[]) => Response | Promise<Response>) {
+  const repo = createMergeRepo(context, first, second, third);
+  const store = openStore(':memory:', []);
+  const calls: string[] = [];
+  const app = createApp({
+    gitRoot: repo.root,
+    catalog: [repo.repository([[7, 0, 1]])],
+    graph: store.graph,
+    rerank: {
+      maxRetries: 0,
+      fetch: async (url, init) => {
+        calls.push(String(url));
+        const { items } = JSON.parse(String((init as RequestInit).body)) as { items: Array<{ id: string }> };
+        return fetchScores(items.map((item) => item.id));
+      },
+    },
+  });
+  context.after(async () => {
+    await app.close();
+    store.close();
+  });
+  const ask = async (payload: object) =>
+    app.inject({ method: 'POST', url: '/api/retrieve', payload: { repository: 'acme/app', merge: 7, question: 'Where does helper return a value?', ...payload } });
+  return { ask, calls };
+}
+
+test('ranker=sie orders the baseline candidates with the score route and reports it', async (context) => {
+  process.env.SIE_API_KEY = secret;
+  let favorite = '';
+  const favor = (ids: string[]) =>
+    new Response(JSON.stringify({ scores: ids.map((item_id, index) => ({ item_id, score: item_id === favorite ? 100 : -index })) }));
+  const { ask, calls } = setupWithReranker(context, favor);
+  const baseline = (await ask({ ranker: 'baseline' })).json() as Available;
+  favorite = baseline.evidence.at(-1)!.id;
+  const response = await ask({ ranker: 'sie' });
+  const result = response.json() as Available;
+  strictEqual(calls.length, 1);
+  ok(calls[0].includes('/v1/score/'));
+  strictEqual(result.ranker.requested, 'sie');
+  strictEqual(result.ranker.used, 'sie');
+  strictEqual(result.ranker.status, 'ok');
+  strictEqual(result.ranker.model, 'Qwen/Qwen3-Reranker-0.6B');
+  ok(typeof result.ranker.latencyMs === 'number');
+  strictEqual(result.baseline, 'exact+bm25+graph');
+  ok(baseline.evidence.length > 1);
+  strictEqual(result.evidence[0].id, favorite);
+  deepStrictEqual(result.evidence.map((entry) => entry.id).sort(), baseline.evidence.map((entry) => entry.id).sort());
+  result.evidence.forEach((entry, index) => strictEqual(entry.rank, index + 1));
+  ok(!response.body.includes(secret));
+});
+
+test('ranker=auto uses the reranker only when a key is present', async (context) => {
+  const { ask, calls } = setupWithReranker(context, (ids) => new Response(JSON.stringify({ scores: ids.map((item_id, index) => ({ item_id, score: 10 - index })) })));
+  const without = (await ask({ ranker: 'auto' })).json() as Available;
+  deepStrictEqual([without.ranker.requested, without.ranker.used, without.ranker.status], ['auto', 'baseline', 'ok']);
+  strictEqual(calls.length, 0);
+  process.env.SIE_API_KEY = secret;
+  const withKey = (await ask({})).json() as Available;
+  deepStrictEqual([withKey.ranker.requested, withKey.ranker.used], ['auto', 'sie']);
+  strictEqual(calls.length, 1);
+  strictEqual((await ask({ ranker: 'baseline' })).statusCode, 200);
+  strictEqual(calls.length, 1);
+});
+
+test('a reranker failure returns the baseline order with the reason and no key', async (context) => {
+  process.env.SIE_API_KEY = secret;
+  const { ask } = setupWithReranker(context, () => new Response('nope', { status: 500 }));
+  const baseline = (await ask({ ranker: 'baseline' })).json() as Available;
+  const response = await ask({ ranker: 'sie' });
+  const result = response.json() as Available;
+  deepStrictEqual([result.ranker.requested, result.ranker.used, result.ranker.status], ['sie', 'baseline', 'unavailable']);
+  ok(result.ranker.reason?.includes('500'));
+  deepStrictEqual(result.evidence.map((entry) => entry.id), baseline.evidence.map((entry) => entry.id));
+  ok(!response.body.includes(secret));
+});
+
+test('rejects an unknown ranker', async (context) => {
+  const { ask } = setupWithReranker(context, () => new Response('{}'));
+  strictEqual((await ask({ ranker: 'other' })).statusCode, 400);
 });

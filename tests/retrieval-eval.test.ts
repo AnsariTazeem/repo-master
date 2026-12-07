@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { evaluateRanker, type EvalCase } from '../src/server/retrieval/evaluate.ts';
+import { compareLabeled, formatComparison } from '../src/server/retrieval/compare.ts';
+import { evaluateFixture } from '../scripts/eval-retrieval-fixture.ts';
 
 const cases = JSON.parse(readFileSync(resolve(import.meta.dirname, '../scripts/retrieval-eval-cases.json'), 'utf8')) as EvalCase[];
 const saved = process.env.SIE_API_KEY;
@@ -49,4 +51,34 @@ test('the baseline command prints recall@3', () => {
   delete env.SIE_API_KEY;
   const out = execFileSync(process.execPath, ['scripts/eval-retrieval.ts'], { encoding: 'utf8', env });
   ok(/baseline: recall@3 \d+\/\d+/.test(out));
+});
+
+test('the labeled questions run over the same candidate pool for both rankers and compare one row per question', async () => {
+  process.env.SIE_API_KEY = 'test-secret-value';
+  const sent: string[][] = [];
+  const baseline = await evaluateFixture({ ranker: 'baseline', maxQuestions: 4 });
+  const sie = await evaluateFixture({
+    ranker: 'sie',
+    maxQuestions: 4,
+    rerank: {
+      maxRetries: 0,
+      fetch: async (_url, init) => {
+        const { items } = JSON.parse(String((init as RequestInit).body)) as { items: Array<{ id: string }> };
+        sent.push(items.map((item) => item.id).sort());
+        return new Response(JSON.stringify({ scores: items.map((item, index) => ({ item_id: item.id, score: -index })) }));
+      },
+    },
+  });
+  strictEqual(baseline.questions.length, 4);
+  strictEqual(sie.questions.length, 4);
+  ok(sie.questions.every((item) => item.ranker.used === 'sie' && item.ranker.status === 'ok'));
+  ok(baseline.questions.every((item) => item.ranker.used === 'baseline'));
+  deepStrictEqual(sent, sie.questions.map((item) => item.pool));
+  deepStrictEqual(sie.questions.map((item) => item.pool), baseline.questions.map((item) => item.pool));
+  ok(baseline.questions.every((item) => item.found <= item.required && item.recallAt3 === item.found / item.required));
+
+  const comparison = compareLabeled(baseline, sie);
+  deepStrictEqual(comparison.rows.map((row) => row.id), baseline.questions.map((item) => item.id));
+  ok(comparison.rows.every((row) => row.samePool && row.sieStatus === 'ok'));
+  ok(formatComparison(comparison).split('\n').length === comparison.rows.length + 2);
 });
