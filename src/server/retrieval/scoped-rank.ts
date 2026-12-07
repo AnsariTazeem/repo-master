@@ -134,7 +134,7 @@ export function rankScopedEvidence(
         item.id,
         item.repository,
         item.commit,
-        item.merge,
+        item.merge ?? null,
       );
     }
 

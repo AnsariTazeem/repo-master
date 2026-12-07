@@ -1,17 +1,25 @@
 import { readFilePatch } from '../git/file-patch.ts';
 import { readSourceRange } from '../git/source-range.ts';
+import type { GraphNode } from '../graph/types.ts';
 import type { GraphStore } from '../graph/graph-store.ts';
 import type { ImpactResult } from '../impact/report.ts';
-import { buildRevisionPool, type RevisionExcerpt } from '../retrieval/evidence.ts';
+import { buildRevisionPool, poolLimits } from '../retrieval/evidence.ts';
 
 /** Longest span, in lines, quoted for one piece of evidence. */
-export const maxSpanLines = 40;
+export const maxSpanLines = poolLimits.excerptLines;
 const maxChangedFiles = 12;
 const maxImpactItems = 40;
 
 export type EvidenceRole = 'changed' | 'dependent' | 'changed-file' | 'match';
 
-export interface ChatEvidence extends RevisionExcerpt {
+export interface ChatEvidence {
+  id: string;
+  name: string;
+  kind: GraphNode['kind'];
+  path: string;
+  startLine: number;
+  endLine: number;
+  text: string;
   /** Revision that holds the span. */
   revision: string;
   role: EvidenceRole;
@@ -93,7 +101,9 @@ export async function collectEvidence(scope: EvidenceScope): Promise<{ items: Ch
 
   const pool = await buildRevisionPool({ graph, repository, repositoryPath, revision, question });
   if (pool.state === 'available') {
-    for (const item of pool.items) add({ ...item, revision, role: 'match', endLine: Math.min(item.endLine, item.startLine + maxSpanLines - 1), text: item.text.split('\n').slice(0, maxSpanLines).join('\n') });
+    for (const item of pool.items) {
+      add({ id: item.id, name: item.name ?? item.symbols[0], kind: item.nodeKind ?? 'function', path: item.path, startLine: item.startLine, endLine: item.endLine, text: item.text, revision, role: 'match' });
+    }
   }
   return { items: [...items.values()], poolReason: pool.state === 'unavailable' ? pool.reason : undefined };
 }
