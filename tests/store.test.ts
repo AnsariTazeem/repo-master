@@ -18,11 +18,11 @@ test('runs migrations once and seeds the demo catalog without duplicates', (cont
   const first = openStore(path);
   const snapshot = first.repositories();
   first.close();
-  strictEqual(schemaVersion(path), 2);
+  strictEqual(schemaVersion(path), 3);
 
   const second = openStore(path);
   context.after(() => second.close());
-  strictEqual(schemaVersion(path), 2);
+  strictEqual(schemaVersion(path), 3);
   deepStrictEqual(second.repositories(), snapshot);
   strictEqual(snapshot.length, defaultCatalog.length);
   strictEqual(snapshot[0].merges.length, defaultCatalog[0].merges.length);
@@ -64,6 +64,6 @@ test('serves the same API responses from the store and from an injected catalog'
     deepStrictEqual(a.json(), b.json());
   }
   const merges = (await fromStore.inject('/api/repositories/RocketChat/Rocket.Chat/merges')).json();
-  deepStrictEqual(Object.keys(merges.merges[0]), ['number', 'url', 'before', 'landed']);
+  deepStrictEqual(Object.keys(merges.merges[0]), ['number', 'url', 'before', 'landed', 'basis', 'status']);
   strictEqual((await fromStore.inject('/api/repositories/nobody/none/merges')).statusCode, 404);
 });

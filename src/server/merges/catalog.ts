@@ -7,7 +7,16 @@ export interface MergeRecord {
   basis?: MergeBasis;
   /** ISO-8601 time the pull request was merged. */
   mergedAt?: string;
+  /** Import progress; records without a status are ready. */
+  status?: ImportStatus;
+  /** Why the import failed or is incomplete. */
+  reason?: string;
+  /** Explains a basis that is weaker than a proven landed range. */
+  label?: string;
 }
+
+export const importStatuses = ['queued', 'importing', 'ready', 'partial', 'failed'] as const;
+export type ImportStatus = (typeof importStatuses)[number];
 
 export const mergeBases = ['merge-commit', 'squash', 'rebase', 'submitted-patch'] as const;
 export type MergeBasis = (typeof mergeBases)[number];
@@ -16,7 +25,11 @@ export interface RepositoryRecord {
   owner: string;
   name: string;
   defaultBranch: string;
+  /** `active` marks built-in data and counts as ready. */
   status?: string;
+  /** Tracked branch when it differs from the default branch. */
+  branch?: string;
+  failureReason?: string;
   merges: MergeRecord[];
 }
 
@@ -42,6 +55,7 @@ export const defaultCatalog: RepositoryRecord[] = [
         url: 'https://github.com/RocketChat/Rocket.Chat/pull/43647',
         before: '16ddde914dd9bc6680f8877117e4b517408174b0',
         landed: '370295b5a1d4c81b56505c5c8136f6624eecb6f6',
+        basis: 'merge-commit',
       },
     ],
   },
@@ -55,6 +69,7 @@ export const defaultCatalog: RepositoryRecord[] = [
         url: 'https://github.com/cli/cli/pull/15238',
         before: '0ad2a63ac09cdab3dca1c2bd36fc4f3c09767940',
         landed: '5f8ac9e06ca509c0f71babc294e1f9b243e800c5',
+        basis: 'merge-commit',
       },
     ],
   },

@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  addRepository,
   listMerges,
   listRepositories,
   readFilePatch,
@@ -91,14 +92,62 @@ function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | undefined, key
   return result?.key === key ? result.value : { state: 'loading' };
 }
 
+/** Like `useLoad`, but reloads every second while `poll` is set and keeps showing the last result meanwhile. */
+function usePolled<T>(
+  load: ((signal: AbortSignal) => Promise<T>) | undefined,
+  key: string,
+  poll: boolean,
+  version = '',
+): [Loadable<T> | undefined, () => void] {
+  const [result, setResult] = useState<{ key: string; value: Loadable<T> }>();
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!load) return;
+    const request = new AbortController();
+    load(request.signal)
+      .then((value) => setResult({ key, value: { state: 'ready', value } }))
+      .catch(() => {
+        if (request.signal.aborted) return;
+        setResult((previous) => (previous?.key === key && previous.value.state === 'ready' ? previous : { key, value: { state: 'error' } }));
+      });
+    return () => request.abort();
+    // `key` identifies the request; `load` is recreated on every render.
+  }, [key, tick, version]);
+
+  useEffect(() => {
+    if (!poll) return;
+    const timer = setTimeout(() => setTick((value) => value + 1), 1000);
+    return () => clearTimeout(timer);
+  }, [poll, tick, result]);
+
+  const reload = () => setTick((value) => value + 1);
+  if (!load) return [undefined, reload];
+  return [result?.key === key ? result.value : { state: 'loading' }, reload];
+}
+
+const isPending = (status?: string) => status === 'queued' || status === 'importing';
+
+const unready = (merge: MergeRecord) =>
+  merge.status === 'queued' || merge.status === 'importing' || merge.status === 'failed';
+
 const shortRevision = (revision: string) => revision.slice(0, 12);
+
+const mergeNotes: Partial<Record<NonNullable<MergeRecord['status']>, string>> = {
+  queued: 'Queued',
+  importing: 'Importing…',
+  failed: 'Import failed',
+  partial: 'Submitted patch',
+};
 
 function MergedPrs({
   merges,
+  repository,
   selected,
   onSelect,
 }: {
   merges: Loadable<MergeRecord[]> | undefined;
+  repository?: RepositorySummary;
   selected?: number;
   onSelect: (merge: number) => void;
 }) {
@@ -107,7 +156,13 @@ function MergedPrs({
   let body;
   if (!merges || merges.state === 'loading') body = <p role="status">Loading merged PRs…</p>;
   else if (merges.state === 'error') body = <p role="status">Merged PRs are unavailable.</p>;
-  else if (!merges.value.length) body = <p>No merged PRs are recorded for this repository.</p>;
+  else if (!merges.value.length) {
+    body = isPending(repository?.status) ? (
+      <p role="status">Looking for merged PRs…</p>
+    ) : (
+      <p>No merged PRs are recorded for this repository.</p>
+    );
+  }
   else {
     const visible = filterMerges(merges.value, query);
     body = (
@@ -131,12 +186,21 @@ function MergedPrs({
                 <button
                   type="button"
                   aria-pressed={merge.number === selected}
+                  disabled={unready(merge)}
                   onClick={() => onSelect(merge.number)}
                 >
                   <span className="merge-number">#{merge.number}</span>
-                  <span className="merge-range">
-                    {shortRevision(merge.before)} → {shortRevision(merge.landed)}
-                  </span>
+                  {!unready(merge) && (
+                    <span className="merge-range">
+                      {shortRevision(merge.before)} → {shortRevision(merge.landed)}
+                    </span>
+                  )}
+                  {merge.status && mergeNotes[merge.status] && (
+                    <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
+                      {mergeNotes[merge.status]}
+                    </span>
+                  )}
+                  {merge.status === 'failed' && merge.reason && <span className="merge-reason">{merge.reason}</span>}
                 </button>
               </li>
             ))}
@@ -146,7 +210,14 @@ function MergedPrs({
     );
   }
 
-  return <div className="merged-prs">{body}</div>;
+  return (
+    <div className="merged-prs">
+      {repository && isPending(repository.status) && merges?.state === 'ready' && !!merges.value.length && (
+        <p role="status">Importing merged PRs…</p>
+      )}
+      {body}
+    </div>
+  );
 }
 
 function Explorer({
@@ -372,6 +443,7 @@ function DiffInventory({
 
   return (
     <>
+      {merge.label && <p className="merge-label">{merge.label}</p>}
       <p className="merge-title">
         <a href={merge.url} target="_blank" rel="noreferrer">
           PR #{merge.number}
@@ -623,15 +695,101 @@ async function checkHealth(signal: AbortSignal) {
   if (!response.ok || (await response.json()).status !== 'ok') throw new Error('API health check failed');
 }
 
+function AddRepository({
+  repositories,
+  onAdded,
+}: {
+  repositories: RepositorySummary[];
+  onAdded: (id: string) => void;
+}) {
+  const [url, setUrl] = useState('');
+  const [branch, setBranch] = useState('');
+  const [attempt, setAttempt] = useState<{ phase: 'sending' | 'error' | 'sent'; id?: string; error?: string }>();
+
+  const submit = async (nextUrl: string, nextBranch: string) => {
+    setAttempt({ phase: 'sending' });
+    try {
+      const added = await addRepository(nextUrl.trim(), nextBranch.trim());
+      setAttempt({ phase: 'sent', id: added.id });
+      onAdded(added.id);
+    } catch (error) {
+      setAttempt({ phase: 'error', error: error instanceof Error ? error.message : 'The repository could not be added.' });
+    }
+  };
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void submit(url, branch);
+  };
+
+  const added = attempt?.id ? repositories.find((candidate) => candidate.id === attempt.id) : undefined;
+  let state;
+  if (attempt?.phase === 'sending') state = <p role="status">Adding the repository…</p>;
+  else if (attempt?.phase === 'error' || added?.status === 'failed') {
+    state = (
+      <div className="add-repository-failed" role="alert">
+        <strong>Import failed</strong>
+        <p>{attempt?.phase === 'error' ? attempt.error : (added?.failureReason ?? 'The import failed.')}</p>
+        <button type="button" onClick={() => void submit(url, branch)}>
+          Retry
+        </button>
+      </div>
+    );
+  } else if (attempt?.phase === 'sent' && (!added || added.status === 'queued' || added.status === 'importing')) {
+    state = <p role="status">Importing {attempt.id}…</p>;
+  } else if (added) {
+    state = (
+      <p role="status">
+        {added.id} is ready{added.status === 'partial' && added.failureReason ? `. ${added.failureReason}` : '.'}
+      </p>
+    );
+  }
+
+  return (
+    <details className="add-repository">
+      <summary>Add repository</summary>
+      <div className="add-repository-panel">
+      <form onSubmit={onSubmit}>
+        <label>
+          Repository URL
+          <input
+            type="url"
+            required
+            placeholder="https://github.com/owner/name"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+          />
+        </label>
+        <label>
+          Branch (optional)
+          <input type="text" placeholder="default branch" value={branch} onChange={(event) => setBranch(event.target.value)} />
+        </label>
+        <button type="submit" disabled={attempt?.phase === 'sending'}>
+          Add
+        </button>
+      </form>
+      {state}
+      </div>
+    </details>
+  );
+}
+
 function Workspace() {
   const [selection, select] = useSelection();
   const health = useLoad(checkHealth, 'health');
-  const repositories = useLoad(listRepositories, 'repositories');
+  const [pendingList, setPendingList] = useState(false);
+  const [repositories, reloadRepositories] = usePolled(listRepositories, 'repositories', pendingList);
   const repositoryList = repositories?.state === 'ready' ? repositories.value : [];
+  const anyPending = repositoryList.some((candidate) => isPending(candidate.status));
+  if (anyPending !== pendingList) setPendingList(anyPending);
   const repository: RepositorySummary | undefined =
     repositoryList.find((candidate) => candidate.id === selection.repository) ?? repositoryList[0];
 
-  const merges = useLoad(repository && ((signal) => listMerges(repository, signal)), `merges:${repository?.id}`);
+  const [merges] = usePolled(
+    repository && ((signal) => listMerges(repository, signal)),
+    `merges:${repository?.id}`,
+    isPending(repository?.status),
+    repository?.status,
+  );
   const merge =
     merges?.state === 'ready' ? merges.value.find((candidate) => candidate.number === selection.merge) : undefined;
   const inventory = useLoad(
@@ -685,10 +843,18 @@ function Workspace() {
             {repositoryList.map((candidate) => (
               <option key={candidate.id} value={candidate.id}>
                 {candidate.id} · {candidate.defaultBranch}
+                {candidate.status === 'ready' ? '' : ` · ${candidate.status}`}
               </option>
             ))}
           </select>
         </label>
+        <AddRepository
+          repositories={repositoryList}
+          onAdded={(id) => {
+            select({ repository: id });
+            reloadRepositories();
+          }}
+        />
         <span className="api-status" role="status">
           {health?.state === 'ready' ? 'API connected' : health?.state === 'error' ? 'API unavailable' : 'Connecting to the API…'}
         </span>
@@ -720,6 +886,7 @@ function Workspace() {
                 content: (
                   <MergedPrs
                     merges={merges}
+                    repository={repository}
                     selected={merge?.number}
                     onSelect={(number) => select({ repository: repository?.id, merge: number })}
                   />

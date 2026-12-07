@@ -53,11 +53,11 @@ test('lists repositories and their merged PRs from the catalog', async (context)
   });
 
   deepStrictEqual((await app.inject('/api/repositories')).json(), {
-    repositories: [{ id: 'acme/widgets', owner: 'acme', name: 'widgets', defaultBranch: 'main' }],
+    repositories: [{ id: 'acme/widgets', owner: 'acme', name: 'widgets', defaultBranch: 'main', status: 'ready' }],
   });
   const merges = (await app.inject('/api/repositories/acme/widgets/merges')).json();
   strictEqual(merges.defaultBranch, 'main');
-  deepStrictEqual(merges.merges[0], { number: 7, url: catalog[0].merges[0].url, before, landed });
+  deepStrictEqual(merges.merges[0], { number: 7, url: catalog[0].merges[0].url, before, landed, status: 'ready' });
   strictEqual((await app.inject('/api/repositories/acme/other/merges')).statusCode, 404);
 });
 
