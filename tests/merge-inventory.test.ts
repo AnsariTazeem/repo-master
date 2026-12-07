@@ -13,7 +13,7 @@ function createFixture() {
   const gitRoot = mkdtempSync(join(tmpdir(), 'repo-master-merges-'));
   const repository = join(gitRoot, 'acme', 'widgets.git');
   mkdirSync(repository, { recursive: true });
-  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
+  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
 
   git('init', '--quiet');
   git('config', 'user.name', 'Repo Master fixture');

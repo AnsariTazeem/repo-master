@@ -10,7 +10,7 @@ import { remoteUrl } from '../src/server/merges/fetch.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim();
+  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '0' } }).trim();
 
 function createSource(base: string, owner: string, name: string) {
   const work = join(base, 'work', owner, name);
