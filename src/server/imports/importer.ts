@@ -2,7 +2,7 @@ import { prepareRepository } from '../git/fetch.ts';
 import { localRepositoryPath } from '../merges/inventory.ts';
 import type { ImportStatus } from '../merges/catalog.ts';
 import type { ImportJob, Store } from '../store/store.ts';
-import { GithubError, type GithubClient } from './github.ts';
+import { GithubError, type GithubClient, type MergedPull, type PullDetail } from './github.ts';
 import { ImportFailure, resolveLanding } from './landing.ts';
 
 export interface ImporterOptions {
@@ -33,6 +33,27 @@ export interface Importer {
 const unexpected = 'The import failed unexpectedly.';
 const done = (status: ImportStatus) => status === 'ready' || status === 'partial';
 
+/** Unix epoch milliseconds from a rate-limit reset header value (seconds), or undefined. */
+function resetMs(resetAt: number | undefined): number | undefined {
+  return resetAt !== undefined && Number.isFinite(resetAt) && resetAt > 0 ? resetAt * 1000 : undefined;
+}
+
+/** Builds a PullDetail from list-level fields when all required fields are present, to avoid a per-PR API call. */
+function pullDetailFromList(owner: string, name: string, pull: MergedPull): PullDetail | undefined {
+  if (pull.baseSha && pull.headSha && pull.commits !== undefined) {
+    return {
+      number: pull.number,
+      url: `https://github.com/${owner}/${name}/pull/${pull.number}`,
+      mergedAt: pull.mergedAt,
+      commits: pull.commits,
+      mergeCommit: pull.mergeCommitSha,
+      baseSha: pull.baseSha,
+      headSha: pull.headSha,
+    };
+  }
+  return undefined;
+}
+
 export function createImporter({
   store,
   github,
@@ -42,7 +63,7 @@ export function createImporter({
   leaseMs = 120_000,
   retryDelayMs = 5_000,
 }: ImporterOptions): Importer {
-  async function importJob(job: ImportJob): Promise<'finished' | 'retry' | 'lost'> {
+  async function importJob(job: ImportJob): Promise<'finished' | 'retry' | 'lost' | { outcome: 'rate-limited'; retryAfterMs: number }> {
     const { owner, name, repositoryId } = job;
     const gitPath = localRepositoryPath(gitRoot, job);
     const remote = remoteUrl(owner, name);
@@ -63,15 +84,23 @@ export function createImporter({
     }
 
     let retryable = 0;
-    for (const { number } of pending) {
+    for (const listedPull of pending) {
       if (!store.extendLease(job, now(), leaseMs)) return 'lost';
+      const { number } = listedPull;
       const merge = { number, url: `https://github.com/${owner}/${name}/pull/${number}`, before: '', landed: '' };
       store.saveMerge(repositoryId, { ...merge, status: 'importing' });
       try {
-        const pull = await github.pull(owner, name, number);
+        const fromList = pullDetailFromList(owner, name, listedPull);
+        const pull = fromList ?? await github.pull(owner, name, number);
         const landing = await resolveLanding({ github, owner, name, gitPath, remote }, pull);
         store.saveMerge(repositoryId, { ...merge, url: pull.url, mergedAt: pull.mergedAt, ...landing });
       } catch (error) {
+        if (error instanceof GithubError && error.status === 429) {
+          // Rate limit hit: leave this merge and all remaining ones as queued.
+          store.saveMerge(repositoryId, { ...merge, status: 'queued', reason: error.message });
+          const retryAfterMs = resetMs(error.resetAt) ?? (now() + retryDelayMs * 2 ** (job.attempt - 1));
+          return { outcome: 'rate-limited', retryAfterMs };
+        }
         const failure =
           error instanceof ImportFailure || error instanceof GithubError
             ? { reason: error.message, retryable: error.retryable }
@@ -109,7 +138,11 @@ export function createImporter({
     if (!job) return false;
     try {
       const outcome = await importJob(job);
-      if (outcome === 'retry') {
+      if (typeof outcome === 'object' && outcome.outcome === 'rate-limited') {
+        if (store.retryJob(job, 'The GitHub API rate limit was reached.', outcome.retryAfterMs)) {
+          store.setRepositoryStatus(job.repositoryId, 'queued');
+        }
+      } else if (outcome === 'retry') {
         if (store.retryJob(job, 'Some commits could not be fetched.', backoff(job))) {
           store.setRepositoryStatus(job.repositoryId, 'queued');
         }

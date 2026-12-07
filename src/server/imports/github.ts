@@ -4,10 +4,13 @@ export class GithubError extends Error {
   readonly status: number;
   /** True when trying again later may succeed. */
   readonly retryable: boolean;
-  constructor(message: string, status: number, retryable: boolean) {
+  /** Unix epoch seconds when the rate limit resets; present on rate-limit responses. */
+  readonly resetAt?: number;
+  constructor(message: string, status: number, retryable: boolean, resetAt?: number) {
     super(message);
     this.status = status;
     this.retryable = retryable;
+    this.resetAt = resetAt;
   }
 }
 
@@ -20,6 +23,14 @@ export interface GithubRepository {
 export interface MergedPull {
   number: number;
   mergedAt: string;
+  /** SHA of the merge commit, when present in the provider response. */
+  mergeCommitSha?: string;
+  /** Number of commits on the branch. */
+  commits?: number;
+  /** SHA of the base commit at the time of merge. */
+  baseSha?: string;
+  /** SHA of the head commit on the branch. */
+  headSha?: string;
 }
 
 export interface PullDetail {
@@ -110,7 +121,11 @@ export function createGithubClient({
     }
     const limited =
       response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0');
-    if (limited) throw new GithubError('The GitHub API rate limit was reached.', 429, true);
+    if (limited) {
+      const resetHeader = response.headers.get('x-ratelimit-reset');
+      const resetAt = resetHeader ? Number(resetHeader) : undefined;
+      throw new GithubError('The GitHub API rate limit was reached.', 429, true, resetAt);
+    }
     if (response.status === 404) throw new GithubError('Not found on GitHub. The repository must be public.', 404, false);
     throw new GithubError(`GitHub request failed (${response.status}).`, response.status, response.status >= 500);
   }
@@ -143,7 +158,13 @@ export function createGithubClient({
         for (const item of body) {
           const pull = object(item);
           if (typeof pull.merged_at !== 'string' || !Number.isSafeInteger(pull.number)) continue;
-          found.push({ number: pull.number as number, mergedAt: pull.merged_at });
+          const mergeCommitSha = typeof pull.merge_commit_sha === 'string' && sha.test(pull.merge_commit_sha) ? pull.merge_commit_sha : undefined;
+          const commits = Number.isSafeInteger(pull.commits) ? (pull.commits as number) : undefined;
+          const baseObj = pull.base && typeof pull.base === 'object' ? pull.base as Record<string, unknown> : undefined;
+          const baseSha = baseObj && typeof baseObj.sha === 'string' && sha.test(baseObj.sha) ? baseObj.sha : undefined;
+          const headObj = pull.head && typeof pull.head === 'object' ? pull.head as Record<string, unknown> : undefined;
+          const headSha = headObj && typeof headObj.sha === 'string' && sha.test(headObj.sha) ? headObj.sha : undefined;
+          found.push({ number: pull.number as number, mergedAt: pull.merged_at, mergeCommitSha, commits, baseSha, headSha });
         }
         if (body.length < 100) break;
       }
