@@ -37,7 +37,7 @@ function createSource(base: string, owner: string, name: string) {
 
 test('the default remote URL is built from the GitHub prefix', () => {
   strictEqual(remoteUrl({ owner: 'cli', name: 'cli' }), 'https://github.com/cli/cli.git');
-  strictEqual(remoteUrl({ owner: 'cli', name: 'cli' }, '/tmp/sources'), '/tmp/sources/cli/cli.git');
+  strictEqual(remoteUrl({ owner: 'cli', name: 'cli' }, '/srv/sources'), '/srv/sources/cli/cli.git');
 });
 
 test('fetch-fixture fetches pinned commits and blobs from REPO_MASTER_FETCH_BASE', (context) => {
