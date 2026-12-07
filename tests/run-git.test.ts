@@ -11,5 +11,5 @@ test('honours a per-call timeout', async (context) => {
   const revision = createRevision({ 'a.txt': 'a\n' });
   context.after(revision.remove);
   strictEqual((await runGit(revision.dir, ['rev-parse', 'HEAD'], { timeout: 30_000 })).toString().trim(), revision.commit);
-  await rejects(runGit(revision.dir, ['rev-parse', 'HEAD'], { timeout: 1 }), (error: { killed?: boolean; signal?: string }) => error.killed === true);
+  await rejects(runGit(revision.dir, ['-c', 'alias.pause=!sleep 10', 'pause'], { timeout: 200 }), (error: { killed?: boolean; signal?: string }) => error.killed === true);
 });
