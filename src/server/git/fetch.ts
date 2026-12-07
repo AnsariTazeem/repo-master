@@ -20,18 +20,28 @@ export interface WantedCommit {
   ref: string;
 }
 
-/** Fetches only the named commits with a bounded history depth and without file contents. */
+/** Fetches only the named commits with a bounded history depth. */
 export async function fetchCommits(path: string, remote: string, wanted: WantedCommit[], depth: number): Promise<void> {
   await git(
     path,
     remote,
     [
       'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--force',
-      `--depth=${depth}`, '--filter=blob:none', 'origin',
+      `--depth=${depth}`, 'origin',
       ...wanted.map(({ revision, ref }) => `${revision}:${ref}`),
     ],
     180_000,
   );
+  await removePromisors(path);
+}
+
+/** Removes promisor remote entries left behind by prior partial-clone fetches. */
+async function removePromisors(path: string): Promise<void> {
+  try {
+    await runGit(path, ['config', '--unset', 'remote.origin.promisor']);
+  } catch {
+    // Not set; nothing to remove.
+  }
 }
 
 export interface ChainCommit {
