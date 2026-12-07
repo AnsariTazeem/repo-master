@@ -15,6 +15,7 @@ import { RequestError } from './imports/repository-url.ts';
 import { readFilePatch } from './git/file-patch.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
 import { localRepositoryPath, readMergeInventory } from './merges/inventory.ts';
+import { isUsable, localGitPath, resolveMerge } from './merges/resolve.ts';
 import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
 import { buildOverviewReport } from './overview/report.ts';
@@ -62,6 +63,7 @@ export function createApp({
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const chatLogs = createChatLogs();
   const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
+  const find = (owner: string, name: string) => findRepository(source, owner, name);
 
   app.get('/api/health', () => ({ status: 'ok' }));
 
@@ -111,21 +113,11 @@ export function createApp({
   app.get<{ Params: RepositoryParams & { number: string } }>(
     '/api/repositories/:owner/:name/merges/:number/inventory',
     async (request, reply) => {
-      const repository = lookup(request.params);
-      const merge = /^[1-9]\d*$/.test(request.params.number)
-        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
-        : undefined;
-      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const resolved = resolveMerge(find, request.params);
+      if (resolved.state === 'not-found') return reply.code(404).send({ error: 'Unknown merged pull request' });
 
-      if (merge.status && merge.status !== 'ready' && merge.status !== 'partial') {
-        return {
-          repository: repositoryId(repository),
-          merge: merge.number,
-          comparison: { before: merge.before, landed: merge.landed },
-          state: 'unavailable',
-          reason: merge.reason ?? 'This merged PR has not finished importing.',
-        };
-      }
+      if (resolved.state === 'unavailable') return resolved.body;
+      const { repository, merge } = resolved;
       return readMergeInventory(gitRoot, repository, merge);
     },
   );
@@ -133,21 +125,11 @@ export function createApp({
   app.get<{ Params: RepositoryParams & { number: string } }>(
     '/api/repositories/:owner/:name/merges/:number/overview',
     async (request, reply) => {
-      const repository = lookup(request.params);
-      const merge = /^[1-9]\d*$/.test(request.params.number)
-        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
-        : undefined;
-      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const resolved = resolveMerge(find, request.params);
+      if (resolved.state === 'not-found') return reply.code(404).send({ error: 'Unknown merged pull request' });
 
-      if (merge.status && merge.status !== 'ready' && merge.status !== 'partial') {
-        return {
-          repository: repositoryId(repository),
-          merge: merge.number,
-          comparison: { before: merge.before, landed: merge.landed },
-          state: 'unavailable',
-          reason: merge.reason ?? 'This merged PR has not finished importing.',
-        };
-      }
+      if (resolved.state === 'unavailable') return resolved.body;
+      const { repository, merge } = resolved;
       return buildOverviewReport(repository, merge, { gitRoot, graph });
     },
   );
@@ -155,11 +137,8 @@ export function createApp({
   app.get<{ Params: RepositoryParams & { number: string }; Querystring: { depth?: string; endpoint?: string } }>(
     '/api/repositories/:owner/:name/merges/:number/impact',
     async (request, reply) => {
-      const repository = lookup(request.params);
-      const merge = /^[1-9]\d*$/.test(request.params.number)
-        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
-        : undefined;
-      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const resolved = resolveMerge(find, request.params);
+      if (resolved.state === 'not-found') return reply.code(404).send({ error: 'Unknown merged pull request' });
       const { depth, endpoint } = request.query;
       if (depth !== undefined && (!/^[1-9]$/.test(depth) || Number(depth) > impactDefaults.maxDepth)) {
         return reply.code(400).send({ error: `Depth must be a whole number from 1 to ${impactDefaults.maxDepth}` });
@@ -168,15 +147,8 @@ export function createApp({
         return reply.code(400).send({ error: 'The endpoint must be the ID of a changed node' });
       }
 
-      if (merge.status && merge.status !== 'ready' && merge.status !== 'partial') {
-        return {
-          repository: repositoryId(repository),
-          merge: merge.number,
-          comparison: { before: merge.before, landed: merge.landed },
-          state: 'unavailable',
-          reason: merge.reason ?? 'This merged PR has not finished importing.',
-        };
-      }
+      if (resolved.state === 'unavailable') return resolved.body;
+      const { repository, merge } = resolved;
       return buildImpactReport(repository, merge, {
         gitRoot,
         graph,
@@ -246,11 +218,9 @@ export function createApp({
   app.get<{ Params: RepositoryParams & { number: string }; Querystring: { path?: string } }>(
     '/api/repositories/:owner/:name/merges/:number/files',
     async (request, reply) => {
-      const repository = lookup(request.params);
-      const merge = /^[1-9]\d*$/.test(request.params.number)
-        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
-        : undefined;
-      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const resolved = resolveMerge(find, request.params);
+      if (resolved.state === 'not-found') return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const { repository, merge } = resolved;
       const { path } = request.query;
       if (typeof path !== 'string' || !path) return reply.code(400).send({ error: 'A path is required' });
 
@@ -333,7 +303,7 @@ export function createApp({
     const started = performance.now();
     const id = repositoryId(repository);
     const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
-    const ready = merge && (!merge.status || merge.status === 'ready' || merge.status === 'partial');
+    const ready = merge && isUsable(merge);
     if (!merge && graph && repositoryPath && existsSync(repositoryPath) && !graph.findSnapshot({ repository: id, commit: revision })) {
       await indexRevision({ graph, repositoryPath, repository: id, commit: revision }).catch(() => undefined);
     }

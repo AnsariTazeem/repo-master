@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { MergeRecord, RepositoryRecord } from '../src/server/merges/catalog.ts';
+import { createApp } from '../src/server/app.ts';
 import { isUsable, localGitPath, resolveMerge } from '../src/server/merges/resolve.ts';
 
 const merge = (number: number, extra: Partial<MergeRecord> = {}): MergeRecord => ({
@@ -57,5 +58,26 @@ test('localGitPath returns the directory only when it exists', () => {
     strictEqual(localGitPath(root, repository), join(root, 'acme', 'app.git'));
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('inventory, overview and impact answer a merge that is still importing with the same body', async (context) => {
+  const app = createApp({ catalog: [repository] });
+  context.after(() => app.close());
+  const get = async (route: string, number: number) => {
+    const response = await app.inject({ method: 'GET', url: `/api/repositories/acme/app/merges/${number}/${route}` });
+    return { status: response.statusCode, body: response.json() };
+  };
+  for (const route of ['inventory', 'overview', 'impact']) {
+    const waiting = await get(route, 3);
+    strictEqual(waiting.status, 200);
+    deepStrictEqual(waiting.body, {
+      repository: 'acme/app',
+      merge: 3,
+      comparison: { before: 'a'.repeat(40), landed: 'b'.repeat(40) },
+      state: 'unavailable',
+      reason: 'Still fetching.',
+    });
+    strictEqual((await get(route, 99)).status, 404);
   }
 });
