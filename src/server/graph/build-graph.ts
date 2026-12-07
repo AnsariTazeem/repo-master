@@ -1,0 +1,188 @@
+import { posix } from 'node:path';
+import { createFileNode, fileNodeId, parseFile, type ParsedFile } from './parse-file.ts';
+import { isSourcePath } from './revision-files.ts';
+import type { CoverageGap, EdgeBasis, EdgeKind, GraphEdge, GraphFacts, GraphNode, SourceSpan } from './types.ts';
+
+export interface InputFile {
+  path: string;
+  /** Source text at the pinned revision. Absent when the blob could not be read as text. */
+  text?: string;
+  skipped?: string;
+}
+
+type ModuleResolution =
+  | { state: 'resolved'; path: string }
+  | { state: 'out-of-scope' | 'unresolved' | 'external' };
+
+const sourceSwaps: Record<string, string[]> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
+const probeExtensions = ['.ts', '.tsx', '.d.ts', '.mts', '.cts', '.js', '.jsx'];
+
+/**
+ * Builds the graph for a set of files read at one revision. `revisionPaths` lists every path
+ * in the revision so references to files outside the indexed scope can be told apart from missing ones.
+ */
+export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>): GraphFacts {
+  const inRevision = new Set(revisionPaths);
+  const ordered = [...files].sort((left, right) => (left.path < right.path ? -1 : 1));
+  const scope = new Set(ordered.map((file) => file.path));
+  const nodes: GraphNode[] = [];
+  const edges: GraphEdge[] = [];
+  const gaps: CoverageGap[] = [];
+  const parsedFiles = new Map<string, ParsedFile>();
+
+  for (const file of ordered) {
+    if (isSourcePath(file.path) && file.text !== undefined) {
+      const parsed = parseFile(file.path, file.text);
+      parsedFiles.set(file.path, parsed);
+      nodes.push(parsed.fileNode, ...parsed.symbols);
+    } else {
+      nodes.push(createFileNode(file.path, false));
+      if (file.skipped) gaps.push({ kind: 'unreadable-file', path: file.path, detail: `File was not read: ${file.skipped}` });
+    }
+  }
+
+  const resolutions = new Map<string, ModuleResolution>();
+  const resolveModule = (from: string, specifier: string): ModuleResolution => {
+    const key = `${from}\0${specifier}`;
+    const known = resolutions.get(key);
+    if (known) return known;
+    const result = locateModule(from, specifier, inRevision, scope);
+    resolutions.set(key, result);
+    return result;
+  };
+
+  const addEdge = (kind: EdgeKind, source: string, target: string, path: string, span: SourceSpan, basis: EdgeBasis = 'syntax') =>
+    edges.push({ kind, source, target, path, span, basis });
+  const addGap = (gap: CoverageGap) => gaps.push(gap);
+
+  type ExportResult = { id: string } | { typeOnly: true } | undefined;
+  const resolveExport = (path: string, name: string, seen = new Set<string>()): ExportResult => {
+    const key = `${path}#${name}`;
+    const parsed = parsedFiles.get(path);
+    if (!parsed || seen.has(key)) return undefined;
+    seen.add(key);
+    const direct = parsed.exports.get(name);
+    if (direct) return { id: direct };
+    if (parsed.typeExports.has(name)) return { typeOnly: true };
+    for (const reexport of parsed.reexports) {
+      if (reexport.exportName !== name || reexport.importedName === '*') continue;
+      const module = resolveModule(path, reexport.specifier);
+      if (module.state === 'resolved') {
+        const found = resolveExport(module.path, reexport.importedName, seen);
+        if (found) return found;
+      }
+    }
+    if (name === 'default') return undefined;
+    for (const reexport of parsed.reexports) {
+      if (reexport.exportName !== '*') continue;
+      const module = resolveModule(path, reexport.specifier);
+      if (module.state === 'resolved') {
+        const found = resolveExport(module.path, name, seen);
+        if (found) return found;
+      }
+    }
+    return undefined;
+  };
+
+  /** Records a gap for a module reference that did not resolve inside the scope. */
+  const noteModule = (from: string, specifier: string, span: SourceSpan, resolution: ModuleResolution) => {
+    if (resolution.state === 'resolved') return;
+    const detail = {
+      'out-of-scope': 'Module exists in the revision but outside the indexed scope',
+      unresolved: 'Module could not be found in the revision',
+      external: 'Package or aliased module is not part of the indexed sources',
+    }[resolution.state];
+    addGap({ kind: resolution.state === 'external' ? 'external-module' : resolution.state === 'unresolved' ? 'unresolved-module' : 'out-of-scope', path: from, specifier, span, detail });
+  };
+
+  /** Edge target for an export of a resolved module: its symbol when known, otherwise the file. */
+  const targetFor = (module: string, exportName: string, from: string, specifier: string, span: SourceSpan) => {
+    const found = resolveExport(module, exportName);
+    if (found && 'id' in found) return { target: found.id, basis: 'syntax' as EdgeBasis };
+    if (!found && parsedFiles.has(module)) {
+      addGap({ kind: 'unresolved-export', path: from, specifier, span, detail: `Module has no export named ${exportName} in the indexed scope` });
+    }
+    return { target: fileNodeId(module), basis: 'file' as EdgeBasis };
+  };
+
+  for (const parsed of parsedFiles.values()) {
+    const { path } = parsed;
+    const symbolsByName = new Map(parsed.symbols.map((symbol) => [symbol.name, symbol]));
+
+    for (const declaration of parsed.importDeclarations) {
+      const resolution = resolveModule(path, declaration.specifier);
+      if (resolution.state === 'resolved') addEdge('imports', parsed.fileNode.id, fileNodeId(resolution.path), path, declaration.span);
+      else noteModule(path, declaration.specifier, declaration.span, resolution);
+    }
+
+    for (const reexport of parsed.reexports) {
+      const resolution = resolveModule(path, reexport.specifier);
+      if (resolution.state !== 'resolved') {
+        noteModule(path, reexport.specifier, reexport.span, resolution);
+        continue;
+      }
+      if (reexport.importedName === '*' || reexport.typeOnly) {
+        addEdge('reexports', parsed.fileNode.id, fileNodeId(resolution.path), path, reexport.span, 'file');
+        continue;
+      }
+      const { target, basis } = targetFor(resolution.path, reexport.importedName, path, reexport.specifier, reexport.span);
+      addEdge('reexports', parsed.fileNode.id, target, path, reexport.span, basis);
+    }
+
+    for (const dynamic of parsed.dynamicImports) {
+      const resolution = resolveModule(path, dynamic.specifier);
+      if (resolution.state !== 'resolved') {
+        noteModule(path, dynamic.specifier, dynamic.span, resolution);
+        continue;
+      }
+      if (dynamic.lazy) {
+        const { target, basis } = targetFor(resolution.path, 'default', path, dynamic.specifier, dynamic.span);
+        addEdge('lazy-imports', dynamic.owner, target, path, dynamic.span, basis);
+      } else addEdge('imports', dynamic.owner, fileNodeId(resolution.path), path, dynamic.span);
+    }
+    for (const span of parsed.computedImports) {
+      addGap({ kind: 'dynamic-import', path, span, detail: 'Dynamic import target is not a string literal' });
+    }
+
+    for (const use of parsed.uses) {
+      const local = symbolsByName.get(use.name);
+      const lazy = parsed.lazyBindings.get(use.name);
+      const binding = parsed.imports.get(use.name);
+      if (local && lazy && !use.member) {
+        const resolution = resolveModule(path, lazy.specifier);
+        if (resolution.state !== 'resolved') continue;
+        const found = resolveExport(resolution.path, 'default');
+        if (found && 'id' in found) addEdge(use.kind, use.owner, found.id, path, use.span, 'lazy-binding');
+        else addEdge(use.kind, use.owner, fileNodeId(resolution.path), path, use.span, 'file');
+      } else if (local && !use.member) {
+        if (local.id !== use.owner || use.kind === 'calls') addEdge(use.kind, use.owner, local.id, path, use.span);
+      } else if (binding) {
+        const resolution = resolveModule(path, binding.specifier);
+        if (resolution.state !== 'resolved') continue;
+        const exportName = use.member ?? binding.imported;
+        if (binding.imported === '*' && !use.member) continue;
+        if (binding.imported !== '*' && use.member) continue;
+        const { target, basis } = targetFor(resolution.path, exportName, path, binding.specifier, use.span);
+        addEdge(use.kind, use.owner, target, path, use.span, basis);
+      }
+    }
+  }
+
+  return { nodes, edges, gaps };
+}
+
+function locateModule(from: string, specifier: string, inRevision: Set<string>, scope: Set<string>): ModuleResolution {
+  if (!specifier.startsWith('./') && !specifier.startsWith('../') && specifier !== '.' && specifier !== '..') return { state: 'external' };
+  const base = posix.normalize(posix.join(posix.dirname(from), specifier));
+  if (base.startsWith('../') || base === '..') return { state: 'unresolved' };
+  const stem = posix.extname(base);
+  const candidates = [
+    ...(sourceSwaps[stem] ?? []).map((extension) => base.slice(0, -stem.length) + extension),
+    base,
+    ...probeExtensions.map((extension) => base + extension),
+    ...probeExtensions.map((extension) => `${base}/index${extension}`),
+  ];
+  const found = candidates.find((candidate) => inRevision.has(candidate));
+  if (!found) return { state: 'unresolved' };
+  return scope.has(found) ? { state: 'resolved', path: found } : { state: 'out-of-scope' };
+}
