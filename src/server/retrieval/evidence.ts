@@ -8,6 +8,7 @@ import { isSourcePath } from '../graph/revision-files.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
 import { localRepositoryPath } from '../merges/inventory.ts';
 import { buildImpactReport } from '../impact/report.ts';
+import { findTestReferences } from './test-references.ts';
 
 export type EvidenceKind = 'hunk' | 'symbol' | 'neighbor' | 'test';
 
@@ -157,7 +158,7 @@ const compare = (left: string, right: string) => (left < right ? -1 : left > rig
 export async function buildEvidencePool(
   repository: RepositoryRecord,
   merge: MergeRecord,
-  options: { gitRoot?: string; graph?: GraphStore },
+  options: { gitRoot?: string; graph?: GraphStore; testSearchGit?: typeof runGit },
 ): Promise<EvidencePool | { unavailable: string }> {
   const id = repositoryId(repository);
   const repositoryPath = options.gitRoot && localRepositoryPath(options.gitRoot, repository);
@@ -261,7 +262,7 @@ export async function buildEvidencePool(
       .filter((name) => name.length >= 4)
       .sort()
       .slice(0, poolLimits.testSymbols);
-    await collectTests(repositoryPath, merge.landed, names, sources, collector, notes);
+    await collectTests(repositoryPath, merge.landed, names, sources, collector, notes, options.testSearchGit);
   } else {
     notes.push({ kind: 'unavailable-index', detail: 'No graph index is available, so symbols, neighbors and tests are not part of the evidence.' });
   }
@@ -288,25 +289,15 @@ async function collectTests(
   sources: Sources,
   collector: Collector,
   notes: PoolNote[],
+  git?: typeof runGit,
 ) {
   if (!names.length) return;
-  let matched: string[];
-  try {
-    const output = await runGit(repositoryPath, [
-      'grep', '-l', '-I', '-w', '-F', ...names.flatMap((name) => ['-e', name]), commit, '--',
-    ]);
-    matched = output
-      .toString('utf8')
-      .split('\n')
-      .map((line) => line.slice(commit.length + 1))
-      .filter((path) => path && isTestPath(path))
-      .sort(compare);
-  } catch (error) {
-    // `git grep` exits with status 1 when nothing matches.
-    if ((error as { code?: unknown }).code === 1) return;
+  const found = await findTestReferences(repositoryPath, commit, names, isTestPath, git);
+  if (!found.ok) {
     notes.push({ kind: 'tests', detail: 'Tests that reference changed symbols could not be searched.' });
     return;
   }
+  const matched = found.paths;
   if (matched.length > poolLimits.testFiles) {
     notes.push({ kind: 'truncated', detail: `Only the first ${poolLimits.testFiles} of ${matched.length} test files that mention changed symbols are included.` });
   }

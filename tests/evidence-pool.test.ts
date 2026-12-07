@@ -70,3 +70,17 @@ test('reports missing local Git data', async (context) => {
   const result = await buildEvidencePool(repository, repository.merges[0], { gitRoot: `${repo.root}/missing` });
   ok('unavailable' in result);
 });
+
+test('notes that tests could not be searched when the search fails', async (context) => {
+  const repo = createMergeRepo(context, base, changed);
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+  const repository = repo.repository([[7, 0, 1]]);
+  const failing = async () => {
+    throw Object.assign(new Error('timed out'), { killed: true });
+  };
+  const result = await buildEvidencePool(repository, repository.merges[0], { gitRoot: repo.root, graph: store.graph, testSearchGit: failing });
+  ok(!('unavailable' in result));
+  const pool = result as EvidencePool;
+  ok(pool.notes.some((note) => note.kind === 'tests' && note.detail === 'Tests that reference changed symbols could not be searched.'));
+});
