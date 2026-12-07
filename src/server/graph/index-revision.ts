@@ -4,7 +4,7 @@ import { runGit } from '../git/run-git.ts';
 import { inspectLandedChanges } from '../git/landed-changes.ts';
 import { defaultCatalog, type RepositoryRecord } from '../merges/catalog.ts';
 import { buildGraph } from './build-graph.ts';
-import type { GraphStore, SnapshotRecord } from './graph-store.ts';
+import type { GraphStore, PublishInput, SnapshotRecord } from './graph-store.ts';
 import { defaultFileBudget, isSourcePath, listRevisionFiles, readRevisionBlobs, selectScope } from './revision-files.ts';
 import { indexerVersion, type CoverageGap, type CoverageSummary } from './types.ts';
 
@@ -50,9 +50,18 @@ export async function readChangedPaths(
 
 /** Indexes one commit into a published snapshot. A snapshot that already exists is returned unchanged. */
 export async function indexRevision(options: IndexRevisionOptions): Promise<IndexRevisionResult> {
+  const built = await buildRevisionSnapshot(options);
+  if ('existing' in built) return { snapshot: built.existing, created: false };
+  return options.graph.publishSnapshot(built.input);
+}
+
+/** Indexes one commit without publishing it, so the caller can publish several snapshots together. */
+export async function buildRevisionSnapshot(
+  options: IndexRevisionOptions,
+): Promise<{ existing: SnapshotRecord } | { input: PublishInput }> {
   const { graph, repositoryPath, repository, commit } = options;
   const existing = graph.findSnapshot({ repository, commit });
-  if (existing) return { snapshot: existing, created: false };
+  if (existing) return { existing };
 
   const started = performance.now();
   const revisionPaths = await listRevisionFiles(repositoryPath, commit);
@@ -97,5 +106,5 @@ export async function indexRevision(options: IndexRevisionOptions): Promise<Inde
     outOfScopeCount: count('out-of-scope'),
     gapCount: facts.gaps.length,
   };
-  return graph.publishSnapshot({ repository, commit, indexerVersion, facts, coverage, durationMs: performance.now() - started });
+  return { input: { repository, commit, indexerVersion, facts, coverage, durationMs: performance.now() - started } };
 }
