@@ -40,13 +40,18 @@ export async function readSourceRange(
   }
 
   const object = `${revision}:${path}`;
-  let kind: string;
+  // The tree entry gives the type without reading the file, whose contents may not be stored locally.
+  let entry: string;
   try {
-    kind = (await runGit(repository, ['cat-file', '-t', object])).toString('utf8').trim();
+    entry = (await runGit(repository, ['ls-tree', '-z', '--full-tree', revision, '--', path])).toString('utf8');
   } catch {
     return { state: 'not-found', error: 'The path does not exist at this revision' };
   }
-  if (kind !== 'blob') return { state: 'invalid', error: 'The path is not a file' };
+  const tab = entry.indexOf('\t');
+  if (tab < 0 || entry.slice(tab + 1).replace(/\0$/, '') !== path) {
+    return { state: 'not-found', error: 'The path does not exist at this revision' };
+  }
+  if (entry.slice(0, tab).split(' ')[1] !== 'blob') return { state: 'invalid', error: 'The path is not a file' };
 
   let content: Buffer;
   try {

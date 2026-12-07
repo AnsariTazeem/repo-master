@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, ok, strictEqual, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,7 @@ const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&d
 const identity = { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } };
 
 /** A source repository with a TypeScript helper, a component that uses it, and one squash-merged change. */
-function createTypeScriptRemote(context: TestContext) {
+function createTypeScriptRemote(context: TestContext, extra: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'repo-master-ts-remote-'));
   context.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args: string[]) => gitIn(dir, ...args);
@@ -41,7 +41,7 @@ function createTypeScriptRemote(context: TestContext) {
   };
   const util = 'export function helper() {\n  return 1;\n}\n';
   const before = commit(
-    { 'lib/util.ts': util, 'ui/card.ts': "import { helper } from '../lib/util';\nexport function card() {\n  return helper();\n}\n" },
+    { ...extra, 'lib/util.ts': util, 'ui/card.ts': "import { helper } from '../lib/util';\nexport function card() {\n  return helper();\n}\n" },
     'Initial commit',
   );
   const landed = commit({ 'lib/util.ts': util.replace('return 1;', 'return 2;') }, 'Change helper (#1)');
@@ -76,16 +76,6 @@ const missingObjects = (path: string, ...commits: string[]) =>
     .split('\n')
     .filter((line) => line.startsWith('?'));
 
-const partialConfig = (path: string) =>
-  ['remote.origin.promisor', 'remote.origin.partialclonefilter', 'extensions.partialclone'].filter((key) => {
-    try {
-      gitIn(path, 'config', '--get', key);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-
 test('an imported merge has an overview and an impact report with a dependent', async (context) => {
   const remote = createTypeScriptRemote(context);
   const { work, store } = workspace(context);
@@ -107,7 +97,7 @@ test('an imported merge has an overview and an impact report with a dependent', 
   deepStrictEqual(helper.dependents.map((item: { node: { name: string } }) => item.node.name), ['card']);
 });
 
-test('the import leaves no promisor remote or blob filter and both pinned commits have their blobs', async (context) => {
+test('the import stores pinned commits without file contents and opening a merge fetches what it reads', async (context) => {
   const remote = createTypeScriptRemote(context);
   const { work, store } = workspace(context);
   const github = createGithubClient({ fetch: mockGithubFetch(remote.routes).fetch });
@@ -116,44 +106,75 @@ test('the import leaves no promisor remote or blob filter and both pinned commit
   await importer.drain();
 
   const path = localRepositoryPath(work, { owner: 'acme', name: 'widgets' });
-  deepStrictEqual(partialConfig(path), []);
+  strictEqual(missingObjects(path, remote.before, remote.landed).length, 3);
+
+  const app = createApp({ store, gitRoot: work, graph: store.graph });
+  context.after(() => app.close());
+  strictEqual((await app.inject('/api/repositories/acme/widgets/merges/1/overview')).json().state, 'available');
   deepStrictEqual(missingObjects(path, remote.before, remote.landed), []);
   strictEqual(gitIn(path, 'show', `${remote.before}:lib/util.ts`).includes('return 1;'), true);
   strictEqual(gitIn(path, 'show', `${remote.landed}:lib/util.ts`).includes('return 2;'), true);
 });
 
-test('a repository imported as a partial clone is repaired on refresh', async (context) => {
-  const remote = createTypeScriptRemote(context);
+/** Total size of the file contents stored locally for the given commits. */
+function storedBytes(path: string, ...commits: string[]) {
+  const missing = new Set(missingObjects(path, ...commits).map((line) => line.slice(1)));
+  const ids = new Set(
+    commits.flatMap((commit) =>
+      gitIn(path, 'ls-tree', '-r', commit).split('\n').map((line) => line.split('\t')[0].split(' ')[2]),
+    ),
+  );
+  return [...ids].filter((id) => !missing.has(id)).reduce((total, id) => total + Number(gitIn(path, 'cat-file', '-s', id)), 0);
+}
+
+test('opening a merge in a large repository fetches only its changed files and index scope within the byte limit', async (context) => {
+  const nearby = Object.fromEntries(
+    Array.from({ length: 24 }, (_, index) => [`lib/module-${String(index).padStart(2, '0')}.ts`, `export const value${index} = '${'x'.repeat(30_000)}';\n`]),
+  );
+  const unrelated = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`media/asset-${index}.txt`, `${index}`.repeat(200_000)]));
+  const remote = createTypeScriptRemote(context, { ...nearby, ...unrelated });
   const { work, store } = workspace(context);
   const github = createGithubClient({ fetch: mockGithubFetch(remote.routes).fetch });
   const importer = createImporter({ store, github, gitRoot: work, remoteUrl: () => remote.dir });
-
-  // Recreate what an earlier import left behind: pinned commits without blobs and a promisor remote.
-  const path = localRepositoryPath(work, { owner: 'acme', name: 'widgets' });
-  mkdirSync(path, { recursive: true });
-  gitIn(path, 'init', '--quiet', '--bare');
-  gitIn(path, 'config', 'remote.origin.url', remote.dir);
-  gitIn(path, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', '--depth=1', '--filter=blob:none', 'origin',
-    `${remote.landed}:refs/imports/pull-1/landed`, `${remote.before}:refs/imports/pull-1/before`);
-  ok(partialConfig(path).length > 0);
-  ok(missingObjects(path, remote.before, remote.landed).length > 0);
-
-  const { repositoryId } = store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, Date.now());
-  store.saveMerge(repositoryId, {
-    number: 1,
-    url: 'https://github.com/acme/widgets/pull/1',
-    before: remote.before,
-    landed: remote.landed,
-    basis: 'squash',
-    status: 'ready',
-  });
+  store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, Date.now());
   await importer.drain();
 
-  deepStrictEqual(partialConfig(path), []);
-  deepStrictEqual(missingObjects(path, remote.before, remote.landed), []);
+  const limit = 10 * 30_100;
+  const previous = process.env.REPO_MASTER_FETCH_BYTES;
+  process.env.REPO_MASTER_FETCH_BYTES = String(limit);
+  context.after(() => {
+    if (previous === undefined) delete process.env.REPO_MASTER_FETCH_BYTES;
+    else process.env.REPO_MASTER_FETCH_BYTES = previous;
+  });
+
   const app = createApp({ store, gitRoot: work, graph: store.graph });
   context.after(() => app.close());
-  strictEqual((await app.inject('/api/repositories/acme/widgets/merges/1/overview')).json().state, 'available');
+  const impact = (await app.inject('/api/repositories/acme/widgets/merges/1/impact')).json();
+  strictEqual(impact.state, 'available');
+  const helper = impact.findings.find((finding: { changed: { id: string } }) => finding.changed.id === 'symbol:lib/util.ts#helper');
+  ok(helper, 'the changed helper is still analysed');
+
+  const path = localRepositoryPath(work, { owner: 'acme', name: 'widgets' });
+  const stored = storedBytes(path, remote.before, remote.landed);
+  ok(stored <= limit, `${stored} bytes stored for a limit of ${limit}`);
+  for (let index = 0; index < 8; index += 1) {
+    throws(() => gitIn(path, 'cat-file', '-e', `${remote.landed}:media/asset-${index}.txt`));
+  }
+  strictEqual(gitIn(path, 'show', `${remote.landed}:lib/util.ts`).includes('return 2;'), true);
+
+  const fetchLimit = impact.coverage.limits.find((item: { detail: string }) => item.detail.includes('fetch limit'));
+  ok(fetchLimit, 'the coverage names the fetch limit');
+  ok(fetchLimit.count > 0);
+  ok(fetchLimit.paths.some((item: string) => item.startsWith('lib/module-')));
+  ok(fetchLimit.paths.every((item: string) => item !== 'lib/util.ts' && !item.startsWith('media/')));
+  const gaps = store.graph.readGaps({ repository: 'acme/widgets', commit: remote.landed }, { kind: 'unreadable-file', limit: 100 });
+  ok(gaps.some((gap) => gap.detail.includes('fetch-limit')));
+
+  const source = await app.inject(`/api/repositories/acme/widgets/source?revision=${remote.landed}&path=lib/util.ts&start=1&end=2`);
+  strictEqual(source.statusCode, 200);
+  const skipped = fetchLimit.paths.find((item: string) => item.startsWith('lib/module-'));
+  const unread = await app.inject(`/api/repositories/acme/widgets/source?revision=${remote.landed}&path=${skipped}&start=1&end=1`);
+  strictEqual(unread.statusCode, 404);
 });
 
 test('a rate limit keeps the merges queued with the reset time, then the retry imports them', async (context) => {

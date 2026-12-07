@@ -1,4 +1,4 @@
-import { ok, strictEqual } from 'node:assert/strict';
+import { ok, strictEqual, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,8 +40,9 @@ test('fetch commands receive the protocol and hook guards', async (context) => {
   }
 });
 
-test('fetch leaves blobs reachable with lazy fetch disabled and removes any promisor remote', async (context) => {
+test('fetch stores pinned commits and trees without file contents, and lazy fetching stays off', async (context) => {
   const source = createRevision({ 'readme.txt': 'hello\n', 'src/main.ts': 'export const x = 1;\n' });
+  source.git('config', 'uploadpack.allowFilter', 'true');
   const work = mkdtempSync(join(tmpdir(), 'fetch-blobs-'));
   context.after(() => {
     source.remove();
@@ -53,17 +54,11 @@ test('fetch leaves blobs reachable with lazy fetch disabled and removes any prom
   await fetchCommits(path, source.dir, [{ revision: source.commit, ref: 'refs/heads/wanted' }], 1);
 
   const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' };
-  const show = (file: string) =>
-    execFileSync('git', ['-C', path, 'show', `${source.commit}:${file}`], { encoding: 'utf8', env }).trim();
+  const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', env, stdio: 'pipe' }).trim();
 
-  strictEqual(show('readme.txt'), 'hello');
-  strictEqual(show('src/main.ts'), 'export const x = 1;');
-
-  let promisor: string;
-  try {
-    promisor = execFileSync('git', ['-C', path, 'config', '--get', 'remote.origin.promisor'], { encoding: 'utf8', env }).trim();
-  } catch {
-    promisor = '';
-  }
-  strictEqual(promisor, '');
+  strictEqual(git('ls-tree', '-r', '--name-only', source.commit), 'readme.txt\nsrc/main.ts');
+  const missing = git('rev-list', '--objects', '--missing=print', `${source.commit}^{tree}`).split('\n').filter((line) => line.startsWith('?'));
+  strictEqual(missing.length, 2);
+  throws(() => git('show', `${source.commit}:readme.txt`));
+  strictEqual(git('rev-list', '--objects', '--missing=print', `${source.commit}^{tree}`).split('\n').filter((line) => line.startsWith('?')).length, 2);
 });

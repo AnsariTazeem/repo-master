@@ -38,7 +38,7 @@ curl -X POST http://127.0.0.1:3001/api/repositories \
   -d '{"url": "https://github.com/<owner>/<name>", "branch": "<branch>"}'
 ```
 
-An import fetches only the commits each merge needs. Indexing runs when a merge is first opened. `GITHUB_TOKEN` is optional and is read from the environment. It raises the GitHub API rate limit.
+An import fetches only the commits each merge needs, as commits and trees without file contents. When a merge is first opened, it fetches the contents of its changed files and its index scope, within the limits below, and indexes them. Files left out by the limits are listed in the merge's coverage. Repository code is never run. `GITHUB_TOKEN` is optional and is read from the environment. It raises the GitHub API rate limit.
 
 ## How it works
 
@@ -63,6 +63,8 @@ An import fetches only the commits each merge needs. Indexing runs when a merge 
 | `REPO_MASTER_DATA` | `.cache/data/repo-master.db` | Path of the SQLite database. |
 | `REPO_MASTER_GIT_ROOT` | `.cache/git` | Directory for local Git data. |
 | `REPO_MASTER_FETCH_BASE` | `https://github.com/` | Remote prefix used when fetching pinned revisions. |
+| `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
+| `REPO_MASTER_FETCH_FILES` | `4000` | Largest number of files fetched for one merge. |
 | `REPO_MASTER_INDEX_BUDGET` | `600` | Maximum number of files `npm run index` reads for one commit. |
 | `GITHUB_TOKEN` | unset | Raises the GitHub API rate limit for imports. |
 | `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |

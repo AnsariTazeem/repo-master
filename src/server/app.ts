@@ -14,6 +14,7 @@ import { RequestError } from './imports/repository-url.ts';
 import { readFilePatch } from './git/file-patch.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
 import { readMergeInventory } from './merges/inventory.ts';
+import { prepareMergeBlobs } from './merges/merge-blobs.ts';
 import { isUsable, localGitPath, resolveMerge } from './merges/resolve.ts';
 import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
@@ -259,6 +260,9 @@ export function createApp({
       return reply.code(503).send({ error: `No local Git data is available for ${repositoryId(repository)}.` });
     }
 
+    // Lines of a merge's revisions come from the files that merge fetched; nothing else is fetched here.
+    const owner = repository.merges.find((merge) => isUsable(merge) && (merge.landed === revision || merge.before === revision));
+    if (owner) await prepareMergeBlobs(repositoryPath, owner).catch(() => undefined);
     const result = await readSourceRange(repositoryPath, revision, path, range.start, range.end);
     if (result.state === 'ok') {
       return {

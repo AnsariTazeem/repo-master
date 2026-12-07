@@ -1,4 +1,4 @@
-import { prepareRepository, repairPartialClone } from '../git/fetch.ts';
+import { prepareRepository } from '../git/fetch.ts';
 import { localRepositoryPath } from '../merges/inventory.ts';
 import type { ImportStatus } from '../merges/catalog.ts';
 import type { ImportJob, Store } from '../store/store.ts';
@@ -51,28 +51,11 @@ export function createImporter({
 }: ImporterOptions): Importer {
   const backoffAt = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
 
-  /** Fetches the file contents that a repository imported as a partial clone is missing. */
-  async function repairImported(job: ImportJob, gitPath: string, remote: string) {
-    const merges = store.repositories().find((item) => item.owner === job.owner && item.name === job.name)?.merges ?? [];
-    const wanted = merges
-      .filter((merge) => done(merge.status ?? 'ready') && merge.before && merge.landed)
-      .flatMap((merge) => [
-        { revision: merge.landed, ref: `refs/imports/pull-${merge.number}/landed` },
-        { revision: merge.before, ref: `refs/imports/pull-${merge.number}/before` },
-      ]);
-    try {
-      await repairPartialClone(gitPath, remote, wanted);
-    } catch {
-      throw new ImportFailure('The existing repository data could not be repaired.', true);
-    }
-  }
-
   async function importJob(job: ImportJob): Promise<'finished' | 'retry' | 'lost' | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
     const { owner, name, repositoryId } = job;
     const gitPath = localRepositoryPath(gitRoot, job);
     const remote = remoteUrl(owner, name);
     await prepareRepository(gitPath, remote);
-    await repairImported(job, gitPath, remote);
 
     const pulls = await github.mergedPulls(owner, name, job.branch, job.limit);
     const known = store.mergeStatuses(repositoryId);

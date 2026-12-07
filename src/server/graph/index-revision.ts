@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { fetchBlobs, type BlobFetchReport } from '../git/blob-fetch.ts';
 import { runGit } from '../git/run-git.ts';
 import { inspectLandedChanges } from '../git/landed-changes.ts';
 import { defaultCatalog, type RepositoryRecord } from '../merges/catalog.ts';
@@ -18,6 +19,8 @@ export interface IndexRevisionOptions {
   /** Changed paths at the commit. Read from Git when omitted. */
   changedPaths?: string[];
   fileBudget?: number;
+  /** File contents already fetched for the merge this commit belongs to. Without it, the index scope is fetched here. */
+  blobs?: BlobFetchReport;
 }
 
 export interface IndexRevisionResult {
@@ -55,7 +58,12 @@ export async function indexRevision(options: IndexRevisionOptions): Promise<Inde
   const revisionPaths = await listRevisionFiles(repositoryPath, commit);
   const changedPaths = options.changedPaths ?? (await readChangedPaths(repositoryPath, repository, commit));
   const scope = selectScope(revisionPaths, changedPaths, options.fileBudget ?? defaultFileBudget);
-  const blobs = await readRevisionBlobs(repositoryPath, commit, scope.files.filter(isSourcePath));
+  const sourcePaths = scope.files.filter(isSourcePath);
+  const fetched = options.blobs ?? (await fetchBlobs(repositoryPath, sourcePaths.map((path) => ({ commit, path }))));
+  const overLimit = new Set(fetched.skipped.filter((item) => item.commit === commit && item.reason === 'limit').map((item) => item.path));
+  const blobs = (await readRevisionBlobs(repositoryPath, commit, sourcePaths)).map((blob) =>
+    blob.skipped === 'missing' && overLimit.has(blob.path) ? { path: blob.path, skipped: 'fetch-limit' as const } : blob,
+  );
   const facts = buildGraph(
     [...blobs, ...scope.files.filter((path) => !isSourcePath(path)).map((path) => ({ path }))],
     revisionPaths,
@@ -65,6 +73,15 @@ export async function indexRevision(options: IndexRevisionOptions): Promise<Inde
       kind: 'budget',
       path: '',
       detail: `${scope.omitted} nearby files were left out by the ${scope.fileBudget}-file budget`,
+    });
+  }
+
+  const notFetched = blobs.filter((blob) => blob.skipped === 'fetch-limit').length;
+  if (notFetched > 0) {
+    facts.gaps.push({
+      kind: 'budget',
+      path: '',
+      detail: `${notFetched} files were not fetched within the limit of ${fetched.limits.maxBytes} bytes or ${fetched.limits.maxFiles} files`,
     });
   }
 

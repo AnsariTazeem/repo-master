@@ -27,6 +27,8 @@ export interface GitOptions {
   timeout?: number;
   /** Applies the network policy. A remote that is not an https URL also enables the local file transport. */
   network?: { remote?: string };
+  /** Text written to the command's standard input. */
+  input?: string;
 }
 
 /** Decodes Git output as strict UTF-8 text. */
@@ -50,10 +52,13 @@ function invocation(repository: string, args: string[], network: GitOptions['net
 export async function runGit(
   repository: string,
   args: string[],
-  { maxBuffer = 8 * 1024 * 1024, timeout = defaultGitTimeout, network }: GitOptions = {},
+  { maxBuffer = 8 * 1024 * 1024, timeout = defaultGitTimeout, network, input }: GitOptions = {},
 ): Promise<Buffer> {
   const call = invocation(repository, args, network);
-  const { stdout } = await exec('git', call.args, { encoding: 'buffer', env: call.env, maxBuffer, timeout });
+  const running = exec('git', call.args, { encoding: 'buffer', env: call.env, maxBuffer, timeout });
+  running.child.stdin?.on('error', () => {});
+  running.child.stdin?.end(input ?? '');
+  const { stdout } = await running;
   return stdout;
 }
 
