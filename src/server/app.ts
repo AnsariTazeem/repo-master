@@ -19,7 +19,7 @@ import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
 import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
-import { buildEvidencePool } from './retrieval/pool.ts';
+import { buildRevisionPool } from './retrieval/evidence.ts';
 import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
 import { indexRevision } from './graph/index-revision.ts';
@@ -205,7 +205,7 @@ export function createApp({
       if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
 
       const id = repositoryId(repository);
-      const pool = await buildEvidencePool({
+      const pool = await buildRevisionPool({
         graph,
         repository: id,
         repositoryPath: gitRoot && existsSync(localRepositoryPath(gitRoot, repository)) ? localRepositoryPath(gitRoot, repository) : undefined,

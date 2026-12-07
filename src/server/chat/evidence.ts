@@ -2,7 +2,7 @@ import { readFilePatch } from '../git/file-patch.ts';
 import { readSourceRange } from '../git/source-range.ts';
 import type { GraphStore } from '../graph/graph-store.ts';
 import type { ImpactResult } from '../impact/report.ts';
-import { buildEvidencePool, type EvidenceItem } from '../retrieval/pool.ts';
+import { buildRevisionPool, type RevisionExcerpt } from '../retrieval/evidence.ts';
 
 /** Longest span, in lines, quoted for one piece of evidence. */
 export const maxSpanLines = 40;
@@ -11,7 +11,7 @@ const maxImpactItems = 40;
 
 export type EvidenceRole = 'changed' | 'dependent' | 'changed-file' | 'match';
 
-export interface ChatEvidence extends EvidenceItem {
+export interface ChatEvidence extends RevisionExcerpt {
   /** Revision that holds the span. */
   revision: string;
   role: EvidenceRole;
@@ -91,7 +91,7 @@ export async function collectEvidence(scope: EvidenceScope): Promise<{ items: Ch
     }
   }
 
-  const pool = await buildEvidencePool({ graph, repository, repositoryPath, revision, question });
+  const pool = await buildRevisionPool({ graph, repository, repositoryPath, revision, question });
   if (pool.state === 'available') {
     for (const item of pool.items) add({ ...item, revision, role: 'match', endLine: Math.min(item.endLine, item.startLine + maxSpanLines - 1), text: item.text.split('\n').slice(0, maxSpanLines).join('\n') });
   }
