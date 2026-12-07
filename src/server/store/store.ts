@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createGraphStore, graphMigration, type GraphStore } from '../graph/graph-store.ts';
 import {
   defaultCatalog,
   type CatalogSource,
@@ -67,6 +68,7 @@ const migrations = [
      failure_reason TEXT
    );
    CREATE INDEX import_jobs_due ON import_jobs (status, run_after);`,
+  graphMigration,
 ];
 
 export const defaultMergeLimit = 30;
@@ -102,6 +104,8 @@ export interface JobState {
 }
 
 export interface Store extends CatalogSource {
+  /** Revision-pinned source graph snapshots. */
+  graph: GraphStore;
   close(): void;
   /** Stores the repository as queued and adds one import job unless one is already pending. */
   enqueueImport(request: ImportRequest, now: number): { repositoryId: number; jobId: number; created: boolean };
@@ -157,6 +161,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   const owned = "id = ? AND status = 'running' AND attempt_token = ?";
 
   return {
+    graph: createGraphStore(db),
     repositories: () =>
       selectRepositories.all().map((row) => ({
         owner: String(row.owner),
