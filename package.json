@@ -16,7 +16,8 @@
     "verify": "npm run typecheck && npm test && npm run build",
     "index": "node scripts/index-revision.ts",
     "inspect:merge": "node scripts/inspect-merge.ts",
-    "fixture:fetch": "node scripts/fetch-fixture.ts"
+    "fixture:fetch": "node scripts/fetch-fixture.ts",
+    "eval:retrieval": "node scripts/eval-retrieval.ts"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
