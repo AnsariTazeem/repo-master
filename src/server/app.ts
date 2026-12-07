@@ -3,6 +3,8 @@ import fastify, { type FastifyReply } from 'fastify';
 import {
   defaultCatalog,
   findMerge,
+  isIndexing,
+  type MergeRecord,
   findRepository,
   listRepositories,
   repositoryId,
@@ -15,7 +17,8 @@ import { readFilePatch } from './git/file-patch.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
 import { readMergeInventory } from './merges/inventory.ts';
 import { prepareMergeBlobs } from './merges/merge-blobs.ts';
-import { isUsable, localGitPath, resolveMerge } from './merges/resolve.ts';
+import { isUsable, localGitPath, resolveMerge, unavailableMerge } from './merges/resolve.ts';
+import { indexingState, indexStatusBody } from './merges/index-status.ts';
 import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
 import { buildOverviewReport } from './overview/report.ts';
@@ -38,6 +41,8 @@ export interface AppOptions {
   imports?: ImportService;
   /** Revision-pinned graph snapshots used for impact analysis; without it changes stay file-level. */
   graph?: GraphStore;
+  /** Merges that a background worker indexes answer `indexing` instead of indexing inside the request. */
+  backgroundIndexing?: boolean;
   /** Largest patch, in bytes, returned for one file. */
   patchLimit?: number;
   /** Settings for the hosted reranker, mainly a replacement `fetch` for tests. */
@@ -56,6 +61,7 @@ export function createApp({
   store,
   imports,
   graph,
+  backgroundIndexing,
   patchLimit,
   rerank,
 }: AppOptions = {}) {
@@ -64,6 +70,14 @@ export function createApp({
   const chatLogs = createChatLogs();
   const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
   const find = (owner: string, name: string) => findRepository(source, owner, name);
+
+  /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
+  const awaitingIndex = (repository: RepositoryRecord, merge: MergeRecord) => {
+    if (!backgroundIndexing) return undefined;
+    if (isIndexing(merge)) return indexingState(repository, merge);
+    if (merge.index?.status === 'failed') return unavailableMerge(repository, { ...merge, reason: merge.index.reason });
+    return undefined;
+  };
 
   app.get('/api/health', () => ({ status: 'ok' }));
 
@@ -97,7 +111,7 @@ export function createApp({
       repository: repositoryId(repository),
       defaultBranch: repository.defaultBranch,
       status: summarize(repository).status,
-      merges: repository.merges.map(({ number, url, before, landed, basis, status, reason, label }) => ({
+      merges: repository.merges.map(({ number, url, before, landed, basis, status, reason, label, index }) => ({
         number,
         url,
         before,
@@ -106,6 +120,7 @@ export function createApp({
         status: status ?? 'ready',
         ...(reason ? { reason } : {}),
         ...(label ? { label } : {}),
+        ...(index ? { index } : {}),
       })),
     };
   });
@@ -123,6 +138,22 @@ export function createApp({
   );
 
   app.get<{ Params: RepositoryParams & { number: string } }>(
+    '/api/repositories/:owner/:name/merges/:number/status',
+    async (request, reply) => {
+      const resolved = resolveMerge(find, request.params);
+      if (resolved.state === 'not-found') return reply.code(404).send({ error: 'Unknown merged pull request' });
+      if (resolved.state === 'unavailable') {
+        const { repository, merge } = resolved;
+        if (merge.status === 'failed') {
+          return { repository: repositoryId(repository), merge: merge.number, status: 'failed', reason: resolved.body.reason };
+        }
+        return reply.code(409).send({ error: resolved.body.reason });
+      }
+      return indexStatusBody(resolved.repository, resolved.merge);
+    },
+  );
+
+  app.get<{ Params: RepositoryParams & { number: string } }>(
     '/api/repositories/:owner/:name/merges/:number/overview',
     async (request, reply) => {
       const resolved = resolveMerge(find, request.params);
@@ -130,6 +161,8 @@ export function createApp({
 
       if (resolved.state === 'unavailable') return resolved.body;
       const { repository, merge } = resolved;
+      const waiting = awaitingIndex(repository, merge);
+      if (waiting) return waiting;
       return buildOverviewReport(repository, merge, { gitRoot, graph });
     },
   );
@@ -149,6 +182,8 @@ export function createApp({
 
       if (resolved.state === 'unavailable') return resolved.body;
       const { repository, merge } = resolved;
+      const waiting = awaitingIndex(repository, merge);
+      if (waiting) return waiting;
       return buildImpactReport(repository, merge, {
         gitRoot,
         graph,
@@ -302,6 +337,8 @@ export function createApp({
     const id = repositoryId(repository);
     const repositoryPath = localGitPath(gitRoot, repository);
     const ready = merge && isUsable(merge);
+    const waiting = ready ? awaitingIndex(repository, merge) : undefined;
+    if (waiting?.state === 'indexing') return waiting;
     const answer = await answerQuestion({
       graph,
       repository: id,
@@ -311,7 +348,7 @@ export function createApp({
       merge: merge?.number,
       before: merge?.before,
       path,
-      impact: ready ? await buildImpactReport(repository, merge, { gitRoot, graph }) : undefined,
+      impact: ready && !waiting ? await buildImpactReport(repository, merge, { gitRoot, graph }) : undefined,
       ranker,
       rerank,
     });
