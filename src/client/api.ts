@@ -1,7 +1,10 @@
 import type { MergeRecord } from '../server/merges/catalog.ts';
+import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
 
-export type { MergeInventory, MergeRecord };
+export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
+
+export type FilePatchResponse = FilePatch & { path: string };
 
 export interface RepositorySummary {
   id: string;
@@ -40,3 +43,9 @@ export async function addRepository(url: string, branch: string): Promise<Reposi
   if (!response.ok || !body.repository) throw new Error(body.error ?? `The repository could not be added (${response.status}).`);
   return body.repository;
 }
+
+export const readFilePatch = (repository: RepositorySummary, merge: number, path: string, signal: AbortSignal) =>
+  getJson<FilePatchResponse>(
+    `${repositoryPath(repository)}/merges/${merge}/files?path=${encodeURIComponent(path)}`,
+    signal,
+  );

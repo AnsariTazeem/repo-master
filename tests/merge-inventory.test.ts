@@ -17,7 +17,7 @@ function createFixture() {
 
   git('init', '--quiet');
   git('config', 'user.name', 'Repo Master fixture');
-  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.email', 'fixture@users.noreply.github.com');
   git('config', 'commit.gpgsign', 'false');
   git('config', 'core.hooksPath', '/dev/null');
   writeFileSync(join(repository, 'kept.txt'), 'old');
@@ -36,8 +36,8 @@ function createFixture() {
       name: 'widgets',
       defaultBranch: 'main',
       merges: [
-        { number: 7, url: 'https://example.invalid/acme/widgets/pull/7', before, landed },
-        { number: 8, url: 'https://example.invalid/acme/widgets/pull/8', before, landed: missing },
+        { number: 7, url: 'https://github.com/acme/widgets/pull/7', before, landed },
+        { number: 8, url: 'https://github.com/acme/widgets/pull/8', before, landed: missing },
       ],
     },
   ];

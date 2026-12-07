@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   addRepository,
   listMerges,
   listRepositories,
+  readFilePatch,
   readInventory,
+  type FilePatchResponse,
+  type PatchLine,
   type MergeInventory,
   type MergeRecord,
   type RepositorySummary,
@@ -16,17 +19,18 @@ import {
   fileGraphWidth,
   fileSelectionScope,
   isSelectKey,
-  keepSelectionInScope,
   scrollRowIntoView,
   resolveSelectedPath,
-  type FileSelection,
 } from './file-graph.ts';
+import { buildExplorerRows, filterExplorerRows, filterMerges, nextTabIndex } from './workspace-panels.ts';
 import type { ChangedPath } from '../server/git/landed-changes.ts';
 import './style.css';
 
 interface Selection {
   repository?: string;
   merge?: number;
+  /** Selected landed file, kept in the address so a reload or shared link reopens it. */
+  path?: string;
 }
 
 type Loadable<T> = { state: 'loading' } | { state: 'error' } | { state: 'ready'; value: T };
@@ -39,6 +43,7 @@ function readSelection(): Selection {
   return {
     repository: params.get('repository') ?? undefined,
     merge: merge && /^[1-9]\d*$/.test(merge) ? Number(merge) : undefined,
+    path: params.get('path') || undefined,
   };
 }
 
@@ -46,6 +51,7 @@ function writeSelection(selection: Selection) {
   const params = new URLSearchParams();
   if (selection.repository) params.set('repository', selection.repository);
   if (selection.merge) params.set('merge', String(selection.merge));
+  if (selection.merge && selection.path) params.set('path', selection.path);
   const query = params.toString();
   window.history.pushState(null, '', query ? `?${query}` : window.location.pathname);
 }
@@ -122,6 +128,9 @@ function usePolled<T>(
 
 const isPending = (status?: string) => status === 'queued' || status === 'importing';
 
+const unready = (merge: MergeRecord) =>
+  merge.status === 'queued' || merge.status === 'importing' || merge.status === 'failed';
+
 const shortRevision = (revision: string) => revision.slice(0, 12);
 
 const mergeNotes: Partial<Record<NonNullable<MergeRecord['status']>, string>> = {
@@ -142,6 +151,8 @@ function MergedPrs({
   selected?: number;
   onSelect: (merge: number) => void;
 }) {
+  const [query, setQuery] = useState('');
+  const filterId = useId();
   let body;
   if (!merges || merges.state === 'loading') body = <p role="status">Loading merged PRs…</p>;
   else if (merges.state === 'error') body = <p role="status">Merged PRs are unavailable.</p>;
@@ -153,47 +164,194 @@ function MergedPrs({
     );
   }
   else {
+    const visible = filterMerges(merges.value, query);
     body = (
-      <ul className="merge-list">
-        {merges.value.map((merge) => {
-          const unready = merge.status === 'queued' || merge.status === 'importing' || merge.status === 'failed';
-          const note = merge.status && mergeNotes[merge.status];
-          return (
-            <li key={merge.number}>
-              <button
-                type="button"
-                aria-pressed={merge.number === selected}
-                disabled={unready}
-                onClick={() => onSelect(merge.number)}
-              >
-                <span className="merge-number">#{merge.number}</span>
-                {!unready && (
-                  <span className="merge-range">
-                    {shortRevision(merge.before)} → {shortRevision(merge.landed)}
-                  </span>
-                )}
-                {note && (
-                  <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
-                    {note}
-                  </span>
-                )}
-                {merge.status === 'failed' && merge.reason && <span className="merge-reason">{merge.reason}</span>}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <>
+        <label className="filter" htmlFor={filterId}>
+          Filter merged PRs
+        </label>
+        <input
+          id={filterId}
+          type="search"
+          value={query}
+          placeholder="PR number or revision"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        {!visible.length ? (
+          <p role="status">No merged PRs match this filter.</p>
+        ) : (
+          <ul className="merge-list">
+            {visible.map((merge) => (
+              <li key={merge.number}>
+                <button
+                  type="button"
+                  aria-pressed={merge.number === selected}
+                  disabled={unready(merge)}
+                  onClick={() => onSelect(merge.number)}
+                >
+                  <span className="merge-number">#{merge.number}</span>
+                  {!unready(merge) && (
+                    <span className="merge-range">
+                      {shortRevision(merge.before)} → {shortRevision(merge.landed)}
+                    </span>
+                  )}
+                  {merge.status && mergeNotes[merge.status] && (
+                    <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
+                      {mergeNotes[merge.status]}
+                    </span>
+                  )}
+                  {merge.status === 'failed' && merge.reason && <span className="merge-reason">{merge.reason}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </>
     );
   }
 
   return (
-    <nav className="panel merged-prs" aria-labelledby="merged-prs-heading">
-      <h2 id="merged-prs-heading">Merged PRs</h2>
+    <div className="merged-prs">
       {repository && isPending(repository.status) && merges?.state === 'ready' && !!merges.value.length && (
         <p role="status">Importing merged PRs…</p>
       )}
       {body}
-    </nav>
+    </div>
+  );
+}
+
+function Explorer({
+  repository,
+  merge,
+  inventory,
+  selectedPath,
+  onSelectPath,
+}: {
+  repository?: RepositorySummary;
+  merge?: MergeRecord;
+  inventory?: Loadable<MergeInventory>;
+  selectedPath?: string;
+  onSelectPath: (path: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const filterId = useId();
+  const files = inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : undefined;
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    scrollRowIntoView(list.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [], selectedPath);
+  }, [selectedPath]);
+
+  if (!repository || !merge) return <p>Select a merged PR to browse its landed files.</p>;
+  if (!inventory || inventory.state === 'loading') return <p role="status">Reading the changed paths…</p>;
+  if (!files) return <p role="status">The file tree is unavailable because the comparison for this merge is unavailable.</p>;
+  if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
+
+  const rows = filterExplorerRows(buildExplorerRows(repository.name, files), query);
+  return (
+    <div className="explorer">
+      <label className="filter" htmlFor={filterId}>
+        Search files
+      </label>
+      <input
+        id={filterId}
+        type="search"
+        value={query}
+        placeholder="Folder or file name"
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {!rows.length ? (
+        <p role="status">No landed files match this search.</p>
+      ) : (
+        <ul className="explorer-tree" ref={list} aria-label={`Landed files in PR #${merge.number}`}>
+          {rows.map((row) => (
+            <li key={row.id} style={{ paddingLeft: `${row.depth * 0.875}rem` }}>
+              {row.kind === 'directory' ? (
+                <span className="explorer-folder" data-path={row.path}>
+                  {row.label}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className={`explorer-file${row.path === selectedPath ? ' is-selected' : ''}`}
+                  data-path={row.path}
+                  aria-pressed={row.path === selectedPath}
+                  title={row.path}
+                  onClick={() => onSelectPath(row.path)}
+                >
+                  <span className={`status status-${row.status}`} aria-label={statusLabels[row.status!]}>
+                    {row.status}
+                  </span>{' '}
+                  {row.label}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+interface TabDefinition {
+  id: string;
+  label: string;
+  content: ReactNode;
+}
+
+/** Tablist with roving focus: arrow keys, Home and End move between tabs and select them. */
+function Tabs({
+  label,
+  tabs,
+  active,
+  onChange,
+  idPrefix,
+}: {
+  label: string;
+  tabs: TabDefinition[];
+  active: string;
+  onChange: (id: string) => void;
+  idPrefix: string;
+}) {
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const current = Math.max(0, tabs.findIndex((tab) => tab.id === active));
+  const onKeyDown = (event: KeyboardEvent) => {
+    const next = nextTabIndex(event.key, current, tabs.length);
+    if (next === undefined) return;
+    event.preventDefault();
+    onChange(tabs[next].id);
+    buttons.current[next]?.focus();
+  };
+
+  return (
+    <>
+      <div role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+        {tabs.map((tab, index) => (
+          <button
+            key={tab.id}
+            ref={(element) => {
+              buttons.current[index] = element;
+            }}
+            type="button"
+            role="tab"
+            id={`${idPrefix}-${tab.id}-tab`}
+            aria-selected={index === current}
+            aria-controls={`${idPrefix}-${tab.id}-panel`}
+            tabIndex={index === current ? 0 : -1}
+            onClick={() => onChange(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      <div
+        role="tabpanel"
+        id={`${idPrefix}-${tabs[current].id}-panel`}
+        aria-labelledby={`${idPrefix}-${tabs[current].id}-tab`}
+        className="tab-panel"
+      >
+        {tabs[current].content}
+      </div>
+    </>
   );
 }
 
@@ -216,10 +374,12 @@ function DiffInventory({
   merge,
   inventory,
   selectedPath,
+  onSelectPath,
 }: {
   merge: MergeRecord;
   inventory: Loadable<MergeInventory>;
   selectedPath?: string;
+  onSelectPath: (path: string) => void;
 }) {
   const rows = useRef<HTMLTableSectionElement>(null);
   useEffect(() => {
@@ -265,7 +425,14 @@ function DiffInventory({
                 <span className={`status status-${file.status}`}>{statusLabels[file.status]}</span>
               </td>
               <td>
-                <code>{file.path}</code>
+                <button
+                  type="button"
+                  className="path-button"
+                  aria-pressed={file.path === selectedPath}
+                  onClick={() => onSelectPath(file.path)}
+                >
+                  <code>{file.path}</code>
+                </button>
               </td>
             </tr>
           ))}
@@ -288,6 +455,91 @@ function DiffInventory({
   );
 }
 
+const markers = { context: ' ', add: '+', remove: '-' } as const;
+const kindLabels = { context: 'Unchanged', add: 'Added', remove: 'Removed' } as const;
+
+function FileHunks({
+  repository,
+  merge,
+  path,
+  status,
+}: {
+  repository: RepositorySummary;
+  merge: MergeRecord;
+  path: string;
+  status?: ChangedPath['status'];
+}) {
+  const patch = useLoad(
+    (signal) => readFilePatch(repository, merge.number, path, signal),
+    `patch:${repository.id}:${merge.number}:${path}`,
+  );
+  let body;
+  if (!patch || patch.state === 'loading') body = <p role="status">Reading the patch…</p>;
+  else if (patch.state === 'error') {
+    body = (
+      <div className="unavailable" role="status">
+        <strong>Patch unavailable</strong>
+        <p>The patch service could not be reached.</p>
+      </div>
+    );
+  } else if (patch.value.state !== 'available') {
+    body = (
+      <div className="unavailable" role="status">
+        <strong>Patch {patch.value.state === 'not-changed' ? 'unavailable' : patchStatusLabels[patch.value.state]}</strong>
+        <p>{'reason' in patch.value ? patch.value.reason : 'This path is not part of the merge.'}</p>
+      </div>
+    );
+  } else if (!patch.value.hunks.length) {
+    body = <p role="status">No line changes are recorded for this file, for example a mode change.</p>;
+  } else {
+    body = patch.value.hunks.map((hunk) => (
+      <table className="hunk" key={`${hunk.oldStart}:${hunk.newStart}`}>
+        <caption>
+          <code>
+            @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
+          </code>{' '}
+          {hunk.section}
+        </caption>
+        <tbody>
+          {hunk.lines.map((line: PatchLine, index) => (
+            <tr key={index} className={`line line-${line.kind}`}>
+              <td className="line-number" aria-label="Old line">
+                {line.oldLine}
+              </td>
+              <td className="line-number" aria-label="New line">
+                {line.newLine}
+              </td>
+              <td className="line-text">
+                <span className="visually-hidden">{kindLabels[line.kind]}: </span>
+                <span aria-hidden="true">{markers[line.kind]}</span>
+                <code>{line.text}</code>
+                {line.noNewline && <em className="no-newline"> No newline at end of file</em>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ));
+  }
+
+  return (
+    <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
+      <h2 id="hunks-heading">
+        Patch{status && <span className={`status status-${status}`}> {statusLabels[status]}</span>}{' '}
+        <code>{path}</code>
+      </h2>
+      {body}
+    </section>
+  );
+}
+
+const patchStatusLabels = {
+  binary: 'is binary',
+  missing: 'has missing file data',
+  oversized: 'is too large to show',
+  unavailable: 'is unavailable',
+} as const;
+
 const formatCount = (count: number) => count.toLocaleString('en-US');
 
 function FileGraphView({
@@ -302,6 +554,10 @@ function FileGraphView({
   onSelectPath: (path: string) => void;
 }) {
   const graph = buildFileGraph(repository.name, files);
+  const canvas = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scrollRowIntoView(canvas.current?.querySelectorAll<SVGGElement>('.graph-file') ?? [], selectedPath);
+  }, [selectedPath]);
   const { rowHeight, padding } = fileGraphLayout;
   const position = new Map(
     graph.nodes.map((node) => [node.id, { x: fileGraphNodeX(node.column), y: padding + (node.row + 0.5) * rowHeight }]),
@@ -329,7 +585,7 @@ function FileGraphView({
             </li>
           ))}
       </ul>
-      <div className="graph-canvas">
+      <div className="graph-canvas" ref={canvas}>
         <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={summary}>
           <g className="graph-edges">
             {graph.edges.map((edge) => {
@@ -426,11 +682,11 @@ function LandedMap({
     );
 
   return (
-    <main className="panel map-area" aria-labelledby="map-heading">
+    <section className="panel map-area" aria-labelledby="map-heading">
       <h1 id="map-heading">Map</h1>
       <p>{merge ? `Merge scope: PR #${merge.number}` : 'No merge selected.'}</p>
       {body}
-    </main>
+    </section>
   );
 }
 
@@ -542,19 +798,33 @@ function Workspace() {
   );
 
   const scope = fileSelectionScope(repository?.id, merge?.number);
-  const [fileSelection, setFileSelection] = useState<FileSelection>();
-  if (keepSelectionInScope(fileSelection, scope) !== fileSelection) setFileSelection(undefined);
   const selectedPath = resolveSelectedPath(
-    fileSelection,
+    selection.path ? { scope, path: selection.path } : undefined,
     scope,
     inventory?.state === 'ready' && inventory.value.state !== 'unavailable' ? inventory.value.files : undefined,
   );
+
+  const selectPath = (path: string) => {
+    if (path !== selection.path) select({ repository: repository?.id, merge: merge?.number, path });
+  };
+  const [leftTab, setLeftTab] = useState(() => (selection.merge ? 'explorer' : 'merges'));
+  const [reportTab, setReportTab] = useState('overview');
+  const [dockOpen, setDockOpen] = useState(true);
+  const selectFromExplorer = (path: string) => {
+    selectPath(path);
+    setReportTab('diff');
+    setDockOpen(true);
+  };
+  const selectedStatus =
+    inventory?.state === 'ready' && inventory.value.state === 'available'
+      ? inventory.value.files.find((file) => file.path === selectedPath)?.status
+      : undefined;
 
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
   else if (merges?.state !== 'ready') report = <p role="status">Loading the selected merge…</p>;
   else if (!merge) report = <p role="status">PR #{selection.merge} is not a recorded merge for this repository.</p>;
-  else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} />;
+  else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} onSelectPath={selectPath} />;
 
   return (
     <>
@@ -590,29 +860,102 @@ function Workspace() {
         </span>
       </header>
       <div className="workspace">
-        <MergedPrs
-          merges={merges}
-          repository={repository}
-          selected={merge?.number}
-          onSelect={(number) => select({ repository: repository?.id, merge: number })}
-        />
-        <LandedMap
-          repository={repository}
-          merge={merge}
-          inventory={inventory}
-          selectedPath={selectedPath}
-          onSelectPath={(path) => setFileSelection({ scope, path })}
-        />
-        <section className="panel report" aria-labelledby="diff-tab">
-          <div role="tablist" aria-label="Report">
-            <button type="button" role="tab" id="diff-tab" aria-selected="true" aria-controls="diff-panel">
-              Diff
+        <aside className="panel left-panel" aria-label="Repository navigation">
+          <Tabs
+            label="Navigation"
+            idPrefix="left"
+            active={leftTab}
+            onChange={setLeftTab}
+            tabs={[
+              {
+                id: 'explorer',
+                label: 'Explorer',
+                content: (
+                  <Explorer
+                    repository={repository}
+                    merge={merge}
+                    inventory={inventory}
+                    selectedPath={selectedPath}
+                    onSelectPath={selectFromExplorer}
+                  />
+                ),
+              },
+              {
+                id: 'merges',
+                label: 'Merged PRs',
+                content: (
+                  <MergedPrs
+                    merges={merges}
+                    repository={repository}
+                    selected={merge?.number}
+                    onSelect={(number) => select({ repository: repository?.id, merge: number })}
+                  />
+                ),
+              },
+            ]}
+          />
+        </aside>
+        <main className={`center${dockOpen ? ' dock-open' : ''}`}>
+          <LandedMap
+            repository={repository}
+            merge={merge}
+            inventory={inventory}
+            selectedPath={selectedPath}
+            onSelectPath={selectPath}
+          />
+          <section className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
+            <button
+              type="button"
+              className="dock-toggle"
+              aria-expanded={dockOpen}
+              aria-controls={`report-${reportTab}-panel`}
+              onClick={() => setDockOpen(!dockOpen)}
+            >
+              {dockOpen ? 'Collapse report' : 'Expand report'}
             </button>
-          </div>
-          <div role="tabpanel" id="diff-panel" aria-labelledby="diff-tab">
-            {report}
-          </div>
-        </section>
+            <div className="dock-tabs">
+              <Tabs
+                label="Report"
+                idPrefix="report"
+                active={reportTab}
+                onChange={(id) => {
+                  setReportTab(id);
+                  setDockOpen(true);
+                }}
+                tabs={[
+                  { id: 'overview', label: 'Overview', content: <p role="status">The overview for this merge arrives in a later release.</p> },
+                  { id: 'impact', label: 'Impact', content: <p role="status">Impact analysis for this merge arrives in a later release.</p> },
+                  {
+                    id: 'diff',
+                    label: 'Diff',
+                    content: (
+                      <>
+                        {report}
+                        {repository && merge && selectedPath && (
+                          <FileHunks repository={repository} merge={merge} path={selectedPath} status={selectedStatus} />
+                        )}
+                      </>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          </section>
+        </main>
+        <aside className="panel chat" aria-labelledby="chat-heading">
+          <h2 id="chat-heading">Chat</h2>
+          <p className="chat-scope">
+            Scope: {repository ? repository.id : 'no repository'}
+            {merge ? ` · PR #${merge.number}` : ' · no PR selected'}
+          </p>
+          <label className="filter" htmlFor="chat-input">
+            Ask about this merge
+          </label>
+          <textarea id="chat-input" rows={3} disabled aria-describedby="chat-note" placeholder="Questions are not available yet" />
+          <p id="chat-note" className="chat-note">
+            Answers will arrive later with citations to the source.
+          </p>
+        </aside>
       </div>
     </>
   );
