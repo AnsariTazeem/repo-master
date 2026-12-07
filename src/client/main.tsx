@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   listMerges,
@@ -8,7 +8,18 @@ import {
   type MergeRecord,
   type RepositorySummary,
 } from './api.ts';
-import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth } from './file-graph.ts';
+import {
+  buildFileGraph,
+  fileGraphLayout,
+  fileGraphNodeX,
+  fileGraphWidth,
+  fileSelectionScope,
+  isSelectKey,
+  keepSelectionInScope,
+  scrollRowIntoView,
+  resolveSelectedPath,
+  type FileSelection,
+} from './file-graph.ts';
 import type { ChangedPath } from '../server/git/landed-changes.ts';
 import './style.css';
 
@@ -133,7 +144,20 @@ function Comparison({ merge }: { merge: MergeRecord }) {
   );
 }
 
-function DiffInventory({ merge, inventory }: { merge: MergeRecord; inventory: Loadable<MergeInventory> }) {
+function DiffInventory({
+  merge,
+  inventory,
+  selectedPath,
+}: {
+  merge: MergeRecord;
+  inventory: Loadable<MergeInventory>;
+  selectedPath?: string;
+}) {
+  const rows = useRef<HTMLTableSectionElement>(null);
+  useEffect(() => {
+    scrollRowIntoView(rows.current?.rows ?? [], selectedPath);
+  }, [selectedPath]);
+
   let body;
   if (inventory.state === 'loading') {
     body = <p role="status">Reading the changed paths…</p>;
@@ -161,9 +185,14 @@ function DiffInventory({ merge, inventory }: { merge: MergeRecord; inventory: Lo
             <th scope="col">Path</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody ref={rows}>
           {inventory.value.files.map((file) => (
-            <tr key={file.path}>
+            <tr
+              key={file.path}
+              data-path={file.path}
+              aria-current={file.path === selectedPath ? 'true' : undefined}
+              className={file.path === selectedPath ? 'is-selected' : undefined}
+            >
               <td>
                 <span className={`status status-${file.status}`}>{statusLabels[file.status]}</span>
               </td>
@@ -192,7 +221,17 @@ function DiffInventory({ merge, inventory }: { merge: MergeRecord; inventory: Lo
 
 const formatCount = (count: number) => count.toLocaleString('en-US');
 
-function FileGraphView({ repository, files }: { repository: RepositorySummary; files: ChangedPath[] }) {
+function FileGraphView({
+  repository,
+  files,
+  selectedPath,
+  onSelectPath,
+}: {
+  repository: RepositorySummary;
+  files: ChangedPath[];
+  selectedPath?: string;
+  onSelectPath: (path: string) => void;
+}) {
   const graph = buildFileGraph(repository.name, files);
   const { rowHeight, padding } = fileGraphLayout;
   const position = new Map(
@@ -247,10 +286,21 @@ function FileGraphView({ repository, files }: { repository: RepositorySummary; f
             return (
               <g
                 key={node.id}
-                className={`graph-node graph-file status-${node.status}`}
+                className={`graph-node graph-file status-${node.status}${node.path === selectedPath ? ' is-selected' : ''}`}
                 data-path={node.path}
                 data-status={node.status}
+                role="button"
+                tabIndex={0}
+                aria-pressed={node.path === selectedPath}
+                aria-label={`${statusLabels[node.status]}: ${label}`}
+                onClick={() => onSelectPath(node.path)}
+                onKeyDown={(event) => {
+                  if (!isSelectKey(event.key)) return;
+                  event.preventDefault();
+                  onSelectPath(node.path);
+                }}
               >
+                <rect className="graph-focus" x={x - 13} y={y - 13} width={width - x + 5} height={26} rx={6} />
                 <title>{`${statusLabels[node.status]}: ${label}`}</title>
                 <circle cx={x} cy={y} r={9} />
                 <text className="graph-badge" x={x} y={y} textAnchor="middle" dominantBaseline="central">
@@ -276,10 +326,14 @@ function LandedMap({
   repository,
   merge,
   inventory,
+  selectedPath,
+  onSelectPath,
 }: {
   repository?: RepositorySummary;
   merge?: MergeRecord;
   inventory?: Loadable<MergeInventory>;
+  selectedPath?: string;
+  onSelectPath: (path: string) => void;
 }) {
   let body;
   if (!repository || !merge || !inventory) body = null;
@@ -293,7 +347,14 @@ function LandedMap({
     );
   } else if (!inventory.value.files.length) {
     body = <p role="status">The pinned revisions have identical trees, so no files are highlighted.</p>;
-  } else body = <FileGraphView repository={repository} files={inventory.value.files} />;
+  } else body = (
+      <FileGraphView
+        repository={repository}
+        files={inventory.value.files}
+        selectedPath={selectedPath}
+        onSelectPath={onSelectPath}
+      />
+    );
 
   return (
     <main className="panel map-area" aria-labelledby="map-heading">
@@ -325,11 +386,20 @@ function Workspace() {
     `inventory:${repository?.id}:${merge?.number}`,
   );
 
+  const scope = fileSelectionScope(repository?.id, merge?.number);
+  const [fileSelection, setFileSelection] = useState<FileSelection>();
+  if (keepSelectionInScope(fileSelection, scope) !== fileSelection) setFileSelection(undefined);
+  const selectedPath = resolveSelectedPath(
+    fileSelection,
+    scope,
+    inventory?.state === 'ready' && inventory.value.state !== 'unavailable' ? inventory.value.files : undefined,
+  );
+
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
   else if (merges?.state !== 'ready') report = <p role="status">Loading the selected merge…</p>;
   else if (!merge) report = <p role="status">PR #{selection.merge} is not a recorded merge for this repository.</p>;
-  else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} />;
+  else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} />;
 
   return (
     <>
@@ -362,7 +432,13 @@ function Workspace() {
           selected={merge?.number}
           onSelect={(number) => select({ repository: repository?.id, merge: number })}
         />
-        <LandedMap repository={repository} merge={merge} inventory={inventory} />
+        <LandedMap
+          repository={repository}
+          merge={merge}
+          inventory={inventory}
+          selectedPath={selectedPath}
+          onSelectPath={(path) => setFileSelection({ scope, path })}
+        />
         <section className="panel report" aria-labelledby="diff-tab">
           <div role="tablist" aria-label="Report">
             <button type="button" role="tab" id="diff-tab" aria-selected="true" aria-controls="diff-panel">

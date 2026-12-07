@@ -97,3 +97,47 @@ test('draws every file when the inventory fits the preview', () => {
   strictEqual(graph.shownFiles, 2);
   strictEqual(graph.totalFiles, 2);
 });
+
+test('selection resolves only for the same merge scope and a path in the inventory', async () => {
+  const { fileSelectionScope, isSelectKey, resolveSelectedPath } = await import('../src/client/file-graph.ts');
+  const files = [{ path: 'apps/meteor/client/views/room/hooks/useOpenRoom.ts' }];
+  const scope = fileSelectionScope('RocketChat/Rocket.Chat', 40991);
+  const selection = { scope, path: files[0].path };
+
+  strictEqual(resolveSelectedPath(selection, scope, files), files[0].path);
+  strictEqual(resolveSelectedPath(selection, fileSelectionScope('RocketChat/Rocket.Chat', 1), files), undefined);
+  strictEqual(resolveSelectedPath(selection, fileSelectionScope('other/repo', 40991), files), undefined);
+  strictEqual(resolveSelectedPath(selection, scope, undefined), undefined);
+  strictEqual(resolveSelectedPath(selection, scope, [{ path: 'README.md' }]), undefined);
+  strictEqual(resolveSelectedPath(undefined, scope, files), undefined);
+  strictEqual(isSelectKey('Enter') && isSelectKey(' '), true);
+  strictEqual(isSelectKey('a'), false);
+});
+
+test('a selection is cleared when the merge or repository changes and does not return', async () => {
+  const { fileSelectionScope, keepSelectionInScope } = await import('../src/client/file-graph.ts');
+  const scope = fileSelectionScope('RocketChat/Rocket.Chat', 40991);
+  const selection = { scope, path: 'a.ts' };
+  strictEqual(keepSelectionInScope(selection, scope), selection);
+  let state: typeof selection | undefined = selection;
+  for (const next of [
+    fileSelectionScope('RocketChat/Rocket.Chat', 99999),
+    fileSelectionScope('other/repo', 40991),
+  ]) {
+    state = keepSelectionInScope(state, next);
+    strictEqual(state, undefined);
+    state = keepSelectionInScope(state, scope);
+    strictEqual(state, undefined);
+  }
+});
+
+test('scrolls only the row for the selected path into view', async () => {
+  const { scrollRowIntoView } = await import('../src/client/file-graph.ts');
+  const calls: string[] = [];
+  const row = (path: string) => ({ dataset: { path }, scrollIntoView: () => void calls.push(path) });
+  strictEqual(scrollRowIntoView([row('a.ts'), row('b.ts')], 'b.ts'), true);
+  deepStrictEqual(calls, ['b.ts']);
+  strictEqual(scrollRowIntoView([row('a.ts')], 'missing.ts'), false);
+  strictEqual(scrollRowIntoView([row('a.ts')], undefined), false);
+  deepStrictEqual(calls, ['b.ts']);
+});
