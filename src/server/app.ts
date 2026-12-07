@@ -1,5 +1,4 @@
 import fastifyStatic from '@fastify/static';
-import { existsSync } from 'node:fs';
 import fastify, { type FastifyReply } from 'fastify';
 import {
   defaultCatalog,
@@ -14,7 +13,7 @@ import type { ImportService } from './imports/service.ts';
 import { RequestError } from './imports/repository-url.ts';
 import { readFilePatch } from './git/file-patch.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
-import { localRepositoryPath, readMergeInventory } from './merges/inventory.ts';
+import { readMergeInventory } from './merges/inventory.ts';
 import { isUsable, localGitPath, resolveMerge } from './merges/resolve.ts';
 import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
@@ -174,11 +173,10 @@ export function createApp({
       const repository = lookup({ owner, name });
       if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
 
-      const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
       return retrieveRevisionEvidence({
         graph,
         repository: repositoryId(repository),
-        repositoryPath: repositoryPath && existsSync(repositoryPath) ? repositoryPath : undefined,
+        repositoryPath: localGitPath(gitRoot, repository),
         revision,
         question: question.trim(),
         limit: retrievalLimits.defaultLimit,
@@ -230,8 +228,8 @@ export function createApp({
         comparison: { before: merge.before, landed: merge.landed },
         path,
       };
-      const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
-      if (!repositoryPath || !existsSync(repositoryPath)) {
+      const repositoryPath = localGitPath(gitRoot, repository);
+      if (!repositoryPath) {
         return {
           ...base,
           state: 'unavailable',
@@ -258,8 +256,8 @@ export function createApp({
     if (!range) {
       return reply.code(400).send({ error: `Give start and end lines, at most ${maxSourceLines} lines apart` });
     }
-    const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
-    if (!repositoryPath || !existsSync(repositoryPath)) {
+    const repositoryPath = localGitPath(gitRoot, repository);
+    if (!repositoryPath) {
       return reply.code(503).send({ error: `No local Git data is available for ${repositoryId(repository)}.` });
     }
 
@@ -302,15 +300,15 @@ export function createApp({
 
     const started = performance.now();
     const id = repositoryId(repository);
-    const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
+    const repositoryPath = localGitPath(gitRoot, repository);
     const ready = merge && isUsable(merge);
-    if (!merge && graph && repositoryPath && existsSync(repositoryPath) && !graph.findSnapshot({ repository: id, commit: revision })) {
+    if (!merge && graph && repositoryPath && !graph.findSnapshot({ repository: id, commit: revision })) {
       await indexRevision({ graph, repositoryPath, repository: id, commit: revision }).catch(() => undefined);
     }
     const answer = await answerQuestion({
       graph,
       repository: id,
-      repositoryPath: repositoryPath && existsSync(repositoryPath) ? repositoryPath : undefined,
+      repositoryPath,
       question,
       revision,
       merge: merge?.number,

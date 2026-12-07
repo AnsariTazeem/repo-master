@@ -81,3 +81,19 @@ test('inventory, overview and impact answer a merge that is still importing with
     strictEqual((await get(route, 99)).status, 404);
   }
 });
+
+test('routes that read local Git data report a missing directory the same way', async (context) => {
+  const root = mkdtempSync(join(tmpdir(), 'repo-master-resolve-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = createApp({ catalog: [repository], gitRoot: root });
+  context.after(() => app.close());
+  const base = '/api/repositories/acme/app';
+
+  const files = await app.inject({ method: 'GET', url: `${base}/merges/1/files?path=a.ts` });
+  strictEqual(files.json().state, 'unavailable');
+  strictEqual(files.json().reason, 'No local Git data is available for acme/app.');
+  const source = await app.inject({ method: 'GET', url: `${base}/source?revision=${'b'.repeat(40)}&path=a.ts&start=1&end=2` });
+  strictEqual(source.statusCode, 503);
+  const retrieve = await app.inject({ method: 'POST', url: '/api/retrieve', payload: { repository: 'acme/app', revision: 'b'.repeat(40), question: 'a.ts' } });
+  strictEqual(retrieve.json().state, 'unavailable');
+});
