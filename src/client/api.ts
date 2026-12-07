@@ -1,7 +1,9 @@
 import type { MergeRecord } from '../server/merges/catalog.ts';
 import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
+import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
 
+export type { ImpactReport, ImpactResult, ImpactFinding, ImpactDependent, ImpactStep, ImpactNodeRef, CoverageLimit };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
 
 export type FilePatchResponse = FilePatch & { path: string };
@@ -47,5 +49,32 @@ export async function addRepository(url: string, branch: string): Promise<Reposi
 export const readFilePatch = (repository: RepositorySummary, merge: number, path: string, signal: AbortSignal) =>
   getJson<FilePatchResponse>(
     `${repositoryPath(repository)}/merges/${merge}/files?path=${encodeURIComponent(path)}`,
+    signal,
+  );
+
+export const readImpact = (repository: RepositorySummary, merge: number, signal: AbortSignal, options: { depth?: number; endpoint?: string } = {}) => {
+  const query = new URLSearchParams();
+  if (options.depth) query.set('depth', String(options.depth));
+  if (options.endpoint) query.set('endpoint', options.endpoint);
+  const suffix = query.size ? `?${query}` : '';
+  return getJson<ImpactResult>(`${repositoryPath(repository)}/merges/${merge}/impact${suffix}`, signal);
+};
+
+export interface SourceLines {
+  revision: string;
+  path: string;
+  start: number;
+  lines: { number: number; text: string }[];
+}
+
+export const readSource = (
+  repository: RepositorySummary,
+  revision: string,
+  path: string,
+  range: { start: number; end: number },
+  signal: AbortSignal,
+) =>
+  getJson<SourceLines>(
+    `${repositoryPath(repository)}/source?revision=${revision}&path=${encodeURIComponent(path)}&start=${range.start}&end=${range.end}`,
     signal,
   );

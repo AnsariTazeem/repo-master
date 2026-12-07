@@ -5,8 +5,14 @@ import {
   listMerges,
   listRepositories,
   readFilePatch,
+  readImpact,
   readInventory,
+  readSource,
   type FilePatchResponse,
+  type ImpactDependent,
+  type ImpactFinding,
+  type ImpactResult,
+  type ImpactStep,
   type PatchLine,
   type MergeInventory,
   type MergeRecord,
@@ -22,6 +28,16 @@ import {
   scrollRowIntoView,
   resolveSelectedPath,
 } from './file-graph.ts';
+import {
+  impactGraphLayout,
+  impactRowY,
+  layoutImpactPath,
+  resolveImpactSelection,
+  roleLabels,
+  sourceWindow,
+  spanLabel,
+  type ImpactSelection,
+} from './impact-graph.ts';
 import { buildExplorerRows, filterExplorerRows, filterMerges, nextTabIndex } from './workspace-panels.ts';
 import type { ChangedPath } from '../server/git/landed-changes.ts';
 import './style.css';
@@ -647,21 +663,304 @@ function FileGraphView({
   );
 }
 
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+interface ImpactPathSelection {
+  finding: ImpactFinding;
+  dependent?: ImpactDependent;
+  step?: ImpactStep;
+}
+
+function ImpactPathMap({
+  selection,
+  onSelectEdge,
+}: {
+  selection: ImpactPathSelection;
+  onSelectEdge: (index: number) => void;
+}) {
+  const { finding, dependent, step } = selection;
+  const graph = layoutImpactPath(finding.changed, dependent);
+  const { padding, labelX } = impactGraphLayout;
+  const x = padding + 9;
+  const summary = dependent
+    ? `${dependent.node.name} depends on ${finding.changed.name} through ${plural(dependent.hops, 'hop')}`
+    : `${finding.changed.name} changed in this merge`;
+  return (
+    <figure className="file-graph impact-graph">
+      <ul className="graph-legend" aria-label="Impact legend">
+        <li className="impact-changed">
+          <span className="legend-mark" aria-hidden="true" />
+          {roleLabels.changed}
+        </li>
+        {dependent && (
+          <li className="impact-dependent">
+            <span className="legend-mark" aria-hidden="true" />
+            {roleLabels.dependent}
+          </li>
+        )}
+      </ul>
+      <div className="graph-canvas">
+        <svg viewBox={`0 0 ${graph.width} ${graph.height}`} width={graph.width} height={graph.height} role="img" aria-label={summary}>
+          <g className="graph-edges">
+            {graph.edges.map((edge) => {
+              const evidence = dependent!.path[edge.index];
+              const top = impactRowY(edge.fromRow);
+              const bottom = impactRowY(edge.toRow);
+              const middle = (top + bottom) / 2;
+              const selected = step === evidence;
+              const label = `${evidence.kind} at ${spanLabel(evidence)}`;
+              return (
+                <g
+                  key={edge.index}
+                  className={`impact-edge${selected ? ' is-selected' : ''}`}
+                  data-edge={edge.index}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={selected}
+                  aria-label={`Show source for ${evidence.from.name} ${label}`}
+                  onClick={() => onSelectEdge(edge.index)}
+                  onKeyDown={(event) => {
+                    if (!isSelectKey(event.key)) return;
+                    event.preventDefault();
+                    onSelectEdge(edge.index);
+                  }}
+                >
+                  <title>{label}</title>
+                  <path d={`M${x} ${top + 10}V${bottom - 10}`} />
+                  <text x={x + 14} y={middle} dominantBaseline="central">
+                    {evidence.kind} · line {evidence.span.startLine}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+          {graph.nodes.map((node) => {
+            const y = impactRowY(node.row);
+            return (
+              <g key={node.id} className={`graph-node impact-node impact-${node.role}`} data-role={node.role} data-id={node.id}>
+                <title>{`${roleLabels[node.role]}: ${node.path}`}</title>
+                <circle cx={x} cy={y} r={9} />
+                <text x={x + labelX - 9} y={y} dominantBaseline="central">
+                  {node.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <figcaption>
+        {summary}. {dependent ? 'Select a line on the path to see its source span.' : 'Select a possible effect to see its path.'}
+      </figcaption>
+    </figure>
+  );
+}
+
+function EdgeSource({ repository, step }: { repository: RepositorySummary; step: ImpactStep }) {
+  const range = sourceWindow(step.span);
+  const source = useLoad(
+    (signal) => readSource(repository, step.revision, step.path, range, signal),
+    `source:${repository.id}:${step.revision}:${step.path}:${range.start}:${range.end}`,
+  );
+  return (
+    <section className="edge-source" aria-label="Source span">
+      <h3>
+        <code>{spanLabel(step)}</code>
+      </h3>
+      <p>
+        {step.from.name} {step.kind} {step.to.name}
+      </p>
+      {!source || source.state === 'loading' ? (
+        <p role="status">Reading the source…</p>
+      ) : source.state === 'error' ? (
+        <p role="status">The source for this span is unavailable.</p>
+      ) : (
+        <table className="hunk">
+          <tbody>
+            {source.value.lines.map((line) => {
+              const inside = line.number >= step.span.startLine && line.number <= step.span.endLine;
+              return (
+                <tr key={line.number} className={inside ? 'line line-span' : 'line'}>
+                  <td className="line-number">{line.number}</td>
+                  <td className="line-text">
+                    <code>{line.text}</code>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+const effectNote = (hops: number) => `Possible effect · ${plural(hops, 'hop')}`;
+
+function ImpactPanel({
+  repository,
+  impact,
+  selection,
+  resolved,
+  onSelect,
+  onExpand,
+}: {
+  repository: RepositorySummary;
+  impact?: Loadable<ImpactResult>;
+  selection?: ImpactSelection;
+  resolved?: ImpactPathSelection;
+  onSelect: (selection: ImpactSelection) => void;
+  onExpand: (endpoint: string) => void;
+}) {
+  if (!impact) return <p>Select a merged PR to see what depends on its changes.</p>;
+  if (impact.state === 'loading') return <p role="status">Reading the impact…</p>;
+  if (impact.state === 'error') {
+    return (
+      <div className="unavailable" role="status">
+        <strong>Impact unavailable</strong>
+        <p>The impact service could not be reached.</p>
+      </div>
+    );
+  }
+  const report = impact.value;
+  if (report.state === 'unavailable') {
+    return (
+      <div className="unavailable" role="status">
+        <strong>Impact unavailable</strong>
+        <p>{report.reason}</p>
+      </div>
+    );
+  }
+
+  const selectedFinding = resolved?.finding;
+  return (
+    <div className="impact">
+      <p className="impact-summary">
+        {plural(report.summary.endpoints, 'direct change')}, {plural(report.summary.dependents, 'possible effect')}. A source relationship
+        shows what depends on a change. It does not show a runtime result.
+      </p>
+      <div className="impact-layout">
+        <ul className="impact-findings" aria-label="Impact findings">
+          {report.findings.map((finding) => {
+            const endpointSelected = selection?.endpoint === finding.changed.id;
+            return (
+              <li key={finding.id} className="impact-finding">
+                <button
+                  type="button"
+                  className="impact-endpoint"
+                  aria-pressed={endpointSelected && !selection?.dependent}
+                  onClick={() => onSelect({ endpoint: finding.changed.id })}
+                >
+                  <span className="impact-tag impact-tag-direct">Direct change</span>{' '}
+                  <span className="finding-name">{finding.changed.name}</span>{' '}
+                  <span className="finding-scope">{finding.changed.scope === 'symbol' ? 'symbol' : 'file-level'}</span>
+                </button>
+                {finding.traversal === 'unavailable' && <p className="impact-note">{finding.reason}</p>}
+                {finding.dependents.length > 0 && (
+                  <ul aria-label={`Dependents of ${finding.changed.name}`}>
+                    {finding.dependents.map((dependent) => (
+                      <li key={dependent.node.id}>
+                        <button
+                          type="button"
+                          className="impact-dependent-button"
+                          data-finding={dependent.node.name}
+                          aria-pressed={endpointSelected && selection?.dependent === dependent.node.id}
+                          title={dependent.node.path}
+                          onClick={() => onSelect({ endpoint: finding.changed.id, dependent: dependent.node.id })}
+                        >
+                          <span className="finding-name">{dependent.node.name}</span>{' '}
+                          <span className="impact-tag">{effectNote(dependent.hops)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {finding.traversal === 'indexed' && finding.dependents.length === 0 && (
+                  <p className="impact-note">No dependents found within {plural(finding.depth, 'hop')} of the indexed files.</p>
+                )}
+                {finding.hidden.reason.map((reason) => (
+                  <p key={reason} className="impact-note">
+                    Not shown: {reason}.
+                  </p>
+                ))}
+                {endpointSelected && finding.traversal === 'indexed' && finding.depth < report.depth.max && finding.hidden.depth > 0 && (
+                  <button type="button" className="impact-expand" onClick={() => onExpand(finding.changed.id)}>
+                    Expand to {report.depth.max} hops
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <div className="impact-detail">
+          {resolved?.dependent ? (
+            <>
+              <h3>
+                {resolved.dependent.node.name} → {selectedFinding!.changed.name}
+              </h3>
+              <p>
+                {effectNote(resolved.dependent.hops)}. Each line is one source relationship, from the depending code down to the changed code.
+              </p>
+              <ol className="impact-path" aria-label="Evidenced path">
+                {resolved.dependent.path.map((step, index) => (
+                  <li key={index}>
+                    <button
+                      type="button"
+                      aria-pressed={resolved.step === step}
+                      onClick={() => onSelect({ ...selection!, edge: index })}
+                    >
+                      {step.from.name} {step.kind} {step.to.name} <code>{spanLabel(step)}</code>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              {resolved.step && <EdgeSource repository={repository} step={resolved.step} />}
+            </>
+          ) : selectedFinding ? (
+            <p>
+              <strong>Direct change:</strong> {selectedFinding.changed.name} was edited in {plural(selectedFinding.changed.hunks.length, 'hunk')} of{' '}
+              <code>{selectedFinding.changed.path}</code>. Select a possible effect to see how it depends on this change.
+            </p>
+          ) : (
+            <p>Select a direct change or a possible effect.</p>
+          )}
+        </div>
+      </div>
+      {report.coverage.limits.length > 0 && (
+        <section className="impact-limits" aria-label="Coverage limits">
+          <h3>Coverage limits</h3>
+          <ul>
+            {report.coverage.limits.map((limit) => (
+              <li key={`${limit.kind}:${limit.language ?? limit.detail}`}>
+                {limit.detail} <span className="impact-note">({plural(limit.count, 'item')})</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
 function LandedMap({
   repository,
   merge,
   inventory,
   selectedPath,
   onSelectPath,
+  impact,
+  onSelectEdge,
 }: {
   repository?: RepositorySummary;
   merge?: MergeRecord;
   inventory?: Loadable<MergeInventory>;
   selectedPath?: string;
   onSelectPath: (path: string) => void;
+  impact?: ImpactPathSelection;
+  onSelectEdge: (index: number) => void;
 }) {
   let body;
-  if (!repository || !merge || !inventory) body = null;
+  if (impact) body = <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} />;
+  else if (!repository || !merge || !inventory) body = null;
   else if (inventory.state === 'loading') body = <p role="status">Reading the changed paths…</p>;
   else if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
     body = (
@@ -810,6 +1109,21 @@ function Workspace() {
   const [leftTab, setLeftTab] = useState(() => (selection.merge ? 'explorer' : 'merges'));
   const [reportTab, setReportTab] = useState('overview');
   const [dockOpen, setDockOpen] = useState(true);
+  const [pickedImpact, setPickedImpact] = useState<{ scope: string; value: ImpactSelection }>();
+  const [expansion, setExpansion] = useState<{ scope: string; endpoint: string; depth: number }>();
+  const impactSelection = pickedImpact?.scope === scope ? pickedImpact.value : undefined;
+  const chooseImpact = (value: ImpactSelection) => setPickedImpact({ scope, value });
+  const expanded = expansion?.scope === scope ? expansion : undefined;
+  const impact = useLoad(
+    repository && merge && reportTab === 'impact'
+      ? (signal) => readImpact(repository, merge.number, signal, expanded ? { depth: expanded.depth, endpoint: expanded.endpoint } : {})
+      : undefined,
+    `impact:${reportTab === 'impact'}:${repository?.id}:${merge?.number}:${expanded?.endpoint ?? ''}:${expanded?.depth ?? ''}`,
+  );
+  const resolvedImpact = resolveImpactSelection(
+    impactSelection,
+    impact?.state === 'ready' && impact.value.state === 'available' ? impact.value.findings : undefined,
+  );
   const selectFromExplorer = (path: string) => {
     selectPath(path);
     setReportTab('diff');
@@ -902,6 +1216,8 @@ function Workspace() {
             inventory={inventory}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
+            impact={reportTab === 'impact' ? resolvedImpact : undefined}
+            onSelectEdge={(edge) => impactSelection && chooseImpact({ ...impactSelection, edge })}
           />
           <section className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
             <button
@@ -924,7 +1240,20 @@ function Workspace() {
                 }}
                 tabs={[
                   { id: 'overview', label: 'Overview', content: <p role="status">The overview for this merge arrives in a later release.</p> },
-                  { id: 'impact', label: 'Impact', content: <p role="status">Impact analysis for this merge arrives in a later release.</p> },
+                  {
+                    id: 'impact',
+                    label: 'Impact',
+                    content: (
+                      <ImpactPanel
+                        repository={repository!}
+                        impact={repository && merge ? impact : undefined}
+                        selection={impactSelection}
+                        resolved={resolvedImpact}
+                        onSelect={chooseImpact}
+                        onExpand={(endpoint) => setExpansion({ scope, endpoint, depth: 5 })}
+                      />
+                    ),
+                  },
                   {
                     id: 'diff',
                     label: 'Diff',

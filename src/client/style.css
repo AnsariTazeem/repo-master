@@ -655,3 +655,176 @@ code {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.impact-summary {
+  margin: 0 0 0.75rem;
+  color: #aeadb7;
+  font-size: 0.8125rem;
+}
+
+.impact-layout {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) minmax(16rem, 1.4fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.impact-findings,
+.impact-findings ul,
+.impact-path {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.impact-findings ul {
+  margin: 0.25rem 0 0 1rem;
+}
+
+.impact-finding {
+  margin-bottom: 0.75rem;
+}
+
+.impact-endpoint,
+.impact-dependent-button,
+.impact-path button,
+.impact-expand {
+  font: inherit;
+  font-size: 0.8125rem;
+  color: inherit;
+  text-align: left;
+  background: #1a1a1f;
+  border: 1px solid #3a3a42;
+  border-radius: 4px;
+  padding: 0.25rem 0.5rem;
+  margin-top: 0.25rem;
+  cursor: pointer;
+}
+
+.impact-endpoint[aria-pressed='true'],
+.impact-dependent-button[aria-pressed='true'],
+.impact-path button[aria-pressed='true'] {
+  border-color: #f1f1f3;
+  background: rgba(241, 241, 243, 0.1);
+}
+
+.impact-endpoint:focus-visible,
+.impact-dependent-button:focus-visible,
+.impact-path button:focus-visible,
+.impact-expand:focus-visible,
+.impact-edge:focus-visible {
+  outline: 2px solid #f1f1f3;
+  outline-offset: 2px;
+}
+
+.impact-tag {
+  color: #aeadb7;
+  font-size: 0.75rem;
+}
+
+.impact-tag-direct {
+  color: #f0b86e;
+  font-weight: 650;
+}
+
+.finding-name {
+  font-family: ui-monospace, monospace;
+}
+
+.finding-scope,
+.impact-note {
+  margin: 0.125rem 0 0;
+  color: #aeadb7;
+  font-size: 0.75rem;
+}
+
+.impact-detail h3,
+.impact-limits h3,
+.edge-source h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.impact-limits {
+  margin-top: 1rem;
+  font-size: 0.8125rem;
+}
+
+.impact-path button {
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.edge-source {
+  margin-top: 0.75rem;
+}
+
+.line-span {
+  background: rgba(240, 184, 110, 0.2);
+}
+
+.impact-changed .legend-mark {
+  background: #f0b86e;
+  color: #f0b86e;
+}
+
+.impact-dependent .legend-mark {
+  color: #7fb4ff;
+}
+
+.impact-node circle {
+  stroke-width: 6;
+  paint-order: stroke;
+  stroke-opacity: 0.35;
+}
+
+.impact-node.impact-changed circle {
+  fill: #f0b86e;
+  stroke: #f0b86e;
+}
+
+.impact-node.impact-dependent circle {
+  fill: none;
+  stroke: #7fb4ff;
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+
+.impact-node.impact-via circle {
+  fill: #3a3a42;
+  stroke: #6e6d78;
+}
+
+.impact-edge {
+  cursor: pointer;
+  outline: none;
+}
+
+.impact-edge path {
+  fill: none;
+  stroke: #6e6d78;
+  stroke-width: 2;
+}
+
+.impact-edge text {
+  fill: #c9c8d1;
+  font-family: ui-monospace, monospace;
+}
+
+.impact-edge.is-selected path,
+.impact-edge:hover path {
+  stroke: #f1f1f3;
+}
+
+.impact-edge.is-selected text {
+  fill: #f1f1f3;
+  font-weight: 650;
+}
+
+@media (max-width: 900px) {
+  .impact-layout {
+    grid-template-columns: 1fr;
+  }
+}
