@@ -14,7 +14,7 @@ import { openStore } from '../src/server/store/store.ts';
 const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
 const fixture = JSON.parse(readFileSync('tests/fixtures/retrieval-questions.json', 'utf8')) as RetrievalFixture;
 
-test('labeled questions cover the three demo merges and refer to known spans', () => {
+test('labeled questions cover the three reference merges and refer to known spans', () => {
   deepStrictEqual(fixture.merges.map((merge) => merge.merge).sort(), [15238, 40991, 43647]);
   const spanIds = new Set(fixture.spans.map((span) => `${span.merge}:${span.id}`));
   strictEqual(spanIds.size, fixture.spans.length);

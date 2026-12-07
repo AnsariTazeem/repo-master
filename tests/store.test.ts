@@ -13,7 +13,7 @@ const tempDatabase = (context: { after(fn: () => void): void }) => {
   return join(dir, 'nested', 'repo-master.db');
 };
 
-test('runs migrations once and seeds the demo catalog without duplicates', (context) => {
+test('runs migrations once and seeds the default catalog without duplicates', (context) => {
   const path = tempDatabase(context);
   const first = openStore(path);
   const snapshot = first.repositories();

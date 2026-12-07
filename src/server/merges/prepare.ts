@@ -1,4 +1,4 @@
-// Prepares the demo data: pinned revisions in local Git data and one indexed snapshot per landed merge.
+// Prepares the reference merge data: pinned revisions in local Git data and one indexed snapshot per landed merge.
 // Running it again changes nothing once the data is in place.
 import { existsSync } from 'node:fs';
 import { runGitSync } from '../git/run-git.ts';
@@ -34,7 +34,7 @@ export function hasRevision(repositoryPath: string, commit: string) {
   }
 }
 
-export async function prepareDemo(options: PrepareOptions): Promise<PrepareSummary> {
+export async function prepareExamples(options: PrepareOptions): Promise<PrepareSummary> {
   const { catalog, gitRoot, graph, log } = options;
   const present = options.hasRevision ?? hasRevision;
 
