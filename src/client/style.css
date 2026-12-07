@@ -889,3 +889,43 @@ code {
 .overview-coverage.coverage-missing {
   color: #f0b86e;
 }
+
+.chat-turns {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-turn {
+  margin-bottom: 1rem;
+}
+
+.chat-question {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+
+.chat-sentence {
+  margin: 0 0 0.5rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.citation {
+  display: inline-block;
+  margin: 0.125rem 0.25rem 0 0;
+  font-size: 0.75rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.citation[aria-pressed='true'] {
+  border-color: #f1f1f3;
+}
+
+.chat-unverified {
+  margin: 0.5rem 0;
+  padding-left: 1rem;
+  color: #aeadb7;
+  font-size: 0.8125rem;
+}

@@ -20,6 +20,9 @@ import { buildImpactReport } from './impact/report.ts';
 import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
 import { buildEvidencePool } from './retrieval/pool.ts';
+import { answerQuestion } from './chat/answer.ts';
+import { createChatLogs } from './chat/log.ts';
+import { indexRevision } from './graph/index-revision.ts';
 import { isRankerChoice, rankEvidence, type RankOptions } from './retrieval/rank.ts';
 import { retrievalLimits, retrieveEvidence } from './retrieval/retrieve.ts';
 
@@ -58,6 +61,7 @@ export function createApp({
 }: AppOptions = {}) {
   const app = fastify();
   const source: CatalogSource = store ?? { repositories: () => catalog };
+  const chatLogs = createChatLogs();
   const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
 
   app.get('/api/health', () => ({ status: 'ok' }));
@@ -311,6 +315,57 @@ export function createApp({
     }
     const code = { invalid: 400, 'not-found': 404, binary: 422, 'too-large': 413 }[result.state];
     return reply.code(code).send({ error: result.error });
+  });
+
+  app.post<{
+    Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
+  }>('/api/chat', async (request, reply) => {
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    const { question, merge: mergeNumber, path, ranker = 'auto' } = body;
+    const [owner, name, ...rest] = typeof body.repository === 'string' ? body.repository.split('/') : [];
+    if (!owner || !name || rest.length) return reply.code(400).send({ error: 'The repository must be owner/name' });
+    if (typeof question !== 'string' || !question.trim() || question.length > 1000) {
+      return reply.code(400).send({ error: 'A question of at most 1000 characters is required' });
+    }
+    if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
+    if (path !== undefined && (typeof path !== 'string' || !isTreePath(path))) {
+      return reply.code(400).send({ error: 'The file must be a path inside the repository' });
+    }
+    if (body.revision !== undefined && typeof body.revision !== 'string') return reply.code(400).send({ error: 'The revision must be a commit ID' });
+    const repository = lookup({ owner, name });
+    if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+    const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
+    if (mergeNumber !== undefined && !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+    const revision = merge?.landed ?? body.revision ?? repository.merges.at(-1)?.landed;
+    if (!revision) return reply.code(400).send({ error: 'A revision or a merged pull request is required' });
+
+    const started = performance.now();
+    const id = repositoryId(repository);
+    const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
+    const ready = merge && (!merge.status || merge.status === 'ready' || merge.status === 'partial');
+    if (!merge && graph && repositoryPath && existsSync(repositoryPath) && !graph.findSnapshot({ repository: id, commit: revision })) {
+      await indexRevision({ graph, repositoryPath, repository: id, commit: revision }).catch(() => undefined);
+    }
+    const answer = await answerQuestion({
+      graph,
+      repository: id,
+      repositoryPath: repositoryPath && existsSync(repositoryPath) ? repositoryPath : undefined,
+      question,
+      revision,
+      merge: merge?.number,
+      before: merge?.before,
+      path,
+      impact: ready ? await buildImpactReport(repository, merge, { gitRoot, graph }) : undefined,
+      ranker,
+      rerank,
+    });
+    const log = chatLogs.record(answer, Math.round(performance.now() - started));
+    return { id: log.id, ...answer, log: `/api/chat/${log.id}/log` };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/chat/:id/log', (request, reply) => {
+    const log = chatLogs.read(request.params.id);
+    return log ?? reply.code(404).send({ error: 'Unknown answer' });
   });
 
   if (clientRoot) app.register(fastifyStatic, { root: clientRoot });

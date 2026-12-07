@@ -5,6 +5,8 @@ import type { MergeInventory } from '../server/merges/inventory.ts';
 import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/overview/report.ts';
 
 export type { ImpactReport, ImpactResult, ImpactFinding, ImpactDependent, ImpactStep, ImpactNodeRef, CoverageLimit };
+import type { ChatAnswer, Citation } from '../server/chat/answer.ts';
+export type { ChatAnswer, Citation };
 export type { OverviewReport, OverviewResult, OverviewSymbol };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
 
@@ -83,3 +85,22 @@ export const readSource = (
     `${repositoryPath(repository)}/source?revision=${revision}&path=${encodeURIComponent(path)}&start=${range.start}&end=${range.end}`,
     signal,
   );
+
+export type ChatReply = ChatAnswer & { id: string; log: string };
+
+export async function askQuestion(
+  repository: RepositorySummary,
+  question: string,
+  scope: { merge?: number; path?: string },
+  signal: AbortSignal,
+): Promise<ChatReply> {
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ repository: repository.id, question, ...scope }),
+    signal,
+  });
+  const body = (await response.json().catch(() => ({}))) as Partial<ChatReply> & { error?: string };
+  if (!response.ok || !body.id) throw new Error(body.error ?? `The question could not be answered (${response.status}).`);
+  return body as ChatReply;
+}

@@ -1,0 +1,201 @@
+import { readSourceRange } from '../git/source-range.ts';
+import type { GraphStore } from '../graph/graph-store.ts';
+import type { ImpactResult } from '../impact/report.ts';
+import { baselineOrder, maxCandidates } from '../retrieval/baseline.ts';
+import { rankEvidence, type RankerChoice, type RankerReport, type RankOptions } from '../retrieval/rank.ts';
+import { collectEvidence, type ChatEvidence } from './evidence.ts';
+
+const maxGroups = 6;
+/** Changed symbols are required anchors: they keep their place among the ranked candidates. */
+const maxAnchors = 3;
+const maxPerGroup = 2;
+
+export interface Citation {
+  /** Position in the answer; sentences refer to it as `[id]`. */
+  id: number;
+  path: string;
+  startLine: number;
+  endLine: number;
+  revision: string;
+  shortRevision: string;
+  symbol: string;
+  kind: ChatEvidence['kind'];
+  /** Present when the cited code lies on an impact path of the selected merge. */
+  impact?: { endpoint: string; dependent?: string };
+}
+
+export interface AnswerSentence {
+  text: string;
+  citations: number[];
+}
+
+export interface ChatScope {
+  repository: string;
+  revision: string;
+  merge?: number;
+  path?: string;
+}
+
+export interface ActionStep {
+  step: 'impact' | 'retrieve' | 'rank' | 'cite';
+  outcome: string;
+}
+
+export interface ChatAnswer {
+  scope: ChatScope;
+  question: string;
+  sentences: AnswerSentence[];
+  /** What could not be verified. These statements make no claim about the code. */
+  unverified: string[];
+  citations: Citation[];
+  ranker: RankerReport;
+  actions: ActionStep[];
+  candidates: { retrieved: number; ranked: number };
+}
+
+export const shortRevision = (revision: string) => revision.slice(0, 7);
+
+const lineLabel = (item: Pick<ChatEvidence, 'startLine' | 'endLine'>) =>
+  item.startLine === item.endLine ? `line ${item.startLine}` : `lines ${item.startLine}-${item.endLine}`;
+
+function describe(item: ChatEvidence): string {
+  const where = `in ${item.path} (${lineLabel(item)})`;
+  switch (item.role) {
+    case 'changed':
+      return `${item.name} ${where} changed in this merge`;
+    case 'dependent': {
+      const hops = item.impact?.hops ?? 1;
+      return `${item.name} ${where} depends on ${item.impact?.endpointName}, which changed in this merge (${hops} ${hops === 1 ? 'hop' : 'hops'})`;
+    }
+    case 'changed-file':
+      return `${item.path} (${lineLabel(item)}) changed in this merge, and symbol-level analysis is unavailable for it`;
+    default:
+      return `${item.name} ${where} matches the question`;
+  }
+}
+
+function coverageNotes(impact: ImpactResult | undefined, scope: ChatScope): string[] {
+  const notes: string[] = [];
+  if (!scope.merge) return notes;
+  if (!impact || impact.state === 'unavailable') {
+    notes.push(`Impact analysis was unavailable${impact?.state === 'unavailable' ? ` (${impact.reason})` : ''}, so dependents of this merge are unverified.`);
+    return notes;
+  }
+  for (const limit of impact.coverage.limits) {
+    if (limit.kind === 'unindexed-language') {
+      const language = limit.language === 'Unrecognized files' ? 'unrecognized-language' : limit.language;
+      notes.push(
+        `The ${language} caller inventory is unverified: ${limit.count} changed ${limit.count === 1 ? 'file is' : 'files are'} not symbol-indexed, so no claim is made about what calls them.`,
+      );
+    } else if (limit.kind === 'out-of-scope') {
+      notes.push(`${limit.detail.replace(/\.$/, '')}; those parts are unverified.`);
+    } else {
+      notes.push(`${limit.detail.replace(/\.$/, '')}; callers reached through them are unverified.`);
+    }
+  }
+  return [...new Set(notes)];
+}
+
+export interface AnswerOptions {
+  graph?: GraphStore;
+  repository: string;
+  repositoryPath?: string;
+  question: string;
+  revision: string;
+  merge?: number;
+  before?: string;
+  path?: string;
+  impact?: ImpactResult;
+  ranker?: RankerChoice;
+  rerank?: RankOptions;
+}
+
+/**
+ * Answers one question from retrieved evidence only. Each sentence names a file and symbol and carries citations
+ * that were re-read from the pinned revision; limits on what was verified are listed separately.
+ */
+export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer> {
+  const { repository, repositoryPath, question, revision, merge, path, impact, ranker: requested = 'auto' } = options;
+  const scope: ChatScope = { repository, revision, ...(merge ? { merge } : {}), ...(path ? { path } : {}) };
+  const actions: ActionStep[] = [];
+  const unverified = coverageNotes(impact, scope);
+  if (merge) {
+    actions.push({ step: 'impact', outcome: impact?.state === 'available' ? `${impact.findings.length} changed endpoints` : 'unavailable' });
+  }
+
+  const { items, poolReason } = await collectEvidence({ graph: options.graph, repository, repositoryPath, revision, question, impact, path });
+  actions.push({ step: 'retrieve', outcome: `${items.length} candidates${poolReason ? `; ${poolReason}` : ''}` });
+  if (poolReason && !items.length) unverified.push(`${poolReason.replace(/\.$/, '')}, so the question could not be checked against the source.`);
+
+  const label = (item: ChatEvidence) => ({ id: item.id, text: `${item.path}\n${item.name}\n${item.text}` });
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const ordered = baselineOrder(items.map(label), question);
+  const anchors = ordered.filter((id) => byId.get(id)!.role === 'changed').slice(0, maxAnchors);
+  const shortlist = [...anchors, ...ordered.filter((id) => !anchors.includes(id))].slice(0, maxCandidates);
+  const ranked = await rankEvidence(question, shortlist.map((id) => label(byId.get(id)!)), requested, options.rerank);
+  actions.push({ step: 'rank', outcome: `${ranked.ranker.used} ${ranked.ranker.status}${ranked.ranker.reason ? `: ${ranked.ranker.reason}` : ''}` });
+  if (ranked.ranker.status === 'unavailable') {
+    unverified.push(`The ${ranked.ranker.requested} ranker was unavailable (${ranked.ranker.reason}); evidence is ordered by keyword match.`);
+  }
+
+  // Evidence on a verified impact path precedes keyword matches; the ranker orders each part.
+  const rankedItems = ranked.ids.map((id) => byId.get(id)!);
+  const groups = new Map<string, ChatEvidence[]>();
+  for (const item of [...rankedItems.filter((item) => item.impact), ...rankedItems.filter((item) => !item.impact)]) {
+    groups.set(item.path, [...(groups.get(item.path) ?? []), item]);
+  }
+
+  const citations: Citation[] = [];
+  const sentences: AnswerSentence[] = [];
+  let unresolved = 0;
+  for (const group of [...groups.values()].slice(0, maxGroups)) {
+    const parts: string[] = [];
+    const ids: number[] = [];
+    for (const item of group.slice(0, maxPerGroup)) {
+      const source = repositoryPath ? await readSourceRange(repositoryPath, item.revision, item.path, item.startLine, item.endLine) : undefined;
+      if (source?.state !== 'ok' || !source.lines.length) {
+        unresolved += 1;
+        continue;
+      }
+      const resolved = { ...item, endLine: source.lines.at(-1)!.number };
+      const id = citations.length + 1;
+      citations.push({
+        id,
+        path: item.path,
+        startLine: item.startLine,
+        endLine: resolved.endLine,
+        revision: item.revision,
+        shortRevision: shortRevision(item.revision),
+        symbol: item.name,
+        kind: item.kind,
+        ...(item.impact ? { impact: { endpoint: item.impact.endpoint, ...(item.impact.dependent ? { dependent: item.impact.dependent } : {}) } } : {}),
+      });
+      parts.push(describe(resolved));
+      ids.push(id);
+    }
+    if (ids.length) {
+      sentences.push({ text: `${parts.join('; ')}. ${ids.map((id) => `[${id}]`).join('')}`, citations: ids });
+    }
+  }
+  actions.push({ step: 'cite', outcome: `${citations.length} citations resolved${unresolved ? `, ${unresolved} dropped` : ''}` });
+  if (unresolved) unverified.push(`${unresolved} evidence ${unresolved === 1 ? 'span' : 'spans'} could not be read at the pinned revision and ${unresolved === 1 ? 'was' : 'were'} left out.`);
+  if (!sentences.length && !poolReason) {
+    unverified.push(
+      path
+        ? `No evidence was found in ${path}, and nothing outside that file was searched.`
+        : 'No source evidence matched this question in the indexed scope, so it cannot be answered from the source.',
+    );
+  }
+  if (sentences.length && path) unverified.push(`Only ${path} was searched; code outside the selected file is not covered.`);
+
+  return {
+    scope,
+    question,
+    sentences,
+    unverified,
+    citations,
+    ranker: ranked.ranker,
+    actions,
+    candidates: { retrieved: items.length, ranked: shortlist.length },
+  };
+}
