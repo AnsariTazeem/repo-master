@@ -1,4 +1,4 @@
-// Starts from an empty data directory: prepares the demo, starts the server, then checks
+// Starts from an empty data directory: prepares the reference merges, starts the server, then checks
 // /api/health and one merge inventory. Uses REPO_MASTER_GIT_ROOT and REPO_MASTER_FETCH_BASE when set.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -36,8 +36,8 @@ async function waitForHealth(base: string) {
 
 let server: ReturnType<typeof spawn> | undefined;
 try {
-  const prepared = spawnSync('node', ['scripts/prepare-demo.ts'], { cwd: root, env, stdio: 'inherit' });
-  if (prepared.status !== 0) throw new Error('demo:prepare failed.');
+  const prepared = spawnSync('node', ['scripts/prepare-examples.ts'], { cwd: root, env, stdio: 'inherit' });
+  if (prepared.status !== 0) throw new Error('examples:prepare failed.');
 
   const port = await freePort();
   server = spawn('node', ['src/server/main.ts'], { cwd: root, env: { ...env, PORT: String(port) }, stdio: 'inherit' });

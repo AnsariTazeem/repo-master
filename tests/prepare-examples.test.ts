@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { RepositoryRecord } from '../src/server/merges/catalog.ts';
-import { prepareDemo } from '../src/server/merges/prepare.ts';
+import { prepareExamples } from '../src/server/merges/prepare.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { createRevision } from './git-fixture.ts';
 
@@ -38,7 +38,7 @@ test('fetches only when revisions are missing and indexes each merge once', asyn
       present = true;
     },
   };
-  const run = () => prepareDemo(options);
+  const run = () => prepareExamples(options);
 
   const first = await run();
   deepStrictEqual(fetched, [['app']]);
