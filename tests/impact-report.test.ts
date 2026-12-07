@@ -1,0 +1,129 @@
+import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { createApp } from '../src/server/app.ts';
+import type { ImpactReport } from '../src/server/impact/report.ts';
+import { openStore } from '../src/server/store/store.ts';
+
+/** A throwaway repository at `<root>/acme/app.git` with two commits. */
+function createMerge(context: TestContext, first: Record<string, string>, second: Record<string, string>) {
+  const root = mkdtempSync(join(tmpdir(), 'repo-master-impact-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'acme', 'app.git');
+  mkdirSync(dir, { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'commit.gpgsign=false', '-C', dir, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
+  git('init', '-q');
+  const commit = (files: Record<string, string>) => {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
+    git('add', '-A');
+    git('commit', '-q', '-m', 'change');
+    return git('rev-parse', 'HEAD');
+  };
+  const before = commit(first);
+  const landed = commit(second);
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+  const catalog = [{ owner: 'acme', name: 'app', defaultBranch: 'main', merges: [{ number: 7, url: 'https://github.com/acme/app/pull/7', before, landed }] }];
+  const app = createApp({ gitRoot: root, catalog, graph: store.graph });
+  context.after(() => app.close());
+  const impact = async (query = '') => (await app.inject(`/api/repositories/acme/app/merges/7/impact${query}`)).json() as ImpactReport;
+  return { before, landed, impact, app };
+}
+
+const util = 'export function helper() {\n  return 1;\n}\n\nexport function other() {\n  return 2;\n}\n';
+const files = {
+  'lib/util.ts': util,
+  'ui/Card.tsx': "import { helper } from '../lib/util';\nexport function Card() {\n  return helper();\n}\n",
+  'ui/Page.tsx': "import { Card } from './Card';\nexport function Page() {\n  return <Card />;\n}\n",
+  'ui/Shell.tsx': "import { Page } from './Page';\nexport function Shell() {\n  return <Page />;\n}\n",
+  'docs/guide.md': '# Guide\n',
+};
+
+test('reports changed symbols, dependents with hop counts and evidenced paths', async (context) => {
+  const merge = createMerge(context, files, { ...files, 'lib/util.ts': util.replace('return 1;', 'return 11;'), 'docs/guide.md': '# Guide\n\nMore.\n' });
+  const report = await merge.impact();
+  strictEqual(report.state, 'available');
+  deepStrictEqual(report.depth, { default: 2, max: 5, requested: 2 });
+
+  const symbols = report.findings.filter((finding) => finding.changed.scope === 'symbol');
+  deepStrictEqual(symbols.map((finding) => finding.changed.id), ['symbol:lib/util.ts#helper']);
+  const [helper] = symbols;
+  strictEqual(helper.changed.effect, 'direct');
+  deepStrictEqual(helper.dependents.map((item) => `${item.node.name}:${item.hops}:${item.effect}`), ['Card:1:possible', 'Page:2:possible']);
+  strictEqual(helper.hidden.depth, 1);
+  ok(helper.hidden.reason[0].includes('beyond 2 hops'));
+
+  const page = helper.dependents[1];
+  deepStrictEqual(page.path.map((step) => `${step.from.name}-${step.kind}->${step.to.name}`), ['Page-renders->Card', 'Card-calls->helper']);
+  deepStrictEqual(page.path.map((step) => [step.path, step.span.startLine, step.revision]), [
+    ['ui/Page.tsx', 3, merge.landed],
+    ['ui/Card.tsx', 3, merge.landed],
+  ]);
+
+  const guide = report.findings.find((finding) => finding.changed.path === 'docs/guide.md')!;
+  strictEqual(guide.traversal, 'unavailable');
+  ok(report.coverage.limits.some((limit) => limit.kind === 'unindexed-language' && limit.language === 'Markdown'));
+});
+
+test('expands one finding to five hops and rejects invalid depths', async (context) => {
+  const merge = createMerge(context, files, { ...files, 'lib/util.ts': util.replace('return 1;', 'return 11;') });
+  const helper = 'symbol:lib/util.ts#helper';
+  const expanded = (await merge.impact(`?depth=5&endpoint=${encodeURIComponent(helper)}`)).findings.find((finding) => finding.changed.id === helper)!;
+  deepStrictEqual(expanded.dependents.map((item) => `${item.node.name}:${item.hops}`), ['Card:1', 'Page:2', 'Shell:3']);
+  strictEqual(expanded.depth, 5);
+
+  const others = (await merge.impact(`?depth=5&endpoint=${encodeURIComponent('symbol:other')}`)).findings.find((finding) => finding.changed.id === helper)!;
+  strictEqual(others.dependents.length, 2);
+
+  for (const depth of ['0', '6', 'x']) {
+    strictEqual((await merge.app.inject(`/api/repositories/acme/app/merges/7/impact?depth=${depth}`)).statusCode, 400);
+  }
+});
+
+test('a removed symbol is found on the before revision with its callers', async (context) => {
+  const merge = createMerge(context, files, { ...files, 'lib/util.ts': 'export function other() {\n  return 2;\n}\n' });
+  const report = await merge.impact();
+  const removed = report.findings.find((finding) => finding.changed.id === 'symbol:lib/util.ts#helper')!;
+  strictEqual(removed.changed.side, 'before');
+  deepStrictEqual(removed.dependents.map((item) => item.node.name), ['Card', 'Page']);
+  strictEqual(removed.dependents[0].path[0].revision, merge.before);
+});
+
+test('changed lines outside any symbol become a file-level finding with its importers', async (context) => {
+  const merge = createMerge(context, files, { ...files, 'lib/util.ts': `export const flag = true;\n\n${util}` });
+  const report = await merge.impact();
+  const file = report.findings.find((finding) => finding.changed.id === 'file:lib/util.ts')!;
+  strictEqual(file.changed.scope, 'file');
+  strictEqual(file.traversal, 'indexed');
+  deepStrictEqual(file.dependents.map((item) => `${item.node.path}:${item.hops}:${item.path[0].kind}`), ['ui/Card.tsx:1:imports', 'ui/Page.tsx:2:imports']);
+});
+
+test('a Go-only merge stays file-level and says symbol traversal is unavailable for Go', async (context) => {
+  const merge = createMerge(
+    context,
+    { 'cmd/main.go': 'package main\n\nfunc main() {}\n', 'README.md': '# App\n' },
+    { 'cmd/main.go': 'package main\n\nfunc main() { run() }\n', 'README.md': '# App\n' },
+  );
+  const report = await merge.impact();
+  strictEqual(report.state, 'available');
+  deepStrictEqual(report.findings.map((finding) => [finding.changed.scope, finding.changed.path, finding.traversal]), [['file', 'cmd/main.go', 'unavailable']]);
+  deepStrictEqual(report.coverage.limits.map((limit) => [limit.kind, limit.language, limit.detail]), [
+    ['unindexed-language', 'Go', 'Symbol traversal is unavailable for Go; these changes stay file-level.'],
+  ]);
+  strictEqual(report.summary.dependents, 0);
+});
+
+test('reports unavailable when no local Git data exists', async (context) => {
+  const app = createApp({ gitRoot: join(tmpdir(), 'repo-master-missing-root') });
+  context.after(() => app.close());
+  const response = await app.inject('/api/repositories/cli/cli/merges/15238/impact');
+  strictEqual(response.json().state, 'unavailable');
+  strictEqual((await app.inject('/api/repositories/cli/cli/merges/1/impact')).statusCode, 404);
+});
