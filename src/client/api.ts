@@ -2,8 +2,10 @@ import type { MergeRecord } from '../server/merges/catalog.ts';
 import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
 import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
+import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/overview/report.ts';
 
 export type { ImpactReport, ImpactResult, ImpactFinding, ImpactDependent, ImpactStep, ImpactNodeRef, CoverageLimit };
+export type { OverviewReport, OverviewResult, OverviewSymbol };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
 
 export type FilePatchResponse = FilePatch & { path: string };
@@ -34,6 +36,9 @@ export const listMerges = (repository: RepositorySummary, signal: AbortSignal) =
 
 export const readInventory = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
   getJson<MergeInventory>(`${repositoryPath(repository)}/merges/${merge}/inventory`, signal);
+
+export const readOverview = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
+  getJson<OverviewResult>(`${repositoryPath(repository)}/merges/${merge}/overview`, signal);
 
 export async function addRepository(url: string, branch: string): Promise<RepositorySummary> {
   const response = await fetch('/api/repositories', {

@@ -1,0 +1,31 @@
+import { deepStrictEqual, strictEqual } from 'node:assert/strict';
+import { test } from 'node:test';
+import { initiallyOpenGroups, overviewBudget, visibleItems } from '../src/client/overview-view.ts';
+
+test('keeps every group open for a small merge', () => {
+  deepStrictEqual([...initiallyOpenGroups([{ id: 'source', count: 2 }, { id: 'changesets', count: 1 }])], ['source', 'changesets']);
+  deepStrictEqual([...initiallyOpenGroups([])], []);
+});
+
+test('collapses a group over the per-group budget', () => {
+  const open = initiallyOpenGroups([{ id: 'source', count: overviewBudget.groupFiles + 1 }, { id: 'docs', count: 2 }]);
+  deepStrictEqual([...open], ['docs']);
+});
+
+test('collapses later groups once the total budget is used', () => {
+  const groups = [
+    { id: 'source', count: 8 },
+    { id: 'tests', count: 8 },
+    { id: 'docs', count: 8 },
+    { id: 'config', count: 1 },
+  ];
+  deepStrictEqual([...initiallyOpenGroups(groups)], ['source', 'tests', 'docs']);
+  deepStrictEqual([...initiallyOpenGroups([{ id: 'other', count: 451 }])], []);
+  });
+
+test('limits listed items until expanded', () => {
+  const items = [1, 2, 3, 4, 5];
+  deepStrictEqual(visibleItems(items, 3, false), { shown: [1, 2, 3], hidden: 2 });
+  deepStrictEqual(visibleItems(items, 3, true), { shown: items, hidden: 0 });
+  strictEqual(visibleItems(items, 5, false).hidden, 0);
+});

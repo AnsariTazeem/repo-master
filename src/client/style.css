@@ -828,3 +828,64 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+.overview-scope,
+.overview-coverage {
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.overview-group {
+  margin-bottom: 0.75rem;
+}
+
+.overview-group h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.9375rem;
+}
+
+.overview-toggle,
+.count-link,
+.overview-expand {
+  padding: 0.125rem 0.375rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #3a3a44;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.overview-toggle {
+  font-weight: 650;
+}
+
+.count-link {
+  font-size: 0.8125rem;
+  text-decoration: underline;
+}
+
+.overview-toggle:focus-visible,
+.count-link:focus-visible,
+.overview-expand:focus-visible {
+  outline: 2px solid #f1f1f3;
+  outline-offset: 2px;
+}
+
+.overview-files,
+.overview-symbols {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.overview-symbols {
+  margin: 0.125rem 0 0.375rem;
+}
+
+.overview-coverage.coverage-partial,
+.overview-coverage.coverage-missing {
+  color: #f0b86e;
+}
