@@ -140,3 +140,27 @@ export function buildFileGraph(
   visit(root, undefined, 0, repositoryName);
   return { nodes, edges, rows, columns, counts, totalFiles: files.length, shownFiles: shown.length };
 }
+
+export interface FileSelection {
+  /** Identifies the repository and merge the path was picked in. */
+  scope: string;
+  path: string;
+}
+
+export const fileSelectionScope = (repository: string | undefined, merge: number | undefined) =>
+  `${repository}:${merge}`;
+
+/**
+ * The selected path, or undefined when the selection belongs to another repository or merge,
+ * or the path is not in the current inventory (including an unavailable comparison).
+ */
+export function resolveSelectedPath(
+  selection: FileSelection | undefined,
+  scope: string,
+  files: readonly Pick<ChangedPath, 'path'>[] | undefined,
+) {
+  if (!selection || selection.scope !== scope || !files) return undefined;
+  return files.some((file) => file.path === selection.path) ? selection.path : undefined;
+}
+
+export const isSelectKey = (key: string) => key === 'Enter' || key === ' ' || key === 'Spacebar';
