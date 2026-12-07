@@ -104,7 +104,10 @@ export interface GraphStore {
   publishSnapshot(input: PublishInput): { snapshot: SnapshotRecord; created: boolean };
   readSlice(request: SliceRequest): GraphSlice;
   readNodes(key: SnapshotKey, filter: { path?: string; limit?: number }): GraphNode[];
-  readGaps(key: SnapshotKey, filter?: { kind?: CoverageGap['kind']; limit?: number }): CoverageGap[];
+  readGaps(key: SnapshotKey, filter?: { kind?: CoverageGap['kind']; path?: string; limit?: number }): CoverageGap[];
+  readNode(key: SnapshotKey, id: string): GraphNode | undefined;
+  /** Edges of the given kinds that end at `target`, oldest first, with the number of matching edges before `limit` applies. */
+  readIncoming(key: SnapshotKey, target: string, filter: { kinds: EdgeKind[]; limit: number }): { edges: GraphEdge[]; total: number };
 }
 
 const sliceCaps = { maxDepth: 6, maxNodes: 1000, maxEdgesPerNode: 200 };
@@ -294,12 +297,29 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
       return rows.map(toNode);
     },
 
+    readNode(key, id) {
+      const snapshot = requireSnapshot(key);
+      const row = db.prepare('SELECT * FROM graph_nodes WHERE snapshot_id = ? AND id = ?').get(snapshot.id, id);
+      return row ? toNode(row) : undefined;
+    },
+
+    readIncoming(key, target, filter) {
+      const snapshot = requireSnapshot(key);
+      if (!filter.kinds.length) return { edges: [], total: 0 };
+      const marks = filter.kinds.map(() => '?').join(', ');
+      const where = `snapshot_id = ? AND target = ? AND kind IN (${marks})`;
+      const params = [snapshot.id, target, ...filter.kinds];
+      const rows = db.prepare(`SELECT * FROM graph_edges WHERE ${where} ORDER BY id LIMIT ?`).all(...params, Math.max(0, filter.limit));
+      const { total } = db.prepare(`SELECT COUNT(*) AS total FROM graph_edges WHERE ${where}`).get(...params) as { total: number };
+      return { edges: rows.map(toEdge), total: Number(total) };
+    },
+
     readGaps(key, filter = {}) {
       const snapshot = requireSnapshot(key);
       const limit = clamp(filter.limit, 100, 1000);
-      const rows = filter.kind
-        ? db.prepare('SELECT * FROM graph_gaps WHERE snapshot_id = ? AND kind = ? ORDER BY id LIMIT ?').all(snapshot.id, filter.kind, limit)
-        : db.prepare('SELECT * FROM graph_gaps WHERE snapshot_id = ? ORDER BY id LIMIT ?').all(snapshot.id, limit);
+      const conditions = ['snapshot_id = ?', ...(filter.kind ? ['kind = ?'] : []), ...(filter.path === undefined ? [] : ['path = ?'])];
+      const params = [snapshot.id, ...(filter.kind ? [filter.kind] : []), ...(filter.path === undefined ? [] : [filter.path])];
+      const rows = db.prepare(`SELECT * FROM graph_gaps WHERE ${conditions.join(' AND ')} ORDER BY id LIMIT ?`).all(...params, limit);
       return rows.map((row) => ({
         kind: row.kind as CoverageGap['kind'],
         path: String(row.path),
