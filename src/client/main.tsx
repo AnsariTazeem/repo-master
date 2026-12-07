@@ -8,6 +8,8 @@ import {
   type MergeRecord,
   type RepositorySummary,
 } from './api.ts';
+import { buildFileGraph } from './file-graph.ts';
+import type { ChangedPath } from '../server/git/landed-changes.ts';
 import './style.css';
 
 interface Selection {
@@ -188,6 +190,118 @@ function DiffInventory({ merge, inventory }: { merge: MergeRecord; inventory: Lo
   );
 }
 
+const graphLayout = { rowHeight: 30, indent: 26, characterWidth: 7.4, padding: 14 } as const;
+
+function FileGraphView({ repository, files }: { repository: RepositorySummary; files: ChangedPath[] }) {
+  const graph = buildFileGraph(repository.name, files);
+  const { rowHeight, indent, characterWidth, padding } = graphLayout;
+  const position = new Map(
+    graph.nodes.map((node) => [
+      node.id,
+      { x: padding + 9 + node.column * indent, y: padding + (node.row + 0.5) * rowHeight },
+    ]),
+  );
+  const width = Math.max(
+    ...graph.nodes.map((node) => position.get(node.id)!.x + 16 + node.label.length * characterWidth + padding),
+  );
+  const height = graph.rows * rowHeight + 2 * padding;
+  const directories = graph.nodes.filter((node) => node.kind === 'directory').length;
+  const summary = `${files.length} landed ${files.length === 1 ? 'file' : 'files'} grouped into ${directories} ${directories === 1 ? 'folder' : 'folders'}`;
+
+  return (
+    <figure className="file-graph">
+      <ul className="graph-legend" aria-label="Highlighted statuses">
+        {(Object.keys(statusLabels) as ChangedPath['status'][])
+          .filter((status) => graph.counts[status])
+          .map((status) => (
+            <li key={status} className={`status-${status}`}>
+              <span className="legend-mark" aria-hidden="true">
+                {status}
+              </span>
+              {statusLabels[status]} {graph.counts[status]}
+            </li>
+          ))}
+      </ul>
+      <div className="graph-canvas">
+        <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={summary}>
+          <g className="graph-edges">
+            {graph.edges.map((edge) => {
+              const from = position.get(edge.from)!;
+              const to = position.get(edge.to)!;
+              return <path key={edge.to} d={`M${from.x} ${from.y}V${to.y}H${to.x}`} />;
+            })}
+          </g>
+          {graph.nodes.map((node) => {
+            const { x, y } = position.get(node.id)!;
+            const label = node.kind === 'root' ? repository.id : node.path;
+            if (node.kind !== 'file' || !node.status) {
+              return (
+                <g key={node.id} className={`graph-node graph-${node.kind}`} data-path={node.path}>
+                  <title>{node.kind === 'root' ? `Repository ${label}` : `Folder ${label}`}</title>
+                  <rect x={x - 5} y={y - 5} width={10} height={10} rx={2} />
+                  <text x={x + 12} y={y} dominantBaseline="central">
+                    {node.label}
+                  </text>
+                </g>
+              );
+            }
+            return (
+              <g
+                key={node.id}
+                className={`graph-node graph-file status-${node.status}`}
+                data-path={node.path}
+                data-status={node.status}
+              >
+                <title>{`${statusLabels[node.status]}: ${label}`}</title>
+                <circle cx={x} cy={y} r={9} />
+                <text className="graph-badge" x={x} y={y} textAnchor="middle" dominantBaseline="central">
+                  {node.status}
+                </text>
+                <text x={x + 15} y={y} dominantBaseline="central">
+                  {node.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <figcaption>{summary}. Lines show folder containment from the changed paths.</figcaption>
+    </figure>
+  );
+}
+
+function LandedMap({
+  repository,
+  merge,
+  inventory,
+}: {
+  repository?: RepositorySummary;
+  merge?: MergeRecord;
+  inventory?: Loadable<MergeInventory>;
+}) {
+  let body;
+  if (!repository || !merge || !inventory) body = null;
+  else if (inventory.state === 'loading') body = <p role="status">Reading the changed paths…</p>;
+  else if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
+    body = (
+      <div className="unavailable" role="status">
+        <strong>Graph unavailable</strong>
+        <p>No landed files are highlighted because the comparison for this merge is unavailable.</p>
+      </div>
+    );
+  } else if (!inventory.value.files.length) {
+    body = <p role="status">The pinned revisions have identical trees, so no files are highlighted.</p>;
+  } else body = <FileGraphView repository={repository} files={inventory.value.files} />;
+
+  return (
+    <main className="panel map-area" aria-labelledby="map-heading">
+      <h1 id="map-heading">Map</h1>
+      <p>{merge ? `Merge scope: PR #${merge.number}` : 'No merge selected.'}</p>
+      {body}
+    </main>
+  );
+}
+
 async function checkHealth(signal: AbortSignal) {
   const response = await fetch('/api/health', { signal });
   if (!response.ok || (await response.json()).status !== 'ok') throw new Error('API health check failed');
@@ -246,10 +360,7 @@ function Workspace() {
           selected={merge?.number}
           onSelect={(number) => select({ repository: repository?.id, merge: number })}
         />
-        <main className="panel map-area" aria-labelledby="map-heading">
-          <h1 id="map-heading">Map</h1>
-          <p>{merge ? `Merge scope: PR #${merge.number}` : 'No merge selected.'}</p>
-        </main>
+        <LandedMap repository={repository} merge={merge} inventory={inventory} />
         <section className="panel report" aria-labelledby="diff-tab">
           <div role="tablist" aria-label="Report">
             <button type="button" role="tab" id="diff-tab" aria-selected="true" aria-controls="diff-panel">
