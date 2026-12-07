@@ -1,7 +1,7 @@
 // Prepares the demo data: pinned revisions in local Git data and one indexed snapshot per landed merge.
 // Running it again changes nothing once the data is in place.
-import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { runGitSync } from '../git/run-git.ts';
 import { indexRevision } from '../graph/index-revision.ts';
 import type { GraphStore } from '../graph/graph-store.ts';
 import { repositoryId, type RepositoryRecord } from './catalog.ts';
@@ -27,7 +27,7 @@ export interface PrepareSummary {
 export function hasRevision(repositoryPath: string, commit: string) {
   if (!existsSync(repositoryPath)) return false;
   try {
-    execFileSync('git', ['-C', repositoryPath, 'cat-file', '-e', `${commit}^{commit}`], { stdio: 'ignore' });
+    runGitSync(repositoryPath, ['cat-file', '-e', `${commit}^{commit}`]);
     return true;
   } catch {
     return false;
