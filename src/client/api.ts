@@ -2,12 +2,14 @@ import type { MergeRecord } from '../server/merges/catalog.ts';
 import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
 import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
+import { isIndexingState, type IndexingState } from './indexing.ts';
 import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/overview/report.ts';
 
 export type { ImpactReport, ImpactResult, ImpactFinding, ImpactDependent, ImpactStep, ImpactNodeRef, CoverageLimit };
 import type { ChatAnswer, Citation } from '../server/chat/answer.ts';
 export type { ChatAnswer, Citation };
 export type { OverviewReport, OverviewResult, OverviewSymbol };
+export type { IndexingState };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
 
 export type FilePatchResponse = FilePatch & { path: string };
@@ -40,7 +42,7 @@ export const readInventory = (repository: RepositorySummary, merge: number, sign
   getJson<MergeInventory>(`${repositoryPath(repository)}/merges/${merge}/inventory`, signal);
 
 export const readOverview = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
-  getJson<OverviewResult>(`${repositoryPath(repository)}/merges/${merge}/overview`, signal);
+  getJson<OverviewResult | IndexingState>(`${repositoryPath(repository)}/merges/${merge}/overview`, signal);
 
 export async function addRepository(url: string, branch: string): Promise<RepositorySummary> {
   const response = await fetch('/api/repositories', {
@@ -64,7 +66,7 @@ export const readImpact = (repository: RepositorySummary, merge: number, signal:
   if (options.depth) query.set('depth', String(options.depth));
   if (options.endpoint) query.set('endpoint', options.endpoint);
   const suffix = query.size ? `?${query}` : '';
-  return getJson<ImpactResult>(`${repositoryPath(repository)}/merges/${merge}/impact${suffix}`, signal);
+  return getJson<ImpactResult | IndexingState>(`${repositoryPath(repository)}/merges/${merge}/impact${suffix}`, signal);
 };
 
 export interface SourceLines {
@@ -93,7 +95,7 @@ export async function askQuestion(
   question: string,
   scope: { merge?: number; path?: string },
   signal: AbortSignal,
-): Promise<ChatReply> {
+): Promise<ChatReply | IndexingState> {
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -101,6 +103,7 @@ export async function askQuestion(
     signal,
   });
   const body = (await response.json().catch(() => ({}))) as Partial<ChatReply> & { error?: string };
+  if (response.ok && isIndexingState(body)) return body;
   if (!response.ok || !body.id) throw new Error(body.error ?? `The question could not be answered (${response.status}).`);
   return body as ChatReply;
 }

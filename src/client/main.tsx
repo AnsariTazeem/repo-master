@@ -11,6 +11,7 @@ import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection, type ImpactSelection } from './impact-graph.ts';
 import { useSelection, useLoad, usePolled } from './hooks.ts';
 import { isPending } from './format.ts';
+import { isIndexingState, isIndexPending } from './indexing.ts';
 import { createRoot } from 'react-dom/client';
 import { checkHealth, AddRepository } from './panels/repository.tsx';
 import { DiffInventory, FileHunks } from './panels/diff.tsx';
@@ -38,6 +39,7 @@ function Workspace() {
     `merges:${repository?.id}`,
     isPending(repository?.status),
     repository?.status,
+    (list) => list.some(isIndexPending),
   );
   const merge =
     merges?.state === 'ready' ? merges.value.find((candidate) => candidate.number === selection.merge) : undefined;
@@ -64,15 +66,21 @@ function Workspace() {
   const impactSelection = pickedImpact?.scope === scope ? pickedImpact.value : undefined;
   const chooseImpact = (value: ImpactSelection) => setPickedImpact({ scope, value });
   const expanded = expansion?.scope === scope ? expansion : undefined;
-  const overview = useLoad(
+  const [overview] = usePolled(
     repository && merge && reportTab === 'overview' ? (signal) => readOverview(repository, merge.number, signal) : undefined,
     `overview:${reportTab === 'overview'}:${repository?.id}:${merge?.number}`,
+    false,
+    '',
+    isIndexingState,
   );
-  const impact = useLoad(
+  const [impact] = usePolled(
     repository && merge && reportTab === 'impact'
       ? (signal) => readImpact(repository, merge.number, signal, expanded ? { depth: expanded.depth, endpoint: expanded.endpoint } : {})
       : undefined,
     `impact:${reportTab === 'impact'}:${repository?.id}:${merge?.number}:${expanded?.endpoint ?? ''}:${expanded?.depth ?? ''}`,
+    false,
+    '',
+    isIndexingState,
   );
   const resolvedImpact = resolveImpactSelection(
     impactSelection,

@@ -7,6 +7,7 @@ import {
 import { scrollRowIntoView } from '../file-graph.ts';
 import { buildExplorerRows, filterExplorerRows, filterMerges } from '../workspace-panels.ts';
 import { type Loadable } from '../hooks.ts';
+import { indexNote } from '../indexing.ts';
 import { statusLabels, shortRevision, isPending } from '../format.ts';
 
 const unready = (merge: MergeRecord) =>
@@ -77,6 +78,11 @@ export function MergedPrs({
                   {merge.status && mergeNotes[merge.status] && (
                     <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
                       {mergeNotes[merge.status]}
+                    </span>
+                  )}
+                  {indexNote(merge.index) && (
+                    <span className={`merge-note merge-index-${merge.index?.status}`} title={merge.index?.reason}>
+                      {indexNote(merge.index)}
                     </span>
                   )}
                   {merge.status === 'failed' && merge.reason && <span className="merge-reason">{merge.reason}</span>}

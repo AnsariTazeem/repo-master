@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   askQuestion,
   readSource,
   type ChatReply,
+  type IndexingState,
   type Citation,
   type RepositorySummary,
 } from '../api.ts';
@@ -10,6 +11,8 @@ import { type ImpactSelection } from '../impact-graph.ts';
 import { citationImpact, citationLabel, stripCitationMarkers, submitsOnKey } from '../chat-view.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { shortRevision } from '../format.ts';
+import { backoffDelay, isIndexingState } from '../indexing.ts';
+import { IndexingNotice } from './indexing.tsx';
 
 function CitationSource({ repository, citation }: { repository: RepositorySummary; citation: Citation }) {
   const range = { start: citation.startLine, end: citation.endLine };
@@ -47,6 +50,8 @@ function CitationSource({ repository, citation }: { repository: RepositorySummar
 interface ChatTurn {
   question: string;
   result: Loadable<ChatReply>;
+  /** Set while the merge is still being indexed; the question is asked again until it can be answered. */
+  waiting?: IndexingState;
 }
 
 export function ChatPanel({
@@ -64,19 +69,33 @@ export function ChatPanel({
   const [draft, setDraft] = useState('');
   const [open, setOpen] = useState<{ turn: number; citation: number }>();
 
+  const unmounted = useRef(new AbortController());
+  useEffect(() => {
+    const controller = unmounted.current;
+    return () => controller.abort();
+  }, []);
+
   const ask = (event: FormEvent) => {
     event.preventDefault();
     const question = draft.trim();
     if (!repository || !question) return;
     const index = turns.length;
-    const update = (result: Loadable<ChatReply>) =>
-      setTurns((previous) => previous.map((turn, position) => (position === index ? { ...turn, result } : turn)));
+    const { signal } = unmounted.current;
+    const update = (result: Loadable<ChatReply>, waiting?: IndexingState) =>
+      setTurns((previous) => previous.map((turn, position) => (position === index ? { ...turn, result, waiting } : turn)));
     setTurns([...turns, { question, result: { state: 'loading' } }]);
     setDraft('');
     setOpen(undefined);
-    askQuestion(repository, question, { ...(merge ? { merge } : {}), ...(path ? { path } : {}) }, new AbortController().signal)
-      .then((value) => update({ state: 'ready', value }))
-      .catch(() => update({ state: 'error' }));
+    const attempt = (waits: number) =>
+      askQuestion(repository, question, { ...(merge ? { merge } : {}), ...(path ? { path } : {}) }, signal)
+        .then((value) => {
+          if (signal.aborted) return;
+          if (!isIndexingState(value)) return update({ state: 'ready', value });
+          update({ state: 'loading' }, value);
+          setTimeout(() => !signal.aborted && attempt(waits + 1), backoffDelay(waits));
+        })
+        .catch(() => !signal.aborted && update({ state: 'error' }));
+    attempt(0);
   };
 
   const openCitation = (turn: number, citation: Citation) => {
@@ -96,7 +115,9 @@ export function ChatPanel({
         {turns.map((turn, index) => (
           <li key={index} className="chat-turn">
             <p className="chat-question">{turn.question}</p>
-            {turn.result.state === 'loading' ? (
+            {turn.waiting ? (
+              <IndexingNotice title="Indexing this merge" state={turn.waiting} />
+            ) : turn.result.state === 'loading' ? (
               <p role="status">Reading the source…</p>
             ) : turn.result.state === 'error' ? (
               <p role="status">The question could not be answered.</p>
