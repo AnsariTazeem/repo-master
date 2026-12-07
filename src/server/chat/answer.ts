@@ -5,7 +5,9 @@ import { baselineOrder, maxCandidates } from '../retrieval/baseline.ts';
 import { rankEvidence, type RankerChoice, type RankerReport, type RankOptions } from '../retrieval/rank.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
 
-const maxGroups = 4;
+const maxGroups = 6;
+/** Changed symbols are required anchors: they keep their place among the ranked candidates. */
+const maxAnchors = 3;
 const maxPerGroup = 2;
 
 export interface Citation {
@@ -127,16 +129,19 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
 
   const label = (item: ChatEvidence) => ({ id: item.id, text: `${item.path}\n${item.name}\n${item.text}` });
   const byId = new Map(items.map((item) => [item.id, item]));
-  const shortlist = baselineOrder(items.map(label), question).slice(0, maxCandidates);
+  const ordered = baselineOrder(items.map(label), question);
+  const anchors = ordered.filter((id) => byId.get(id)!.role === 'changed').slice(0, maxAnchors);
+  const shortlist = [...anchors, ...ordered.filter((id) => !anchors.includes(id))].slice(0, maxCandidates);
   const ranked = await rankEvidence(question, shortlist.map((id) => label(byId.get(id)!)), requested, options.rerank);
   actions.push({ step: 'rank', outcome: `${ranked.ranker.used} ${ranked.ranker.status}${ranked.ranker.reason ? `: ${ranked.ranker.reason}` : ''}` });
   if (ranked.ranker.status === 'unavailable') {
     unverified.push(`The ${ranked.ranker.requested} ranker was unavailable (${ranked.ranker.reason}); evidence is ordered by keyword match.`);
   }
 
+  // Evidence on a verified impact path precedes keyword matches; the ranker orders each part.
+  const rankedItems = ranked.ids.map((id) => byId.get(id)!);
   const groups = new Map<string, ChatEvidence[]>();
-  for (const id of ranked.ids) {
-    const item = byId.get(id)!;
+  for (const item of [...rankedItems.filter((item) => item.impact), ...rankedItems.filter((item) => !item.impact)]) {
     groups.set(item.path, [...(groups.get(item.path) ?? []), item]);
   }
 
@@ -169,8 +174,7 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
       ids.push(id);
     }
     if (ids.length) {
-      const text = parts.join('; ');
-      sentences.push({ text: `${text[0].toUpperCase()}${text.slice(1)}. ${ids.map((id) => `[${id}]`).join('')}`, citations: ids });
+      sentences.push({ text: `${parts.join('; ')}. ${ids.map((id) => `[${id}]`).join('')}`, citations: ids });
     }
   }
   actions.push({ step: 'cite', outcome: `${citations.length} citations resolved${unresolved ? `, ${unresolved} dropped` : ''}` });
