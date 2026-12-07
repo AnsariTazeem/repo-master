@@ -13,3 +13,23 @@ test('honours a per-call timeout', async (context) => {
   strictEqual((await runGit(revision.dir, ['rev-parse', 'HEAD'], { timeout: 30_000 })).toString().trim(), revision.commit);
   await rejects(runGit(revision.dir, ['-c', 'alias.pause=!sleep 10', 'pause'], { timeout: 200 }), (error: { killed?: boolean; signal?: string }) => error.killed === true);
 });
+
+test('network commands receive the protocol, hook and prompt guards', async (context) => {
+  const revision = createRevision({ 'a.txt': 'a\n' });
+  context.after(revision.remove);
+  const network = { remote: 'https://example.com/a/b.git' };
+  const value = async (key: string) => (await runGit(revision.dir, ['config', '--get', key], { network })).toString().trim();
+  strictEqual(await value('protocol.allow'), 'never');
+  strictEqual(await value('protocol.https.allow'), 'always');
+  strictEqual(await value('core.hooksPath'), '/dev/null');
+  await rejects(runGit(revision.dir, ['config', '--get', 'protocol.file.allow'], { network }));
+  strictEqual((await runGit(revision.dir, ['-c', 'alias.prompt=!echo $GIT_TERMINAL_PROMPT', 'prompt'], { network })).toString().trim(), '0');
+});
+
+test('local remotes also enable the file transport and plain commands get no network guards', async (context) => {
+  const revision = createRevision({ 'a.txt': 'a\n' });
+  context.after(revision.remove);
+  const local = (await runGit(revision.dir, ['config', '--get', 'protocol.file.allow'], { network: { remote: '/srv/a.git' } })).toString().trim();
+  strictEqual(local, 'always');
+  await rejects(runGit(revision.dir, ['config', '--get', 'protocol.allow']));
+});
