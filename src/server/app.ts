@@ -19,6 +19,8 @@ import type { GraphStore } from './graph/graph-store.ts';
 import { buildImpactReport } from './impact/report.ts';
 import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
+import { buildEvidencePool } from './retrieval/pool.ts';
+import { isRankerChoice, rankEvidence, type RankOptions } from './retrieval/rank.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -34,6 +36,8 @@ export interface AppOptions {
   graph?: GraphStore;
   /** Largest patch, in bytes, returned for one file. */
   patchLimit?: number;
+  /** Settings for the hosted reranker, mainly a replacement `fetch` for tests. */
+  rerank?: RankOptions;
 }
 
 interface RepositoryParams {
@@ -49,6 +53,7 @@ export function createApp({
   imports,
   graph,
   patchLimit,
+  rerank,
 }: AppOptions = {}) {
   const app = fastify();
   const source: CatalogSource = store ?? { repositories: () => catalog };
@@ -241,6 +246,44 @@ export function createApp({
     const code = { invalid: 400, 'not-found': 404, binary: 422, 'too-large': 413 }[result.state];
     return reply.code(code).send({ error: result.error });
   });
+
+  app.post<{ Body: { repository?: unknown; revision?: unknown; question?: unknown; ranker?: unknown } | null }>(
+    '/api/retrieve',
+    async (request, reply) => {
+      const body = request.body && typeof request.body === 'object' ? request.body : {};
+      const { revision, question, ranker = 'auto' } = body;
+      const [owner, name, ...rest] = typeof body.repository === 'string' ? body.repository.split('/') : [];
+      if (!owner || !name || rest.length) return reply.code(400).send({ error: 'The repository must be owner/name' });
+      if (typeof revision !== 'string') return reply.code(400).send({ error: 'A revision is required' });
+      if (typeof question !== 'string' || !question.trim() || question.length > 1000) {
+        return reply.code(400).send({ error: 'A question of at most 1000 characters is required' });
+      }
+      if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
+      const repository = lookup({ owner, name });
+      if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+
+      const id = repositoryId(repository);
+      const pool = await buildEvidencePool({
+        graph,
+        repository: id,
+        repositoryPath: gitRoot && existsSync(localRepositoryPath(gitRoot, repository)) ? localRepositoryPath(gitRoot, repository) : undefined,
+        revision,
+        question,
+      });
+      if (pool.state === 'unavailable') return { repository: id, revision, question, state: 'unavailable', reason: pool.reason };
+
+      const ranked = await rankEvidence(question, pool.items.map(({ id, name, path, text }) => ({ id, text: `${path}\n${name}\n${text}` })), ranker, rerank);
+      const byId = new Map(pool.items.map((item) => [item.id, item]));
+      return {
+        repository: id,
+        revision,
+        question,
+        state: 'available',
+        ranker: ranked.ranker,
+        evidence: ranked.ids.map((evidenceId, index) => ({ rank: index + 1, ...byId.get(evidenceId)! })),
+      };
+    },
+  );
 
   if (clientRoot) app.register(fastifyStatic, { root: clientRoot });
 
