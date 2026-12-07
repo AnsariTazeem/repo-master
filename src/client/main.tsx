@@ -3,7 +3,10 @@ import { createRoot } from 'react-dom/client';
 import {
   listMerges,
   listRepositories,
+  readFilePatch,
   readInventory,
+  type FilePatchResponse,
+  type PatchLine,
   type MergeInventory,
   type MergeRecord,
   type RepositorySummary,
@@ -148,10 +151,12 @@ function DiffInventory({
   merge,
   inventory,
   selectedPath,
+  onSelectPath,
 }: {
   merge: MergeRecord;
   inventory: Loadable<MergeInventory>;
   selectedPath?: string;
+  onSelectPath: (path: string) => void;
 }) {
   const rows = useRef<HTMLTableSectionElement>(null);
   useEffect(() => {
@@ -197,7 +202,14 @@ function DiffInventory({
                 <span className={`status status-${file.status}`}>{statusLabels[file.status]}</span>
               </td>
               <td>
-                <code>{file.path}</code>
+                <button
+                  type="button"
+                  className="path-button"
+                  aria-pressed={file.path === selectedPath}
+                  onClick={() => onSelectPath(file.path)}
+                >
+                  <code>{file.path}</code>
+                </button>
               </td>
             </tr>
           ))}
@@ -218,6 +230,91 @@ function DiffInventory({
     </>
   );
 }
+
+const markers = { context: ' ', add: '+', remove: '-' } as const;
+const kindLabels = { context: 'Unchanged', add: 'Added', remove: 'Removed' } as const;
+
+function FileHunks({
+  repository,
+  merge,
+  path,
+  status,
+}: {
+  repository: RepositorySummary;
+  merge: MergeRecord;
+  path: string;
+  status?: ChangedPath['status'];
+}) {
+  const patch = useLoad(
+    (signal) => readFilePatch(repository, merge.number, path, signal),
+    `patch:${repository.id}:${merge.number}:${path}`,
+  );
+  let body;
+  if (!patch || patch.state === 'loading') body = <p role="status">Reading the patch…</p>;
+  else if (patch.state === 'error') {
+    body = (
+      <div className="unavailable" role="status">
+        <strong>Patch unavailable</strong>
+        <p>The patch service could not be reached.</p>
+      </div>
+    );
+  } else if (patch.value.state !== 'available') {
+    body = (
+      <div className="unavailable" role="status">
+        <strong>Patch {patch.value.state === 'not-changed' ? 'unavailable' : patchStatusLabels[patch.value.state]}</strong>
+        <p>{'reason' in patch.value ? patch.value.reason : 'This path is not part of the merge.'}</p>
+      </div>
+    );
+  } else if (!patch.value.hunks.length) {
+    body = <p role="status">No line changes are recorded for this file, for example a mode change.</p>;
+  } else {
+    body = patch.value.hunks.map((hunk) => (
+      <table className="hunk" key={`${hunk.oldStart}:${hunk.newStart}`}>
+        <caption>
+          <code>
+            @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
+          </code>{' '}
+          {hunk.section}
+        </caption>
+        <tbody>
+          {hunk.lines.map((line: PatchLine, index) => (
+            <tr key={index} className={`line line-${line.kind}`}>
+              <td className="line-number" aria-label="Old line">
+                {line.oldLine}
+              </td>
+              <td className="line-number" aria-label="New line">
+                {line.newLine}
+              </td>
+              <td className="line-text">
+                <span className="visually-hidden">{kindLabels[line.kind]}: </span>
+                <span aria-hidden="true">{markers[line.kind]}</span>
+                <code>{line.text}</code>
+                {line.noNewline && <em className="no-newline"> No newline at end of file</em>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ));
+  }
+
+  return (
+    <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
+      <h2 id="hunks-heading">
+        Patch{status && <span className={`status status-${status}`}> {statusLabels[status]}</span>}{' '}
+        <code>{path}</code>
+      </h2>
+      {body}
+    </section>
+  );
+}
+
+const patchStatusLabels = {
+  binary: 'is binary',
+  missing: 'has missing file data',
+  oversized: 'is too large to show',
+  unavailable: 'is unavailable',
+} as const;
 
 const formatCount = (count: number) => count.toLocaleString('en-US');
 
@@ -395,11 +492,17 @@ function Workspace() {
     inventory?.state === 'ready' && inventory.value.state !== 'unavailable' ? inventory.value.files : undefined,
   );
 
+  const selectPath = (path: string) => setFileSelection({ scope, path });
+  const selectedStatus =
+    inventory?.state === 'ready' && inventory.value.state === 'available'
+      ? inventory.value.files.find((file) => file.path === selectedPath)?.status
+      : undefined;
+
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
   else if (merges?.state !== 'ready') report = <p role="status">Loading the selected merge…</p>;
   else if (!merge) report = <p role="status">PR #{selection.merge} is not a recorded merge for this repository.</p>;
-  else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} />;
+  else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} onSelectPath={selectPath} />;
 
   return (
     <>
@@ -437,7 +540,7 @@ function Workspace() {
           merge={merge}
           inventory={inventory}
           selectedPath={selectedPath}
-          onSelectPath={(path) => setFileSelection({ scope, path })}
+          onSelectPath={selectPath}
         />
         <section className="panel report" aria-labelledby="diff-tab">
           <div role="tablist" aria-label="Report">
@@ -447,6 +550,9 @@ function Workspace() {
           </div>
           <div role="tabpanel" id="diff-panel" aria-labelledby="diff-tab">
             {report}
+            {repository && merge && selectedPath && (
+              <FileHunks repository={repository} merge={merge} path={selectedPath} status={selectedStatus} />
+            )}
           </div>
         </section>
       </div>

@@ -24,7 +24,7 @@ test('reads only the pinned commit trees and preserves unusual filenames', async
 
   git('init', '--quiet');
   git('config', 'user.name', 'Repo Master fixture');
-  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.email', 'fixture@users.noreply.github.com');
   git('config', 'commit.gpgsign', 'false');
   git('config', 'core.hooksPath', '/dev/null');
   writeFileSync(join(repository, 'first.txt'), 'old');

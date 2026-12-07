@@ -1,7 +1,10 @@
 import type { MergeRecord } from '../server/merges/catalog.ts';
+import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
 
-export type { MergeInventory, MergeRecord };
+export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
+
+export type FilePatchResponse = FilePatch & { path: string };
 
 export interface RepositorySummary {
   id: string;
@@ -27,3 +30,9 @@ export const listMerges = (repository: RepositorySummary, signal: AbortSignal) =
 
 export const readInventory = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
   getJson<MergeInventory>(`${repositoryPath(repository)}/merges/${merge}/inventory`, signal);
+
+export const readFilePatch = (repository: RepositorySummary, merge: number, path: string, signal: AbortSignal) =>
+  getJson<FilePatchResponse>(
+    `${repositoryPath(repository)}/merges/${merge}/files?path=${encodeURIComponent(path)}`,
+    signal,
+  );

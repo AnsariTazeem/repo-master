@@ -1,4 +1,5 @@
 import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
 import fastify from 'fastify';
 import {
   defaultCatalog,
@@ -9,7 +10,9 @@ import {
   type CatalogSource,
   type RepositoryRecord,
 } from './merges/catalog.ts';
-import { readMergeInventory } from './merges/inventory.ts';
+import { readFilePatch } from './git/file-patch.ts';
+import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
+import { localRepositoryPath, readMergeInventory } from './merges/inventory.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -19,6 +22,8 @@ export interface AppOptions {
   catalog?: RepositoryRecord[];
   /** Persistent source of repositories and merges. */
   store?: CatalogSource;
+  /** Largest patch, in bytes, returned for one file. */
+  patchLimit?: number;
 }
 
 interface RepositoryParams {
@@ -26,7 +31,7 @@ interface RepositoryParams {
   name: string;
 }
 
-export function createApp({ clientRoot, gitRoot, catalog = defaultCatalog, store }: AppOptions = {}) {
+export function createApp({ clientRoot, gitRoot, catalog = defaultCatalog, store, patchLimit }: AppOptions = {}) {
   const app = fastify();
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
@@ -65,6 +70,71 @@ export function createApp({ clientRoot, gitRoot, catalog = defaultCatalog, store
       return readMergeInventory(gitRoot, repository, merge);
     },
   );
+
+  app.get<{ Params: RepositoryParams & { number: string }; Querystring: { path?: string } }>(
+    '/api/repositories/:owner/:name/merges/:number/files',
+    async (request, reply) => {
+      const repository = lookup(request.params);
+      const merge = /^[1-9]\d*$/.test(request.params.number)
+        ? repository?.merges.find((candidate) => candidate.number === Number(request.params.number))
+        : undefined;
+      if (!repository || !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
+      const { path } = request.query;
+      if (typeof path !== 'string' || !path) return reply.code(400).send({ error: 'A path is required' });
+
+      const base = {
+        repository: repositoryId(repository),
+        merge: merge.number,
+        comparison: { before: merge.before, landed: merge.landed },
+        path,
+      };
+      const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
+      if (!repositoryPath || !existsSync(repositoryPath)) {
+        return {
+          ...base,
+          state: 'unavailable',
+          reason: `No local Git data is available for ${base.repository}.`,
+        };
+      }
+      const patch = await readFilePatch(repositoryPath, merge.before, merge.landed, path, { maxBytes: patchLimit });
+      if (patch.state === 'not-changed') return reply.code(404).send({ error: 'Path is not changed by this merge' });
+      return { ...base, ...patch };
+    },
+  );
+
+  app.get<{
+    Params: RepositoryParams;
+    Querystring: { revision?: string; path?: string; start?: string; end?: string };
+  }>('/api/repositories/:owner/:name/source', async (request, reply) => {
+    const repository = lookup(request.params);
+    if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+    const { revision, path, start, end } = request.query;
+    if (typeof revision !== 'string' || typeof path !== 'string' || !isTreePath(path)) {
+      return reply.code(400).send({ error: 'A revision and a path inside the tree are required' });
+    }
+    const range = parseRange(start, end);
+    if (!range) {
+      return reply.code(400).send({ error: `Give start and end lines, at most ${maxSourceLines} lines apart` });
+    }
+    const repositoryPath = gitRoot && localRepositoryPath(gitRoot, repository);
+    if (!repositoryPath || !existsSync(repositoryPath)) {
+      return reply.code(503).send({ error: `No local Git data is available for ${repositoryId(repository)}.` });
+    }
+
+    const result = await readSourceRange(repositoryPath, revision, path, range.start, range.end);
+    if (result.state === 'ok') {
+      return {
+        repository: repositoryId(repository),
+        revision,
+        path,
+        start: range.start,
+        totalLines: result.totalLines,
+        lines: result.lines,
+      };
+    }
+    const code = { invalid: 400, 'not-found': 404, binary: 422, 'too-large': 413 }[result.state];
+    return reply.code(code).send({ error: result.error });
+  });
 
   if (clientRoot) app.register(fastifyStatic, { root: clientRoot });
 

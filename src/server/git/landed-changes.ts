@@ -1,22 +1,8 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
-const exec = promisify(execFile);
-const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+import { commitPattern, requireCommit, runGit } from './run-git.ts';
 
 async function readGit(repository: string, args: string[]): Promise<string> {
-  const { stdout } = await exec('git', ['-C', repository, ...args], {
-    encoding: 'buffer',
-    env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
-    maxBuffer: 8 * 1024 * 1024,
-    timeout: 15_000,
-  });
+  const stdout = await runGit(repository, args);
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout);
-}
-
-async function requireCommit(repository: string, revision: string): Promise<void> {
-  const actual = await readGit(repository, ['cat-file', '-t', revision]);
-  if (actual.trim() !== 'commit') throw new Error(`Object ${revision} is not a Git commit`);
 }
 
 export interface ChangedPath {
