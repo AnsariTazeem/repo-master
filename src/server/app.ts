@@ -21,8 +21,8 @@ import { buildOverviewReport } from './overview/report.ts';
 import { impactDefaults } from './impact/traverse.ts';
 import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
-import { indexRevision } from './graph/index-revision.ts';
 import { isRankerChoice, type RankOptions } from './retrieval/rank.ts';
+import { isQuestion, parseRepositoryName, questionError, rankerError } from './retrieval/request.ts';
 import { retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/retrieve.ts';
 
 export interface AppOptions {
@@ -163,14 +163,12 @@ export function createApp({
     reply: FastifyReply,
   ) => {
       const { revision, question, ranker = 'auto' } = body;
-      const [owner, name, ...rest] = typeof body.repository === 'string' ? body.repository.split('/') : [];
-      if (!owner || !name || rest.length) return reply.code(400).send({ error: 'The repository must be owner/name' });
+      const parsed = parseRepositoryName(body.repository);
+      if (!parsed) return reply.code(400).send({ error: 'The repository must be owner/name' });
       if (typeof revision !== 'string') return reply.code(400).send({ error: 'A revision is required' });
-      if (typeof question !== 'string' || !question.trim() || question.length > 1000) {
-        return reply.code(400).send({ error: 'A question of at most 1000 characters is required' });
-      }
-      if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
-      const repository = lookup({ owner, name });
+      if (!isQuestion(question)) return reply.code(400).send({ error: questionError });
+      if (!isRankerChoice(ranker)) return reply.code(400).send({ error: rankerError });
+      const repository = lookup(parsed);
       if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
 
       return retrieveRevisionEvidence({
@@ -281,17 +279,15 @@ export function createApp({
   }>('/api/chat', async (request, reply) => {
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const { question, merge: mergeNumber, path, ranker = 'auto' } = body;
-    const [owner, name, ...rest] = typeof body.repository === 'string' ? body.repository.split('/') : [];
-    if (!owner || !name || rest.length) return reply.code(400).send({ error: 'The repository must be owner/name' });
-    if (typeof question !== 'string' || !question.trim() || question.length > 1000) {
-      return reply.code(400).send({ error: 'A question of at most 1000 characters is required' });
-    }
-    if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
+    const parsed = parseRepositoryName(body.repository);
+    if (!parsed) return reply.code(400).send({ error: 'The repository must be owner/name' });
+    if (!isQuestion(question)) return reply.code(400).send({ error: questionError });
+    if (!isRankerChoice(ranker)) return reply.code(400).send({ error: rankerError });
     if (path !== undefined && (typeof path !== 'string' || !isTreePath(path))) {
       return reply.code(400).send({ error: 'The file must be a path inside the repository' });
     }
     if (body.revision !== undefined && typeof body.revision !== 'string') return reply.code(400).send({ error: 'The revision must be a commit ID' });
-    const repository = lookup({ owner, name });
+    const repository = lookup(parsed);
     if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
     const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
     if (mergeNumber !== undefined && !merge) return reply.code(404).send({ error: 'Unknown merged pull request' });
@@ -302,9 +298,6 @@ export function createApp({
     const id = repositoryId(repository);
     const repositoryPath = localGitPath(gitRoot, repository);
     const ready = merge && isUsable(merge);
-    if (!merge && graph && repositoryPath && !graph.findSnapshot({ repository: id, commit: revision })) {
-      await indexRevision({ graph, repositoryPath, repository: id, commit: revision }).catch(() => undefined);
-    }
     const answer = await answerQuestion({
       graph,
       repository: id,
