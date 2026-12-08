@@ -58,6 +58,14 @@ export function formatResetTime(iso: string): string | undefined {
   return `${clock} UTC on ${time.getUTCDate()} ${month}`;
 }
 
+/** "Waiting for GitHub until 12:30 UTC" for a stored rate-limit reason; undefined when the reason is not a rate limit. */
+export function waitingForGithub(reason?: string): string | undefined {
+  if (!isRateLimited(reason)) return undefined;
+  const iso = rateLimitReset(reason);
+  const clock = iso ? formatResetTime(iso)?.split(' on ')[0] : undefined;
+  return clock ? `Waiting for GitHub until ${clock}` : 'Waiting for GitHub to reset its limit';
+}
+
 const settled = (merge: Pick<MergeRecord, 'status'>) => merge.status !== 'queued' && merge.status !== 'importing';
 
 /** How many listed merges have finished importing. `total` is 0 when nothing is listed. */

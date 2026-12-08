@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { createGithubClient } from '../src/server/imports/github.ts';
+import { createRateBudget } from '../src/server/imports/rate-budget.ts';
 import { createImporter } from '../src/server/imports/importer.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 import { openStore } from '../src/server/store/store.ts';
@@ -199,7 +200,7 @@ test('a rate limit keeps the merges queued with the reset time, then the retry i
   const clock = { value: Date.now() };
   const importer = createImporter({
     store,
-    github: createGithubClient({ fetch: fetchWithLimit, token: 'secret-token' }),
+    github: createGithubClient({ fetch: fetchWithLimit, token: 'secret-token', budget: createRateBudget({ now: () => clock.value }) }),
     gitRoot: work,
     remoteUrl: () => landing.path,
     now: () => clock.value,
@@ -226,6 +227,47 @@ test('a rate limit keeps the merges queued with the reset time, then the retry i
     ['ready', 'ready', 'ready', 'partial', 'partial', 'ready'],
   );
   strictEqual(finished.merges.some((merge) => merge.reason), false);
+});
+
+test('an import pauses before the budget runs out and resumes after the reset', async (context) => {
+  const landing = createLandingRemote();
+  const { work, store } = workspace(context);
+  context.after(() => landing.cleanup());
+  const mock = mockGithubFetch({
+    '/repos/acme/widgets': identity,
+    [listing]: Object.values(landing.pulls).map((pull) => ({ number: pull.number, merged_at: `2026-02-0${pull.number}T00:00:00Z` })),
+    ...landing.routes('acme', 'widgets'),
+  });
+  const clock = { value: Date.now() };
+  const resetSeconds = Math.floor(clock.value / 1000) + 3600;
+  let left = 4;
+  const withBudget = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await mock.fetch(input, init);
+    const reset = clock.value >= resetSeconds * 1000;
+    left -= 1;
+    response.headers.set('x-ratelimit-remaining', reset ? '5000' : String(left));
+    response.headers.set('x-ratelimit-reset', String(reset ? resetSeconds + 3600 : resetSeconds));
+    return response;
+  }) as typeof fetch;
+  const github = createGithubClient({ fetch: withBudget, budget: createRateBudget({ now: () => clock.value }) });
+  const importer = createImporter({ store, github, gitRoot: work, remoteUrl: () => landing.path, now: () => clock.value });
+  store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, clock.value);
+
+  await importer.runOnce();
+  const requests = mock.calls.length;
+  strictEqual(requests, 2, 'the import stops at the reserve instead of failing mid-way');
+  const waiting = store.repositories()[0];
+  strictEqual(waiting.status, 'queued');
+  ok(waiting.failureReason?.includes(new Date(resetSeconds * 1000).toISOString()), waiting.failureReason);
+  ok(waiting.merges.some((merge) => merge.status === 'queued' && /rate limit/.test(merge.reason ?? '')));
+  strictEqual(waiting.merges.some((merge) => merge.status === 'failed'), false);
+  strictEqual(await importer.runOnce(), false);
+  strictEqual(mock.calls.length, requests);
+
+  clock.value = resetSeconds * 1000;
+  await importer.drain();
+  strictEqual(store.repositories()[0].status, 'partial');
+  strictEqual(store.repositories()[0].merges.every((merge) => merge.status === 'ready' || merge.status === 'partial'), true);
 });
 
 test('listed pull fields avoid a per-pull request when the landing is clear', async (context) => {
