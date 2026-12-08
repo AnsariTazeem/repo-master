@@ -22,6 +22,7 @@ import { LandedMap } from './panels/landed-map.tsx';
 import { OverviewPanel } from './panels/overview.tsx';
 import { ChatPanel } from './panels/chat.tsx';
 import { Tabs } from './panels/tabs.tsx';
+import { Skeleton } from './panels/states.tsx';
 import './style.css';
 
 function Workspace() {
@@ -91,7 +92,7 @@ function Workspace() {
 
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
-  else if (selectedMerge?.state !== 'ready') report = <p role="status">Loading the selected merge…</p>;
+  else if (selectedMerge?.state !== 'ready') report = <Skeleton label="Loading the selected merge…" rows={3} />;
   else if (!merge) report = <p role="status">PR #{selection.merge} is not a recorded merge for this repository.</p>;
   else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} onSelectPath={selectPath} />;
 

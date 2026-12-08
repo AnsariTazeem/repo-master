@@ -3,6 +3,7 @@ import {
   addRepository,
   type RepositorySummary,
 } from '../api.ts';
+import { formatResetTime, importView } from '../state-view.ts';
 
 export async function checkHealth(signal: AbortSignal) {
   const response = await fetch('/api/health', { signal });
@@ -36,24 +37,37 @@ export function AddRepository({
   };
 
   const added = attempt?.id ? repositories.find((candidate) => candidate.id === attempt.id) : undefined;
+  const view = added ? importView(added) : undefined;
   let state;
   if (attempt?.phase === 'sending') state = <p role="status">Adding the repository…</p>;
-  else if (attempt?.phase === 'error' || added?.status === 'failed') {
+  else if (attempt?.phase === 'error' || view?.kind === 'failed') {
     state = (
       <div className="add-repository-failed" role="alert">
         <strong>Import failed</strong>
-        <p>{attempt?.phase === 'error' ? attempt.error : (added?.failureReason ?? 'The import failed.')}</p>
+        <p>{attempt?.phase === 'error' ? attempt.error : view?.kind === 'failed' ? view.reason : 'The import failed.'}</p>
         <button type="button" onClick={() => void submit(url, branch)}>
           Retry
         </button>
       </div>
     );
-  } else if (attempt?.phase === 'sent' && (!added || added.status === 'queued' || added.status === 'importing')) {
-    state = <p role="status">Importing {attempt.id}…</p>;
-  } else if (added) {
+  } else if (view?.kind === 'rate-limited') {
+    const reset = view.resetAt ? formatResetTime(view.resetAt) : undefined;
+    state = (
+      <div className="add-repository-limited" role="status">
+        <strong>Import paused by the GitHub rate limit</strong>
+        <p>{reset ? `It resumes automatically at ${reset}.` : 'It resumes automatically when the limit resets.'}</p>
+      </div>
+    );
+  } else if (attempt?.phase === 'sent' && (!view || view.kind === 'pending')) {
+    state = (
+      <p role="status" className="import-progress">
+        Importing {attempt.id}: {view?.kind === 'pending' ? view.stage : 'Waiting to start'}…
+      </p>
+    );
+  } else if (added && view?.kind === 'ready') {
     state = (
       <p role="status">
-        {added.id} is ready{added.status === 'partial' && added.failureReason ? `. ${added.failureReason}` : '.'}
+        {added.id} is ready{view.note ? `. ${view.note}` : '.'}
       </p>
     );
   }

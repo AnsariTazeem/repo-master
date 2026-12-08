@@ -10,6 +10,7 @@ import { FileGraphView } from './diff.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
 import { RepositoryMap } from './repository-map.tsx';
 import { Tabs } from './tabs.tsx';
+import { Skeleton, MergeBanner } from './states.tsx';
 
 export function LandedMap({
   repository,
@@ -34,7 +35,7 @@ export function LandedMap({
   let body;
   if (impact) body = <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} />;
   else if (!repository || !merge || !inventory) body = null;
-  else if (inventory.state === 'loading') body = <p role="status">Reading the changed paths…</p>;
+  else if (inventory.state === 'loading') body = <Skeleton label="Reading the changed paths…" rows={5} />;
   else if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
     body = (
       <div className="unavailable" role="status">
@@ -70,6 +71,7 @@ export function LandedMap({
     <section className="panel map-area" aria-labelledby="map-heading">
       <h1 id="map-heading">Map</h1>
       <p>{merge ? `Merge scope: PR #${merge.number}` : 'No merge selected.'}</p>
+      {merge && <MergeBanner merge={merge} />}
       {body}
     </section>
   );

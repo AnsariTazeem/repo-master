@@ -10,6 +10,7 @@ import { isSelectKey } from '../file-graph.ts';
 import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, sourceWindow, spanLabel, type ImpactSelection } from '../impact-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { plural } from '../format.ts';
+import { Notice, Skeleton } from './states.tsx';
 
 export interface ImpactPathSelection {
   finding: ImpactFinding;
@@ -158,7 +159,7 @@ export function ImpactPanel({
   onExpand: (endpoint: string) => void;
 }) {
   if (!impact) return <p>Select a merged PR to see what depends on its changes.</p>;
-  if (impact.state === 'loading') return <p role="status">Reading the impact…</p>;
+  if (impact.state === 'loading') return <Skeleton label="Reading the impact…" rows={4} />;
   if (impact.state === 'error') {
     return (
       <div className="unavailable" role="status">
@@ -180,6 +181,11 @@ export function ImpactPanel({
   const selectedFinding = resolved?.finding;
   return (
     <div className="impact">
+      {report.coverage.limits.length > 0 && (
+        <Notice title="Partial coverage">
+          Not covered: {report.coverage.limits.map((limit) => limit.detail).join('; ')}
+        </Notice>
+      )}
       <p className="impact-summary">
         {plural(report.summary.endpoints, 'direct change')}, {plural(report.summary.dependents, 'possible effect')}. A source relationship
         shows what depends on a change. It does not show a runtime result.

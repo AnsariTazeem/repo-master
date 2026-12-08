@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   askQuestion,
   readSource,
@@ -9,7 +9,7 @@ import {
 import { type ImpactSelection } from '../impact-graph.ts';
 import { citationImpact, citationLabel, stripCitationMarkers, submitsOnKey } from '../chat-view.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
-import { shortRevision } from '../format.ts';
+import { canSend, rankerNote } from '../state-view.ts';
 
 function CitationSource({ repository, citation }: { repository: RepositorySummary; citation: Citation }) {
   const range = { start: citation.startLine, end: citation.endLine };
@@ -46,6 +46,7 @@ function CitationSource({ repository, citation }: { repository: RepositorySummar
 
 interface ChatTurn {
   question: string;
+  scope: { merge?: number; path?: string };
   result: Loadable<ChatReply>;
 }
 
@@ -64,19 +65,33 @@ export function ChatPanel({
   const [draft, setDraft] = useState('');
   const [open, setOpen] = useState<{ turn: number; citation: number }>();
 
-  const ask = (event: FormEvent) => {
-    event.preventDefault();
-    const question = draft.trim();
-    if (!repository || !question) return;
-    const index = turns.length;
+  const sending = turns.some((turn) => turn.result.state === 'loading');
+  const input = useRef<HTMLTextAreaElement>(null);
+  const wasSending = useRef(false);
+  useEffect(() => {
+    if (wasSending.current && !sending && !document.activeElement?.closest('.chat-error')) input.current?.focus();
+    wasSending.current = sending;
+  }, [sending]);
+
+  const send = (question: string, existing?: number) => {
+    if (!repository) return;
+    const scope = { ...(merge ? { merge } : {}), ...(path ? { path } : {}) };
+    const index = existing ?? turns.length;
     const update = (result: Loadable<ChatReply>) =>
       setTurns((previous) => previous.map((turn, position) => (position === index ? { ...turn, result } : turn)));
-    setTurns([...turns, { question, result: { state: 'loading' } }]);
-    setDraft('');
+    if (existing === undefined) setTurns([...turns, { question, scope, result: { state: 'loading' } }]);
+    else update({ state: 'loading' });
     setOpen(undefined);
-    askQuestion(repository, question, { ...(merge ? { merge } : {}), ...(path ? { path } : {}) }, new AbortController().signal)
+    askQuestion(repository, question, scope, new AbortController().signal)
       .then((value) => update({ state: 'ready', value }))
       .catch(() => update({ state: 'error' }));
+  };
+
+  const ask = (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSend(!!repository, draft, sending)) return;
+    send(draft.trim());
+    setDraft('');
   };
 
   const openCitation = (turn: number, citation: Citation) => {
@@ -92,14 +107,21 @@ export function ChatPanel({
         {merge ? ` · PR #${merge}` : ' · no PR selected'}
         {path ? ` · ${path}` : ''}
       </p>
-      <ol className="chat-turns" aria-label="Conversation">
+      <ol className="chat-turns" aria-label="Conversation" aria-live="polite">
         {turns.map((turn, index) => (
           <li key={index} className="chat-turn">
             <p className="chat-question">{turn.question}</p>
             {turn.result.state === 'loading' ? (
-              <p role="status">Reading the source…</p>
+              <p role="status" className="chat-thinking">
+                Thinking: reading the source and ranking evidence…
+              </p>
             ) : turn.result.state === 'error' ? (
-              <p role="status">The question could not be answered.</p>
+              <div className="chat-error" role="alert">
+                <p>The question could not be answered.</p>
+                <button type="button" disabled={sending} onClick={() => send(turn.question, index)}>
+                  Retry
+                </button>
+              </div>
             ) : (
               <div className="chat-answer">
                 {turn.result.value.sentences.map((sentence, position) => (
@@ -123,6 +145,9 @@ export function ChatPanel({
                     })}
                   </p>
                 ))}
+                <p className={`ranker-note ranker-${rankerNote(turn.result.value.ranker).kind}`}>
+                  {rankerNote(turn.result.value.ranker).text}
+                </p>
                 {turn.result.value.unverified.length > 0 && (
                   <ul className="chat-unverified" aria-label="Not verified">
                     {turn.result.value.unverified.map((note) => (
@@ -147,8 +172,10 @@ export function ChatPanel({
         </label>
         <textarea
           id="chat-input"
+          ref={input}
           rows={3}
-          disabled={!repository}
+          disabled={!repository || sending}
+          aria-describedby="chat-hint"
           value={draft}
           maxLength={1000}
           placeholder="Ask a question about the code"
@@ -160,9 +187,12 @@ export function ChatPanel({
             }
           }}
         />
-        <button type="submit" disabled={!repository || !draft.trim()}>
-          Ask
+        <button type="submit" disabled={!canSend(!!repository, draft, sending)}>
+          {sending ? 'Sending…' : 'Ask'}
         </button>
+        <p id="chat-hint" className="chat-note">
+          Enter sends. Shift+Enter adds a line.
+        </p>
       </form>
       <p id="chat-note" className="chat-note">
         Every answer sentence cites source lines at a pinned revision.

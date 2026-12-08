@@ -5,6 +5,7 @@ import { buildExplorerRows, filterExplorerRows } from '../workspace-panels.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
 import { FullTree } from './full-tree.tsx';
+import { Skeleton } from './states.tsx';
 
 export function Explorer({
   repository,
@@ -29,7 +30,7 @@ export function Explorer({
   }, [selectedPath]);
 
   if (!repository || !merge) return <p>Select a merged PR to browse its landed files.</p>;
-  if (!inventory || inventory.state === 'loading') return <p role="status">Reading the changed paths…</p>;
+  if (!inventory || inventory.state === 'loading') return <Skeleton label="Reading the changed paths…" rows={6} />;
   if (!files) return <p role="status">The file tree is unavailable because the comparison for this merge is unavailable.</p>;
   if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
 
