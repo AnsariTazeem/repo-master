@@ -66,14 +66,14 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
 | `REPO_MASTER_FETCH_FILES` | `4000` | Largest number of files fetched for one merge. |
 | `REPO_MASTER_INDEX_BUDGET` | `600` | Maximum number of files `npm run index` reads for one commit. |
-| `GITHUB_TOKEN` | unset | Raises the GitHub API rate limit for imports. |
+| `GITHUB_TOKEN` | unset | GitHub API token for imports. Without it GitHub allows 60 API calls per hour; with it, 5,000. The server logs at startup whether a token is configured, never its value. |
 | `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
 | `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking. |
 
 ## API
 
-- `GET /api/health` returns the server status.
+- `GET /api/health` returns the server status and `github: { authenticated, remaining, resetAt }`: whether a token is configured, the API calls left in the current window and when it resets. The token itself is never returned.
 - `GET /api/repositories` lists repositories.
 - `POST /api/repositories` imports a repository from a GitHub URL and optional branch.
 - `GET /api/repositories/:owner/:name/merges` lists the merges of a repository.
@@ -92,6 +92,7 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - Indexing reads a bounded set of files near the change. Files left out, unresolved imports and dynamic imports are reported as coverage gaps.
 - Analysis is static. Runtime wiring such as dynamic dispatch is not seen.
 - Only public GitHub repositories can be imported.
+- Imports share the GitHub API rate limit. When few calls are left, imports wait in the queue instead of failing, the page shows "Waiting for GitHub until HH:MM", and they resume automatically after the reset. Set `GITHUB_TOKEN` to raise the limit from 60 to 5,000 calls per hour.
 - Reranking needs `SIE_API_KEY` and network access. Without them only the keyword ranking is available.
 
 ## Development and testing
