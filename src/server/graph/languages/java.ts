@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import type { LanguageAdapter, RevisionContext } from './adapter.ts';
 import { Collector, walk } from './collector.ts';
-import { field, named, withTree } from './runtime.ts';
+import { field, named, same, withTree } from './runtime.ts';
 
 const typeKinds = {
   class_declaration: 'class',
@@ -80,7 +80,7 @@ function readFile(_path: string, text: string) {
       const kind = typeKinds[node.type as keyof typeof typeKinds];
       found.declare(name.text, kind, node, { exported: !isPrivate(node) }, () => {
         for (const child of named(node)) {
-          if (child === field(node, 'name') || child === field(node, 'body')) continue;
+          if (same(child, field(node, 'name')) || same(child, field(node, 'body'))) continue;
           scan(child);
         }
         const body = field(node, 'body');
@@ -94,7 +94,7 @@ function readFile(_path: string, text: string) {
         const name = field(node, 'name');
         if (!name) return;
         found.declare(name.text, 'method', node, { container, exported: !isPrivate(node) }, () => {
-          for (const child of named(node)) if (child !== name) scan(child);
+          for (const child of named(node)) if (!same(child, name)) scan(child);
         });
       } else scan(node);
     };

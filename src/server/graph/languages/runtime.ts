@@ -64,6 +64,8 @@ export function lineIndex(text: string) {
 }
 
 export const named = (node: Node): Node[] => node.namedChildren.filter((child): child is Node => child !== null);
+/** Node wrappers are created on each access, so nodes are compared by id. */
+export const same = (left: Node | null | undefined, right: Node | null | undefined) => !!left && !!right && left.id === right.id;
 export const field = (node: Node, name: string) => node.childForFieldName(name);
 
 /** Parses text and passes the tree to `read`, then frees the tree. */

@@ -143,7 +143,7 @@ export function linkAdapterFiles(sources: AdapterSource[], context: RevisionCont
         }
         const nested = adapter.member?.(imported.specifier, entry.name);
         const nestedLocation = nested ? locate(source, nested) : undefined;
-        if (nested && nestedLocation?.state === 'resolved') {
+        if (nested && nestedLocation?.state === 'resolved' && nestedLocation.paths.join() !== location.paths.join()) {
           for (const target of nestedLocation.paths) addImportEdge(source, target, imported.span);
           modules.set(entry.local, { specifier: nested, location: nestedLocation });
         } else if (!wildcardOnly(imported)) {
@@ -211,7 +211,8 @@ export function linkAdapterFiles(sources: AdapterSource[], context: RevisionCont
         for (const rest of segments.slice(length)) {
           const inner: string | undefined = adapter.member?.(module.specifier, rest);
           const location: ImportLocation | undefined = inner ? locate(source, inner) : undefined;
-          module = inner && location?.state === 'resolved' ? { specifier: inner, location } : undefined;
+          const before: string = module.location.state === 'resolved' ? module.location.paths.join() : '';
+          module = inner && location?.state === 'resolved' && location.paths.join() !== before ? { specifier: inner, location } : undefined;
           if (!module) break;
         }
         if (!module || module.location.state !== 'resolved') return;

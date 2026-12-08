@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import type { ImportLocation, LanguageAdapter, RevisionContext } from './adapter.ts';
 import { Collector, walk } from './collector.ts';
-import { field, named, withTree } from './runtime.ts';
+import { field, named, same, withTree } from './runtime.ts';
 
 /** `a.b.c` for a chain of attribute reads on a plain name, otherwise undefined. */
 function chain(node: Node | null): string | undefined {
@@ -36,7 +36,7 @@ function readFile(path: string, text: string) {
       let wildcard = false;
       for (const child of named(node)) {
         if (child.type === 'wildcard_import') wildcard = true;
-        else if (child === field(node, 'module_name')) continue;
+        else if (same(child, field(node, 'module_name'))) continue;
         else if (child.type === 'dotted_name') names.push({ name: child.text, local: child.text });
         else if (child.type === 'aliased_import') {
           const name = dottedName(field(child, 'name'));
@@ -93,14 +93,15 @@ function readFile(path: string, text: string) {
       if (!name) return;
       if (node.type === 'class_definition') {
         found.declare(name.text, 'class', node, { exported: true }, () => {
-          for (const base of named(field(node, 'superclasses') ?? node).filter((child) => child !== field(node, 'body'))) {
+          const superclasses = field(node, 'superclasses');
+          for (const base of superclasses ? named(superclasses) : []) {
             if (base.type === 'identifier') found.reference('type', base.text, base);
           }
           for (const child of named(field(node, 'body') ?? node)) visitStatement(child, name.text);
         });
       } else {
         found.declare(name.text, container ? 'method' : 'function', node, { container, exported: true }, () => {
-          for (const child of named(node)) if (child !== field(node, 'name')) scan(child);
+          for (const child of named(node)) if (!same(child, field(node, 'name'))) scan(child);
         });
       }
     };
