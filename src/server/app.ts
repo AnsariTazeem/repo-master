@@ -12,6 +12,7 @@ import {
 import type { ImportService } from './imports/service.ts';
 import { RequestError } from './imports/repository-url.ts';
 import { readFilePatch } from './git/file-patch.ts';
+import { readTreeLevel } from './git/tree.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
 import { isPaged, pageMerges, PageError, type PageQuery } from './merges/page.ts';
 import { readMergeInventory } from './merges/inventory.ts';
@@ -301,6 +302,25 @@ export function createApp({
     const code = { invalid: 400, 'not-found': 404, binary: 422, 'too-large': 413 }[result.state];
     return reply.code(code).send({ error: result.error });
   });
+
+  app.get<{ Params: RepositoryParams; Querystring: { revision?: string; path?: string } }>(
+    '/api/repositories/:owner/:name/tree',
+    async (request, reply) => {
+      const repository = lookup(request.params);
+      if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
+      const { revision, path = '' } = request.query;
+      if (typeof revision !== 'string' || typeof path !== 'string' || (path !== '' && !isTreePath(path))) {
+        return reply.code(400).send({ error: 'A revision and a directory path inside the tree are required' });
+      }
+      const repositoryPath = localGitPath(gitRoot, repository);
+      if (!repositoryPath) {
+        return reply.code(503).send({ error: `No local Git data is available for ${repositoryId(repository)}.` });
+      }
+      const result = await readTreeLevel(repositoryPath, revision, path);
+      if (result.state !== 'ok') return reply.code(result.state === 'invalid' ? 400 : 404).send({ error: result.error });
+      return { repository: repositoryId(repository), ...result.tree };
+    },
+  );
 
   app.post<{
     Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
