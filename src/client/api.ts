@@ -2,6 +2,7 @@ import type { MergeRecord } from '../server/merges/catalog.ts';
 import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
 import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
+import { failureMessage, RequestFailure } from './limits.ts';
 import { isIndexingState, type IndexingState } from './indexing.ts';
 import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
 import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/overview/report.ts';
@@ -77,7 +78,11 @@ export async function addRepository(url: string, branch: string): Promise<Reposi
     body: JSON.stringify({ url, ...(branch ? { branch } : {}) }),
   });
   const body = (await response.json().catch(() => ({}))) as { error?: string; repository?: RepositorySummary };
-  if (!response.ok || !body.repository) throw new Error(body.error ?? `The repository could not be added (${response.status}).`);
+  if (!response.ok || !body.repository) {
+    throw new Error(
+      failureMessage(response.status, response.headers.get('retry-after'), body.error, `The repository could not be added (${response.status}).`),
+    );
+  }
   return body.repository;
 }
 
@@ -136,6 +141,10 @@ export async function askQuestion(
   });
   const body = (await response.json().catch(() => ({}))) as Partial<ChatReply> & { error?: string };
   if (response.ok && isIndexingState(body)) return body;
-  if (!response.ok || !body.id) throw new Error(body.error ?? `The question could not be answered (${response.status}).`);
+  if (!response.ok || !body.id) {
+    throw new RequestFailure(
+      failureMessage(response.status, response.headers.get('retry-after'), body.error, `The question could not be answered (${response.status}).`),
+    );
+  }
   return body as ChatReply;
 }

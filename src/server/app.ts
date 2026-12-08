@@ -5,7 +5,7 @@ import {
   findMerge,
   isIndexing,
   type MergeRecord,
-  findRepository,
+  useRepository,
   listRepositories,
   repositoryId,
   type CatalogSource,
@@ -28,7 +28,9 @@ import { impactDefaults } from './impact/traverse.ts';
 import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
 import { isRankerChoice, type RankOptions } from './retrieval/rank.ts';
-import { isQuestion, parseRepositoryName, questionError, rankerError } from './retrieval/request.ts';
+import { isMergeNumber, isQuestion, isRevision, parseRepositoryName, questionError, rankerError } from './retrieval/request.ts';
+import { createRateLimiter, type RateLimitSettings } from './rate-limit.ts';
+import { applySecurity, maxBodyBytes } from './security.ts';
 import { retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/retrieve.ts';
 
 export interface AppOptions {
@@ -49,6 +51,8 @@ export interface AppOptions {
   patchLimit?: number;
   /** Settings for the hosted reranker, mainly a replacement `fetch` for tests. */
   rerank?: RankOptions;
+  /** Per-client request limits for a public deployment; without them requests are not limited. */
+  limits?: RateLimitSettings;
 }
 
 interface RepositoryParams {
@@ -66,12 +70,15 @@ export function createApp({
   backgroundIndexing,
   patchLimit,
   rerank,
+  limits,
 }: AppOptions = {}) {
-  const app = fastify();
+  const app = fastify({ bodyLimit: maxBodyBytes });
+  applySecurity(app);
+  const limiter = createRateLimiter(limits);
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const chatLogs = createChatLogs();
-  const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
-  const find = (owner: string, name: string) => findRepository(source, owner, name);
+  const lookup = ({ owner, name }: RepositoryParams) => useRepository(source, owner, name);
+  const find = (owner: string, name: string) => useRepository(source, owner, name);
 
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
   const awaitingIndex = (repository: RepositoryRecord, merge: MergeRecord) => {
@@ -94,7 +101,7 @@ export function createApp({
 
   app.get('/api/repositories', () => ({ repositories: listRepositories(source).map(summarize) }));
 
-  app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', async (request, reply) => {
+  app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) return reply.code(501).send({ error: 'Importing repositories is not enabled.' });
     try {
       const body = request.body && typeof request.body === 'object' ? request.body : {};
@@ -140,7 +147,7 @@ export function createApp({
     };
   });
 
-  app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', async (request, reply) => {
+  app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) return reply.code(501).send({ error: 'Importing repositories is not enabled' });
     try {
       return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
@@ -226,7 +233,7 @@ export function createApp({
       const { revision, question, ranker = 'auto' } = body;
       const parsed = parseRepositoryName(body.repository);
       if (!parsed) return reply.code(400).send({ error: 'The repository must be owner/name' });
-      if (typeof revision !== 'string') return reply.code(400).send({ error: 'A revision is required' });
+      if (!isRevision(revision)) return reply.code(400).send({ error: 'A revision is required' });
       if (!isQuestion(question)) return reply.code(400).send({ error: questionError });
       if (!isRankerChoice(ranker)) return reply.code(400).send({ error: rankerError });
       const repository = lookup(parsed);
@@ -246,6 +253,7 @@ export function createApp({
 
   app.post<{ Body: { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown } | null }>(
     '/api/retrieve',
+    { preHandler: limiter.guard('chat') },
     async (request, reply) => {
       const body = request.body && typeof request.body === 'object' ? request.body : {};
       if (body.revision !== undefined) return retrieveAtRevision(body, reply);
@@ -260,7 +268,7 @@ export function createApp({
       if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > retrievalLimits.maxLimit) {
         return reply.code(400).send({ error: `The limit must be a whole number from 1 to ${retrievalLimits.maxLimit}` });
       }
-      if (number !== undefined && (typeof number !== 'number' || !Number.isInteger(number) || number < 1)) {
+      if (number !== undefined && !isMergeNumber(number)) {
         return reply.code(400).send({ error: 'The merge must be a positive PR number' });
       }
       if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
@@ -359,17 +367,20 @@ export function createApp({
 
   app.post<{
     Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
-  }>('/api/chat', async (request, reply) => {
+  }>('/api/chat', { preHandler: limiter.guard('chat') }, async (request, reply) => {
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const { question, merge: mergeNumber, path, ranker = 'auto' } = body;
     const parsed = parseRepositoryName(body.repository);
     if (!parsed) return reply.code(400).send({ error: 'The repository must be owner/name' });
     if (!isQuestion(question)) return reply.code(400).send({ error: questionError });
     if (!isRankerChoice(ranker)) return reply.code(400).send({ error: rankerError });
-    if (path !== undefined && (typeof path !== 'string' || !isTreePath(path))) {
+    if (path !== undefined && (typeof path !== 'string' || path.length > 1000 || !isTreePath(path))) {
       return reply.code(400).send({ error: 'The file must be a path inside the repository' });
     }
-    if (body.revision !== undefined && typeof body.revision !== 'string') return reply.code(400).send({ error: 'The revision must be a commit ID' });
+    if (mergeNumber !== undefined && !isMergeNumber(mergeNumber)) {
+      return reply.code(400).send({ error: 'The merge must be a positive PR number' });
+    }
+    if (body.revision !== undefined && !isRevision(body.revision)) return reply.code(400).send({ error: 'The revision must be a commit ID' });
     const repository = lookup(parsed);
     if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
     const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);

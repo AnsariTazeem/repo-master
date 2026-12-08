@@ -8,7 +8,7 @@ export interface Selection {
   path?: string;
 }
 
-export type Loadable<T> = { state: 'loading' } | { state: 'error' } | { state: 'ready'; value: T };
+export type Loadable<T> = { state: 'loading' } | { state: 'error'; message?: string } | { state: 'ready'; value: T };
 
 const statusLabels = { A: 'Added', D: 'Deleted', M: 'Modified', T: 'Type changed' } as const;
 

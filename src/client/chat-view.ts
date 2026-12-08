@@ -1,3 +1,4 @@
+import { RequestFailure } from './limits.ts';
 import type { Citation } from '../server/chat/answer.ts';
 import type { ImpactSelection } from './impact-graph.ts';
 
@@ -17,4 +18,9 @@ export const stripCitationMarkers = (text: string) => text.replace(/\s*(?:\[\d+\
 
 export function submitsOnKey(key: string, shiftKey: boolean, composing: boolean): boolean {
   return key === 'Enter' && !shiftKey && !composing;
+}
+
+/** The text shown for a failed question: the server's message when it gave one (such as a rate limit), else undefined. */
+export function errorMessage(error: unknown): string | undefined {
+  return error instanceof RequestFailure && error.message ? error.message : undefined;
 }

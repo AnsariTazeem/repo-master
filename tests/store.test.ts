@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { defaultCatalog, findMerge, listMerges, listRepositories, type RepositoryRecord } from '../src/server/merges/catalog.ts';
-import { openStore, schemaVersion } from '../src/server/store/store.ts';
+import { migrations, openStore, schemaVersion } from '../src/server/store/store.ts';
 
 const tempDatabase = (context: { after(fn: () => void): void }) => {
   const dir = mkdtempSync(join(tmpdir(), 'repo-master-db-'));
@@ -18,11 +18,11 @@ test('runs migrations once and seeds the default catalog without duplicates', (c
   const first = openStore(path);
   const snapshot = first.repositories();
   first.close();
-  strictEqual(schemaVersion(path), 5);
+  strictEqual(schemaVersion(path), migrations.length);
 
   const second = openStore(path);
   context.after(() => second.close());
-  strictEqual(schemaVersion(path), 5);
+  strictEqual(schemaVersion(path), migrations.length);
   deepStrictEqual(second.repositories(), snapshot);
   strictEqual(snapshot.length, defaultCatalog.length);
   strictEqual(snapshot[0].merges.length, defaultCatalog[0].merges.length);
@@ -72,7 +72,6 @@ test('upgrades a database created before indexing jobs were added', async (conte
   const { DatabaseSync } = await import('node:sqlite');
   const { mkdirSync } = await import('node:fs');
   const { dirname } = await import('node:path');
-  const { migrations } = await import('../src/server/store/store.ts');
   const path = tempDatabase(context);
   mkdirSync(dirname(path), { recursive: true });
   const old = new DatabaseSync(path);
@@ -82,7 +81,7 @@ test('upgrades a database created before indexing jobs were added', async (conte
 
   const store = openStore(path);
   context.after(() => store.close());
-  strictEqual(schemaVersion(path), 5);
+  strictEqual(schemaVersion(path), migrations.length);
   const check = new DatabaseSync(path);
   const columns = (check.prepare('PRAGMA table_info(import_jobs)').all() as { name: string }[]).map((c) => c.name);
   check.close();

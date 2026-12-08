@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createApp } from './app.ts';
+import { parseLimit, parseTrustProxy } from './rate-limit.ts';
 import { createGithubClient } from './imports/github.ts';
 import { createImporter } from './imports/importer.ts';
-import { createImportService } from './imports/service.ts';
+import { createImportService, parseAllowedOwners } from './imports/service.ts';
 import { createIndexWorker, workerCount } from './merges/index-worker.ts';
 import { defaultDatabasePath, openStore } from './store/store.ts';
 
@@ -16,11 +17,26 @@ const indexWorker = workers > 0 ? createIndexWorker({ store, gitRoot, concurrenc
 const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
 const app = createApp({
   store,
-  imports: createImportService({ store, github, importer }),
+  imports: createImportService({
+    store,
+    github,
+    importer,
+    gitRoot,
+    limits: {
+      maxGitBytes: parseLimit(process.env.REPO_MASTER_MAX_GIT_BYTES) ?? 20 * 1024 ** 3,
+      maxRepositories: parseLimit(process.env.REPO_MASTER_MAX_REPOS) ?? 50,
+      allowedOwners: parseAllowedOwners(process.env.REPO_MASTER_ALLOWED_OWNERS),
+    },
+  }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
   graph: store.graph,
   backgroundIndexing: true,
+  limits: {
+    importPerHour: parseLimit(process.env.REPO_MASTER_IMPORT_LIMIT) ?? 20,
+    chatPerMinute: parseLimit(process.env.REPO_MASTER_CHAT_LIMIT) ?? 30,
+    trustProxy: parseTrustProxy(process.env.REPO_MASTER_TRUST_PROXY),
+  },
 });
 
 app.addHook('onClose', async () => {
