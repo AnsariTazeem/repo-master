@@ -1,0 +1,141 @@
+import { useState } from 'react';
+import { readTree, type MergeRecord, type RepositorySummary } from '../api.ts';
+import { useLoad } from '../hooks.ts';
+import { plural, statusLabels } from '../format.ts';
+import { changeDescription, changeMarker, countChanges } from '../repository-tree.ts';
+import type { ChangedPath } from '../../server/git/landed-changes.ts';
+
+/** Every folder of the landed revision; a folder's entries are read only when it is opened. */
+export function FullTree({
+  repository,
+  merge,
+  files,
+  selectedPath,
+  onSelectPath,
+}: {
+  repository: RepositorySummary;
+  merge: MergeRecord;
+  files: readonly ChangedPath[];
+  selectedPath?: string;
+  onSelectPath: (path: string) => void;
+}) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (path: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  return (
+    <ul className="explorer-tree" aria-label={`All files at PR #${merge.number}`}>
+      <Level
+        repository={repository}
+        merge={merge}
+        files={files}
+        directory=""
+        depth={0}
+        open={open}
+        onToggle={toggle}
+        selectedPath={selectedPath}
+        onSelectPath={onSelectPath}
+      />
+    </ul>
+  );
+}
+
+function Level({
+  repository,
+  merge,
+  files,
+  directory,
+  depth,
+  open,
+  onToggle,
+  selectedPath,
+  onSelectPath,
+}: {
+  repository: RepositorySummary;
+  merge: MergeRecord;
+  files: readonly ChangedPath[];
+  directory: string;
+  depth: number;
+  open: ReadonlySet<string>;
+  onToggle: (path: string) => void;
+  selectedPath?: string;
+  onSelectPath: (path: string) => void;
+}) {
+  const tree = useLoad(
+    (signal) => readTree(repository, merge.landed, directory, signal),
+    `explorer-tree:${repository.id}:${merge.landed}:${directory}`,
+  );
+  const indent = { paddingLeft: `${depth * 0.875}rem` };
+  if (!tree || tree.state === 'loading') {
+    return <li style={indent} role="status">Reading folder…</li>;
+  }
+  if (tree.state === 'error') return <li style={indent} role="status">This folder could not be read.</li>;
+
+  return (
+    <>
+      {tree.value.entries.map((entry) => {
+        if (entry.kind === 'directory') {
+          const expanded = open.has(entry.path);
+          const counts = countChanges(files, entry.path);
+          const marker = changeMarker(counts);
+          return (
+            <li key={entry.path} style={indent}>
+              <button
+                type="button"
+                className="explorer-toggle"
+                data-path={entry.path}
+                aria-expanded={expanded}
+                title={`${plural(entry.fileCount, 'file')}${marker ? `, ${changeDescription(counts)}` : ''}`}
+                onClick={() => onToggle(entry.path)}
+              >
+                <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> {entry.name}
+                {marker && <span className="tree-marker"> {marker}</span>}
+              </button>
+              {expanded && (
+                <ul className="explorer-children">
+                  <Level
+                    repository={repository}
+                    merge={merge}
+                    files={files}
+                    directory={entry.path}
+                    depth={depth + 1}
+                    open={open}
+                    onToggle={onToggle}
+                    selectedPath={selectedPath}
+                    onSelectPath={onSelectPath}
+                  />
+                </ul>
+              )}
+            </li>
+          );
+        }
+        const changed = files.find((file) => file.path === entry.path);
+        return (
+          <li key={entry.path} style={indent}>
+            {changed ? (
+              <button
+                type="button"
+                className={`explorer-file${entry.path === selectedPath ? ' is-selected' : ''}`}
+                data-path={entry.path}
+                aria-pressed={entry.path === selectedPath}
+                title={entry.path}
+                onClick={() => onSelectPath(entry.path)}
+              >
+                <span className={`status status-${changed.status}`} aria-label={statusLabels[changed.status]}>
+                  {changed.status}
+                </span>{' '}
+                {entry.name}
+              </button>
+            ) : (
+              <span className="explorer-folder" data-path={entry.path}>{entry.name}</span>
+            )}
+          </li>
+        );
+      })}
+      {tree.value.omitted > 0 && <li style={indent} role="status">{plural(tree.value.omitted, 'more entry')} not shown.</li>}
+    </>
+  );
+}
