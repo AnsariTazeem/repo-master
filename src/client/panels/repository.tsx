@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Plus } from 'lucide-react';
 import {
   addRepository,
   type RepositorySummary,
@@ -73,7 +74,10 @@ export function AddRepository({
 
   return (
     <details className="add-repository">
-      <summary>Add repository</summary>
+      <summary>
+        <Plus size={14} aria-hidden="true" />
+        <span className="add-label">Add repository</span>
+      </summary>
       <div className="add-repository-panel">
       <form onSubmit={onSubmit}>
         <label>

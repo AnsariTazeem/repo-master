@@ -16,10 +16,11 @@ test("client stylesheet has balanced braces", () => {
 const stylesheet = () =>
   readFileSync(new URL("../src/client/style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
-test("header wraps and the add-repository panel fits narrow screens", () => {
+test("the header is a fixed 44px bar and the add-repository panel fits narrow screens", () => {
   const css = stylesheet();
-  assert.match(css, /header\s*\{[^}]*flex-wrap:\s*wrap/);
-  const narrow = css.slice(css.indexOf("@media (max-width: 899px)"));
+  assert.match(css, /--header-height:\s*44px/);
+  assert.match(css, /header\s*\{[^}]*height:\s*var\(--header-height\)/);
+  const narrow = css.slice(css.indexOf("@media (max-width: 1099px)"));
   assert.match(narrow, /\.add-repository-panel\s*\{[^}]*width:\s*auto/);
 });
 
@@ -31,17 +32,23 @@ test("every button, select, field, summary and link shows a focus ring and butto
   assert.match(css, /\bbutton\s*\{[^}]*min-height:\s*1\.5rem/);
 });
 
-test("overview group toggles use the dock text scale and a subtle border", () => {
+test("design tokens define the dark and light themes and the status colours", () => {
   const css = stylesheet();
-  assert.match(css, /\.overview-toggle\s*\{[^}]*font-size:\s*0\.9375rem/);
-  assert.doesNotMatch(css, /#3a3a44/);
+  const root = css.slice(css.indexOf(":root"), css.indexOf("[data-theme='light']"));
+  const light = css.slice(css.indexOf("[data-theme='light']"));
+  for (const name of ["--background", "--card", "--muted", "--border", "--foreground", "--muted-foreground", "--primary", "--ring", "--radius"]) {
+    assert.ok(root.includes(`${name}:`), `${name} is not defined for the dark theme`);
+  }
+  assert.match(root, /--background:\s*oklch\(0\.145 0 0\)/);
+  assert.match(light, /--background:/);
+  for (const colour of ["#ef4444", "#22c55e", "#f59e0b", "#6b7280"]) assert.ok(root.includes(colour), `${colour} is missing`);
 });
 
-test("shared colours come from root custom properties", () => {
+test("the stylesheet has thin scrollbars, a glass surface and no motion under reduced motion", () => {
   const css = stylesheet();
-  for (const name of ["--text", "--text-muted", "--bg", "--surface", "--border", "--border-subtle"]) {
-    assert.ok(css.includes(`${name}:`), `${name} is not defined`);
-  }
-  const outsideRoot = css.slice(css.indexOf("}") + 1);
-  assert.equal((outsideRoot.match(/#(?:aeadb7|f1f1f3|2b2b31|3a3a42|1a1a1f|101013|f0b86e)\b/gi) ?? []).length, 0);
+  assert.match(css, /::-webkit-scrollbar\s*\{[^}]*width:\s*4px/);
+  assert.match(css, /\.glass\s*\{[^}]*backdrop-filter:\s*blur\(12px\)/);
+  const reduced = css.slice(css.indexOf("prefers-reduced-motion"));
+  assert.match(reduced, /animation:\s*none/);
+  for (const name of ["fade-in", "slide-in", "blur-in"]) assert.ok(css.includes(`@keyframes ${name}`), `${name} keyframes missing`);
 });

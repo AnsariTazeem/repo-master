@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ChevronDown, ChevronRight, File, Folder } from 'lucide-react';
 import { readTree, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad } from '../hooks.ts';
 import { plural, statusLabels } from '../format.ts';
@@ -91,7 +92,9 @@ function Level({
                 title={`${plural(entry.fileCount, 'file')}${marker ? `, ${changeDescription(counts)}` : ''}`}
                 onClick={() => onToggle(entry.path)}
               >
-                <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> {entry.name}
+                {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+                <Folder size={14} aria-hidden="true" />
+                <span className="explorer-name">{entry.name}</span>
                 {marker && <span className="tree-marker"> {marker}</span>}
               </button>
               {expanded && (
@@ -124,13 +127,15 @@ function Level({
                 title={entry.path}
                 onClick={() => onSelectPath(entry.path)}
               >
-                <span className={`status status-${changed.status}`} aria-label={statusLabels[changed.status]}>
-                  {changed.status}
-                </span>{' '}
-                {entry.name}
+                <File size={14} aria-hidden="true" />
+                <span className="explorer-name">{entry.name}</span>
+                <span className={`status-dot status-${changed.status}`} role="img" aria-label={statusLabels[changed.status]} />
               </button>
             ) : (
-              <span className="explorer-folder" data-path={entry.path}>{entry.name}</span>
+              <span className="explorer-folder" data-path={entry.path}>
+                <File size={14} aria-hidden="true" />
+                {entry.name}
+              </span>
             )}
           </li>
         );

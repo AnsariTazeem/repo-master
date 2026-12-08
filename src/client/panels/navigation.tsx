@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { File, Folder } from 'lucide-react';
 import { type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { scrollRowIntoView } from '../file-graph.ts';
 import { buildExplorerRows, filterExplorerRows } from '../workspace-panels.ts';
@@ -70,6 +71,7 @@ export function Explorer({
             <li key={row.id} style={{ paddingLeft: `${row.depth * 0.875}rem` }}>
               {row.kind === 'directory' ? (
                 <span className="explorer-folder" data-path={row.path}>
+                  <Folder size={14} aria-hidden="true" />
                   {row.label}
                 </span>
               ) : (
@@ -81,10 +83,9 @@ export function Explorer({
                   title={row.path}
                   onClick={() => onSelectPath(row.path)}
                 >
-                  <span className={`status status-${row.status}`} aria-label={statusLabels[row.status!]}>
-                    {row.status}
-                  </span>{' '}
-                  {row.label}
+                  <File size={14} aria-hidden="true" />
+                  <span className="explorer-name">{row.label}</span>
+                  <span className={`status-dot status-${row.status}`} role="img" aria-label={statusLabels[row.status!]} />
                 </button>
               )}
             </li>
