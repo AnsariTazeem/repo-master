@@ -16,7 +16,7 @@ import {
 
 export const defaultDatabasePath = '.cache/data/repo-master.db';
 
-const migrations = [
+export const migrations = [
   `CREATE TABLE repositories (
      id INTEGER PRIMARY KEY,
      owner TEXT NOT NULL,
@@ -71,12 +71,6 @@ const migrations = [
    );
    CREATE INDEX import_jobs_due ON import_jobs (status, run_after);`,
   graphMigration,
-  `ALTER TABLE import_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'import';
-   ALTER TABLE import_jobs ADD COLUMN merge_number INTEGER;
-   ALTER TABLE import_jobs ADD COLUMN outcome TEXT;
-   ALTER TABLE import_jobs ADD COLUMN progress_done INTEGER NOT NULL DEFAULT 0;
-   ALTER TABLE import_jobs ADD COLUMN progress_total INTEGER NOT NULL DEFAULT 0;
-   CREATE INDEX import_jobs_merge ON import_jobs (repository_id, kind, merge_number);`,
   `ALTER TABLE merges ADD COLUMN title TEXT;
    ALTER TABLE merges ADD COLUMN author TEXT;
    ALTER TABLE import_jobs ADD COLUMN mode TEXT NOT NULL DEFAULT 'refresh';
@@ -90,6 +84,12 @@ const migrations = [
      exhausted INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (repository_id, branch)
    );`,
+  `ALTER TABLE import_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'import';
+   ALTER TABLE import_jobs ADD COLUMN merge_number INTEGER;
+   ALTER TABLE import_jobs ADD COLUMN outcome TEXT;
+   ALTER TABLE import_jobs ADD COLUMN progress_done INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE import_jobs ADD COLUMN progress_total INTEGER NOT NULL DEFAULT 0;
+   CREATE INDEX import_jobs_merge ON import_jobs (repository_id, kind, merge_number);`,
 ];
 
 export const defaultMergeLimit = 30;
