@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { FileCode, SendHorizontal, Sparkles } from 'lucide-react';
 import {
   askQuestion,
   readSource,
@@ -8,7 +9,7 @@ import {
   type RepositorySummary,
 } from '../api.ts';
 import { type ImpactSelection } from '../impact-graph.ts';
-import { citationImpact, citationLabel, errorMessage, stripCitationMarkers, submitsOnKey } from '../chat-view.ts';
+import { citationImpact, citationLabel, errorMessage, inlineSegments, stripCitationMarkers, submitsOnKey } from '../chat-view.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { shortRevision } from '../format.ts';
 import { backoffDelay, isIndexingState } from '../indexing.ts';
@@ -79,6 +80,10 @@ export function ChatPanel({
 
   const sending = turns.some((turn) => turn.result.state === 'loading');
   const input = useRef<HTMLTextAreaElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [turns]);
   const wasSending = useRef(false);
   useEffect(() => {
     if (wasSending.current && !sending && !document.activeElement?.closest('.chat-error')) input.current?.focus();
@@ -121,12 +126,20 @@ export function ChatPanel({
   };
 
   return (
-    <>
+    <div className="chat-panel">
       <p className="chat-scope">
         Scope: {repository ? repository.id : 'no repository'}
         {merge ? ` · PR #${merge}` : ' · no PR selected'}
         {path ? ` · ${path}` : ''}
       </p>
+      <div className="chat-scroll" ref={scroller}>
+      {!turns.length && (
+        <div className="chat-welcome">
+          <Sparkles size={20} aria-hidden="true" />
+          <h3>Ask about this code</h3>
+          <p>Questions are answered from the source at the pinned revisions, and every sentence cites the lines it relies on.</p>
+        </div>
+      )}
       <ol className="chat-turns" aria-label="Conversation" aria-live="polite">
         {turns.map((turn, index) => (
           <li key={index} className="chat-turn">
@@ -135,6 +148,11 @@ export function ChatPanel({
               <IndexingNotice title="Indexing this merge" state={turn.waiting} />
             ) : turn.result.state === 'loading' ? (
               <p role="status" className="chat-thinking">
+                <span className="typing" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
                 Thinking: reading the source and ranking evidence…
               </p>
             ) : turn.result.state === 'error' ? (
@@ -148,7 +166,9 @@ export function ChatPanel({
               <div className="chat-answer">
                 {turn.result.value.sentences.map((sentence, position) => (
                   <p key={position} className="chat-sentence">
-                    {stripCitationMarkers(sentence.text)}{' '}
+                    {inlineSegments(stripCitationMarkers(sentence.text)).map((part, at) =>
+                      part.code ? <code key={at}>{part.text}</code> : part.text,
+                    )}{' '}
                     {sentence.citations.map((id) => {
                       const citation = turn.result.state === 'ready' ? turn.result.value.citations.find((entry) => entry.id === id) : undefined;
                       if (!citation) return null;
@@ -161,6 +181,7 @@ export function ChatPanel({
                           title={`Open ${citation.symbol} at ${citation.shortRevision}`}
                           onClick={() => openCitation(index, citation)}
                         >
+                          <FileCode size={12} aria-hidden="true" />
                           <code>{citationLabel(citation)}</code>
                         </button>
                       );
@@ -188,14 +209,16 @@ export function ChatPanel({
           </li>
         ))}
       </ol>
-      <form onSubmit={ask}>
-        <label className="filter" htmlFor="chat-input">
+      </div>
+      <form className="chat-composer" onSubmit={ask}>
+        <label className="sr-only" htmlFor="chat-input">
           Ask about {merge ? 'this merge' : 'this repository'}
         </label>
+        <div className="chat-input-row">
         <textarea
           id="chat-input"
           ref={input}
-          rows={3}
+          rows={2}
           disabled={!repository || sending}
           aria-describedby="chat-hint"
           value={draft}
@@ -209,16 +232,14 @@ export function ChatPanel({
             }
           }}
         />
-        <button type="submit" disabled={!canSend(!!repository, draft, sending)}>
-          {sending ? 'Sending…' : 'Ask'}
+        <button type="submit" className="send-button" aria-label={sending ? 'Sending…' : 'Ask'} disabled={!canSend(!!repository, draft, sending)}>
+          <SendHorizontal size={16} aria-hidden="true" />
         </button>
+        </div>
         <p id="chat-hint" className="chat-note">
           Enter sends. Shift+Enter adds a line.
         </p>
       </form>
-      <p id="chat-note" className="chat-note">
-        Every answer sentence cites source lines at a pinned revision.
-      </p>
-    </>
+    </div>
   );
 }

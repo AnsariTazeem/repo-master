@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { RequestFailure } from '../src/client/limits.ts';
-import { citationImpact, citationLabel, errorMessage, stripCitationMarkers, submitsOnKey } from '../src/client/chat-view.ts';
+import { inlineSegments, citationImpact, citationLabel, errorMessage, stripCitationMarkers, submitsOnKey } from '../src/client/chat-view.ts';
 
 const base = { path: 'src/a.ts', startLine: 4, endLine: 9, shortRevision: '1a2b3c4' };
 
@@ -31,4 +31,17 @@ test('shows the server message for a failed question but not for a network error
   strictEqual(errorMessage(new RequestFailure('Too many questions. Try again in 30 seconds.')), 'Too many questions. Try again in 30 seconds.');
   strictEqual(errorMessage(new TypeError('Failed to fetch')), undefined);
   strictEqual(errorMessage(undefined), undefined);
+});
+
+test('splits inline code spans from plain text', () => {
+  deepStrictEqual(inlineSegments('Calls `run()` then `stop`.'), [
+    { text: 'Calls ', code: false },
+    { text: 'run()', code: true },
+    { text: ' then ', code: false },
+    { text: 'stop', code: true },
+    { text: '.', code: false },
+  ]);
+  deepStrictEqual(inlineSegments('no code'), [{ text: 'no code', code: false }]);
+  deepStrictEqual(inlineSegments('open ` only'), [{ text: 'open ` only', code: false }]);
+  deepStrictEqual(inlineSegments(''), []);
 });

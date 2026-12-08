@@ -24,3 +24,24 @@ export function submitsOnKey(key: string, shiftKey: boolean, composing: boolean)
 export function errorMessage(error: unknown): string | undefined {
   return error instanceof RequestFailure && error.message ? error.message : undefined;
 }
+
+export interface TextSegment {
+  text: string;
+  code: boolean;
+}
+
+/** Splits text on `backtick` spans so code can be shown in monospace; an unmatched backtick stays plain text. */
+export function inlineSegments(text: string): TextSegment[] {
+  const segments: TextSegment[] = [];
+  let rest = text;
+  for (;;) {
+    const open = rest.indexOf('`');
+    const close = open < 0 ? -1 : rest.indexOf('`', open + 1);
+    if (close < 0) break;
+    if (open > 0) segments.push({ text: rest.slice(0, open), code: false });
+    if (close > open + 1) segments.push({ text: rest.slice(open + 1, close), code: true });
+    rest = rest.slice(close + 1);
+  }
+  if (rest) segments.push({ text: rest, code: false });
+  return segments;
+}
