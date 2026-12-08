@@ -5,7 +5,7 @@ import {
   findMerge,
   isIndexing,
   type MergeRecord,
-  findRepository,
+  useRepository,
   listRepositories,
   repositoryId,
   type CatalogSource,
@@ -77,8 +77,8 @@ export function createApp({
   const limiter = createRateLimiter(limits);
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const chatLogs = createChatLogs();
-  const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
-  const find = (owner: string, name: string) => findRepository(source, owner, name);
+  const lookup = ({ owner, name }: RepositoryParams) => useRepository(source, owner, name);
+  const find = (owner: string, name: string) => useRepository(source, owner, name);
 
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
   const awaitingIndex = (repository: RepositoryRecord, merge: MergeRecord) => {

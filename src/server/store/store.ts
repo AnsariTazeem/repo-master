@@ -90,6 +90,7 @@ export const migrations = [
    ALTER TABLE import_jobs ADD COLUMN progress_done INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE import_jobs ADD COLUMN progress_total INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX import_jobs_merge ON import_jobs (repository_id, kind, merge_number);`,
+  `ALTER TABLE repositories ADD COLUMN last_used_at INTEGER;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -183,6 +184,12 @@ export interface Store extends CatalogSource {
   saveImportCursor(repositoryId: number, branch: string, cursor: ImportCursor): void;
   /** Earliest merge time among merges that are not yet imported, if any. */
   earliestUnfinished(repositoryId: number): string | undefined;
+  /** Records that the repository was just used, for least-recently-used eviction. */
+  touchRepository(owner: string, name: string, now: number): void;
+  /** The least recently used repository without a queued or running job, other than the excluded one. */
+  evictionCandidate(exclude?: { owner: string; name: string }): { owner: string; name: string } | undefined;
+  /** Deletes a repository with its merges, jobs, cursors and graph snapshots. */
+  removeRepository(owner: string, name: string): void;
   /** Inserts a merge; an existing ready or partial merge is never changed. */
   saveMerge(repositoryId: number, merge: MergeRecord): void;
 }
@@ -297,6 +304,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           `INSERT INTO repositories (owner, name, default_branch, branch, status) VALUES (?, ?, ?, ?, 'queued')
            ON CONFLICT (owner, name) DO UPDATE SET default_branch = excluded.default_branch, branch = excluded.branch`,
         ).run(request.owner, request.name, request.defaultBranch, branch);
+        db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, request.owner, request.name);
         const repositoryId = Number(
           db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ?').get(request.owner, request.name)?.id,
         );
@@ -439,6 +447,28 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         ...(row.failure_reason ? { failureReason: String(row.failure_reason) } : {}),
       };
     },
+
+    touchRepository: (owner, name, now) => {
+      db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, owner, name);
+    },
+
+    evictionCandidate: (exclude) => {
+      const row = db
+        .prepare(
+          `SELECT owner, name FROM repositories r
+           WHERE NOT (owner = ? AND name = ?)
+             AND NOT EXISTS (SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND j.status IN ('queued', 'running'))
+           ORDER BY COALESCE(last_used_at, 0), id LIMIT 1`,
+        )
+        .get(exclude?.owner ?? '', exclude?.name ?? '');
+      return row ? { owner: String(row.owner), name: String(row.name) } : undefined;
+    },
+
+    removeRepository: (owner, name) =>
+      transaction(() => {
+        db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(`${owner}/${name}`);
+        db.prepare('DELETE FROM repositories WHERE owner = ? AND name = ?').run(owner, name);
+      }),
 
     setRepositoryStatus: (repositoryId, status, reason) => {
       db.prepare('UPDATE repositories SET status = ?, failure_reason = ? WHERE id = ?').run(status, reason ?? null, repositoryId);

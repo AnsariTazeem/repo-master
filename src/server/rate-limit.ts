@@ -20,7 +20,7 @@ const messages: Record<LimitKind, string> = {
 
 /** Reads a limit from an environment value; blank or invalid values mean unset. */
 export function parseLimit(value: string | undefined): number | undefined {
-  return value && /^\d{1,9}$/.test(value.trim()) ? Number(value) : undefined;
+  return value && /^\d{1,15}$/.test(value.trim()) ? Number(value) : undefined;
 }
 
 /** `true` and `1` select the standard forwarding header; any other text names the header; `false` and blank disable it. */

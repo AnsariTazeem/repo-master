@@ -1,3 +1,7 @@
+import { rm, rmdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { directoryBytes } from '../git/disk-usage.ts';
+import { localRepositoryPath } from '../merges/inventory.ts';
 import { findRepository, repositoryId } from '../merges/catalog.ts';
 import type { Store } from '../store/store.ts';
 import { GithubError, type GithubClient } from './github.ts';
@@ -16,6 +20,8 @@ export interface ImportLimits {
   maxRepositories?: number;
   /** Lower-case owners whose repositories may be imported; empty allows any public repository. */
   allowedOwners?: string[];
+  /** Most bytes of Git data kept under `gitRoot`; unset or 0 means no cap. */
+  maxGitBytes?: number;
 }
 
 /** Splits a comma-separated owner list into lower-case names. */
@@ -31,14 +37,38 @@ export function createImportService({
   importer,
   now = Date.now,
   limits = {},
+  gitRoot,
 }: {
   store: Store;
   github: GithubClient;
   importer: Importer;
   now?: () => number;
   limits?: ImportLimits;
+  /** Directory holding the Git data; required for the Git data cap. */
+  gitRoot?: string;
 }): ImportService {
-  const { maxRepositories = 0, allowedOwners = [] } = limits;
+  const { maxRepositories = 0, allowedOwners = [], maxGitBytes = 0 } = limits;
+
+  /** Removes least recently used repositories that have no pending job until the Git data fits the cap. */
+  const makeRoom = async (target: { owner: string; name: string }) => {
+    if (!maxGitBytes || !gitRoot) return;
+    let used = await directoryBytes(gitRoot);
+    while (used > maxGitBytes) {
+      const victim = store.evictionCandidate(target);
+      if (!victim) {
+        throw new RequestError(
+          `This server has used its ${maxGitBytes} byte Git data limit and every other repository is still being processed. Try again later.`,
+          507,
+        );
+      }
+      const path = localRepositoryPath(gitRoot, victim);
+      const size = await directoryBytes(path);
+      store.removeRepository(victim.owner, victim.name);
+      await rm(path, { recursive: true, force: true });
+      await rmdir(dirname(path)).catch(() => undefined);
+      used -= size;
+    }
+  };
   const checkOwner = (owner: string) => {
     if (allowedOwners.length && !allowedOwners.includes(owner.toLowerCase())) {
       throw new RequestError(`This server only imports repositories owned by ${allowedOwners.join(', ')}.`, 403);
@@ -89,6 +119,7 @@ export function createImportService({
       if (branch && !(await github.branchExists(identity.owner, identity.name, branch).catch(unavailable))) {
         throw new RequestError(`The branch ${branch} was not found.`, 404);
       }
+      await makeRoom(identity);
       store.enqueueImport({ ...identity, branch }, now());
       const repository = findRepository(store, identity.owner, identity.name)!;
       const summary = summarize(repository);

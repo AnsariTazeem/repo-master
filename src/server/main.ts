@@ -21,7 +21,9 @@ const app = createApp({
     store,
     github,
     importer,
+    gitRoot,
     limits: {
+      maxGitBytes: parseLimit(process.env.REPO_MASTER_MAX_GIT_BYTES) ?? 20 * 1024 ** 3,
       maxRepositories: parseLimit(process.env.REPO_MASTER_MAX_REPOS) ?? 50,
       allowedOwners: parseAllowedOwners(process.env.REPO_MASTER_ALLOWED_OWNERS),
     },

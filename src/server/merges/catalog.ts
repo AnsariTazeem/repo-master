@@ -99,12 +99,21 @@ export const defaultCatalog: RepositoryRecord[] = [
 /** Read access to repositories and their merges; backed by memory or SQLite. */
 export interface CatalogSource {
   repositories(): RepositoryRecord[];
+  /** Notes that a repository was read, so unused ones can be evicted first. */
+  touchRepository?(owner: string, name: string, now: number): void;
 }
 
 export const listRepositories = (source: CatalogSource) => source.repositories();
 
 export const findRepository = (source: CatalogSource, owner: string, name: string) =>
   source.repositories().find((repository) => repository.owner === owner && repository.name === name);
+
+/** Like `findRepository`, and counts the read as a use of the repository. */
+export function useRepository(source: CatalogSource, owner: string, name: string) {
+  const repository = findRepository(source, owner, name);
+  if (repository) source.touchRepository?.(owner, name, Date.now());
+  return repository;
+}
 
 export const listMerges = (source: CatalogSource, owner: string, name: string) =>
   findRepository(source, owner, name)?.merges ?? [];
