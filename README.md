@@ -86,6 +86,22 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - `POST /api/chat` answers a question with cited evidence.
 - `GET /api/chat/:id/log` returns the action log of an answer.
 
+## Hosting the web client on Vercel
+
+Import the repository on Vercel. `vercel.json` builds only the client with `npx vite build`, serves `dist/client` over HTTPS, and forwards `/api/*` to the backend server. Set the `ORIGIN_SECRET` environment variable in the Vercel project. Vercel sends its value in the `x-origin-secret` header on every forwarded request.
+
+On the server, reject requests whose `x-origin-secret` header does not match, and pass the visitor address through. With nginx:
+
+```nginx
+location /api/ {
+    if ($http_x_origin_secret != "<your origin secret>") { return 403; }
+    proxy_set_header X-Real-IP $http_x_real_ip;
+    proxy_pass http://127.0.0.1:3001;
+}
+```
+
+Start the server with `REPO_MASTER_TRUST_PROXY=x-real-ip` so rate limits apply per visitor.
+
 ## Known limits
 
 - Symbol-level impact covers TypeScript and JavaScript. Other languages stay file-level.
