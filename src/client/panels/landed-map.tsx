@@ -71,7 +71,7 @@ export function LandedMap({
             repository={repository}
             files={inventory.value.files}
             selectedPath={selectedPath}
-            onSelectPath={onSelectPath}
+            onSelectPath={impactReport ? onSelectPath : onOpenDiff}
           />
         }
       />
