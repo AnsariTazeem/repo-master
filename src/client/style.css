@@ -1160,3 +1160,14 @@ button.tree-block {
   margin: 0;
   padding: 0;
 }
+
+.add-repository-limited {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #6b4f1d;
+  border-radius: 4px;
+  background: #241d10;
+}
+
+.add-repository-limited p {
+  margin: 0.25rem 0 0;
+}
