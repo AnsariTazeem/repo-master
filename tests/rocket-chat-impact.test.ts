@@ -48,7 +48,7 @@ test('Rocket.Chat #40991 impact reaches RoomRoute and both openers within two ho
   ok(report.coverage.limits.some((limit) => limit.kind === 'unindexed-language' && limit.language === 'Markdown'));
 });
 
-test('GitHub CLI #15238 stays file-level and labels Go as unavailable for symbol traversal', async (context) => {
+test('GitHub CLI #15238 impact has symbol findings for its changed Go functions with an evidenced dependent', async (context) => {
   const store = openStore(':memory:', []);
   const app = createApp({ gitRoot, graph: store.graph });
   context.after(async () => {
@@ -58,8 +58,17 @@ test('GitHub CLI #15238 stays file-level and labels Go as unavailable for symbol
 
   const report = (await app.inject('/api/repositories/cli/cli/merges/15238/impact')).json() as ImpactReport;
   strictEqual(report.state, 'available');
-  ok(report.findings.length > 0 && report.findings.every((finding) => finding.changed.scope === 'file' && finding.traversal === 'unavailable'));
-  const go = report.coverage.limits.find((limit) => limit.language === 'Go')!;
-  strictEqual(go.detail, 'Symbol traversal is unavailable for Go; these changes stay file-level.');
-  ok(go.paths.includes('pkg/cmd/pr/pr.go'));
+  const symbols = report.findings.filter((finding) => finding.changed.scope === 'symbol' && finding.changed.language === 'go');
+  const ids = symbols.map((finding) => finding.changed.id);
+  ok(ids.includes('symbol:pkg/cmd/pr/review/review.go#reviewRun'), ids.join(', '));
+  ok(ids.includes('symbol:pkg/cmd/pr/pr.go#NewCmdPR'), ids.join(', '));
+  ok(!report.coverage.limits.some((limit) => limit.language === 'Go'));
+
+  const review = symbols.find((finding) => finding.changed.id === 'symbol:pkg/cmd/pr/review/review.go#NewCmdReview')!;
+  const caller = review.dependents.find((dependent) => dependent.node.id === 'symbol:pkg/cmd/pr/pr.go#NewCmdPR')!;
+  ok(caller, 'NewCmdPR depends on NewCmdReview');
+  strictEqual(caller.hops, 1);
+  strictEqual(caller.path[0].kind, 'calls');
+  strictEqual(caller.path[0].path, 'pkg/cmd/pr/pr.go');
+  ok(caller.path[0].span.startLine > 0);
 });

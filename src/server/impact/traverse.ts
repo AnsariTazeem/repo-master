@@ -2,7 +2,7 @@ import type { GraphStore, SnapshotKey } from '../graph/graph-store.ts';
 import type { EdgeKind, GraphEdge, GraphNode } from '../graph/types.ts';
 
 /** Relations followed from a dependency back to the code that depends on it. */
-export const impactEdgeKinds: EdgeKind[] = ['calls', 'renders', 'imports'];
+export const impactEdgeKinds: EdgeKind[] = ['calls', 'renders', 'references', 'imports'];
 
 export const impactDefaults = { depth: 2, maxDepth: 5, fanOut: 25, nodes: 100 } as const;
 

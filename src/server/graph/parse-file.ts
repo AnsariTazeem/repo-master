@@ -152,13 +152,13 @@ const languageOf = (path: string) => {
 
 export const fileLanguage = (path: string, parsed: boolean) => (parsed ? 'typescript' : languageOf(path));
 
-export function createFileNode(path: string, parsed: boolean): GraphNode {
+export function createFileNode(path: string, parsed: boolean, language?: string): GraphNode {
   return {
     id: fileNodeId(path),
     kind: 'file',
     name: path.slice(path.lastIndexOf('/') + 1),
     path,
-    language: fileLanguage(path, parsed),
+    language: language ?? fileLanguage(path, parsed),
     exported: false,
     exportNames: [],
   };

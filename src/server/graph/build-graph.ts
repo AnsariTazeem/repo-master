@@ -1,5 +1,7 @@
 import { posix } from 'node:path';
 import { createFileNode, fileNodeId, parseFile, type ParsedFile } from './parse-file.ts';
+import { linkAdapterFiles, parseAdapterFile, type AdapterSource } from './adapter-graph.ts';
+import { adapterConfigured, adapterFor } from './languages/index.ts';
 import { isSourcePath } from './revision-files.ts';
 import type { CoverageGap, EdgeBasis, EdgeKind, GraphEdge, GraphFacts, GraphNode, SourceSpan } from './types.ts';
 
@@ -29,14 +31,28 @@ export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>):
   const edges: GraphEdge[] = [];
   const gaps: CoverageGap[] = [];
   const parsedFiles = new Map<string, ParsedFile>();
+  const adapterSources: AdapterSource[] = [];
 
   for (const file of ordered) {
-    if (isSourcePath(file.path) && file.text !== undefined) {
+    const adapter = adapterFor(file.path);
+    if (adapter && file.text !== undefined) {
+      try {
+        const source = parseAdapterFile(file.path, file.text, adapter);
+        adapterSources.push(source);
+        nodes.push(source.fileNode, ...source.nodes);
+      } catch {
+        nodes.push(createFileNode(file.path, false));
+        gaps.push({ kind: 'unreadable-file', path: file.path, detail: `File could not be parsed as ${adapter.name}` });
+      }
+    } else if (isSourcePath(file.path) && file.text !== undefined && !adapterConfigured(file.path)) {
       const parsed = parseFile(file.path, file.text);
       parsedFiles.set(file.path, parsed);
       nodes.push(parsed.fileNode, ...parsed.symbols);
     } else {
       nodes.push(createFileNode(file.path, false));
+      if (!file.skipped && file.text !== undefined && adapterConfigured(file.path)) {
+        gaps.push({ kind: 'unreadable-file', path: file.path, detail: `File was not read: ${adapterConfigured(file.path)!.name} support is not loaded` });
+      }
       if (file.skipped) gaps.push({ kind: 'unreadable-file', path: file.path, detail: `File was not read: ${file.skipped}` });
     }
   }
@@ -167,6 +183,8 @@ export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>):
       }
     }
   }
+
+  linkAdapterFiles(adapterSources, { revisionPaths: inRevision, scope }, { addEdge, addGap });
 
   return { nodes, edges, gaps };
 }
