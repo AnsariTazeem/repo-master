@@ -1,11 +1,11 @@
 // Runs the merge indexing worker as its own process, next to a server started with REPO_MASTER_WORKERS=0.
-import { resolve } from 'node:path';
-import { createIndexWorker, workerCount } from './merges/index-worker.ts';
-import { defaultDatabasePath, openStore } from './store/store.ts';
+import { loadConfig } from './config/index.ts';
+import { createIndexWorker } from './merges/index-worker.ts';
+import { openStore } from './store/store.ts';
 
-const store = openStore(resolve(process.env.REPO_MASTER_DATA ?? defaultDatabasePath));
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
-const worker = createIndexWorker({ store, gitRoot, concurrency: Math.max(1, workerCount(process.env.REPO_MASTER_WORKERS)) });
+const config = loadConfig();
+const store = openStore(config.databasePath);
+const worker = createIndexWorker({ store, gitRoot: config.gitRoot, concurrency: Math.max(1, config.workers) });
 
 const shutdown = async () => {
   worker.stop();

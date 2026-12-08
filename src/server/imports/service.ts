@@ -24,12 +24,7 @@ export interface ImportLimits {
   maxGitBytes?: number;
 }
 
-/** Splits a comma-separated owner list into lower-case names. */
-export const parseAllowedOwners = (value: string | undefined): string[] =>
-  (value ?? '')
-    .split(',')
-    .map((owner) => owner.trim().toLowerCase())
-    .filter(Boolean);
+export { parseAllowedOwners } from '../config/index.ts';
 
 export function createImportService({
   store,

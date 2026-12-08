@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { inheritedEnvironment } from '../config/index.ts';
 import { missingBlobIds, treeBlobs } from '../git/blob-fetch.ts';
 import { commitPattern, requireCommit, runGit } from '../git/run-git.ts';
 import { adapterConfigured } from './languages/index.ts';
@@ -46,7 +47,7 @@ export async function readRevisionBlobs(repository: string, commit: string, path
 async function readBlobBatch(repository: string, commit: string, paths: string[]): Promise<RevisionBlob[]> {
   if (paths.length === 0) return [];
   const child = spawn('git', ['--literal-pathspecs', '-C', repository, 'cat-file', '--batch'], {
-    env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
+    env: { ...inheritedEnvironment(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const chunks: Buffer[] = [];

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { defaultDatabasePath } from '../config/index.ts';
 import { createGraphStore, graphMigration, type GraphStore, type PublishInput } from '../graph/graph-store.ts';
 import {
   defaultCatalog,
@@ -14,7 +15,7 @@ import {
   type RepositoryRecord,
 } from '../merges/catalog.ts';
 
-export const defaultDatabasePath = '.cache/data/repo-master.db';
+export { defaultDatabasePath };
 
 export const migrations = [
   `CREATE TABLE repositories (

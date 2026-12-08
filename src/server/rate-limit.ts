@@ -18,17 +18,7 @@ const messages: Record<LimitKind, string> = {
   chat: 'Too many questions from your address.',
 };
 
-/** Reads a limit from an environment value; blank or invalid values mean unset. */
-export function parseLimit(value: string | undefined): number | undefined {
-  return value && /^\d{1,15}$/.test(value.trim()) ? Number(value) : undefined;
-}
-
-/** `true` and `1` select the standard forwarding header; any other text names the header; `false` and blank disable it. */
-export function parseTrustProxy(value: string | undefined): string | undefined {
-  const text = value?.trim().toLowerCase();
-  if (!text || text === 'false' || text === '0') return undefined;
-  return text === 'true' || text === '1' ? 'x-forwarded-for' : /^[a-z0-9-]{1,64}$/.test(text) ? text : undefined;
-}
+export { parseLimit, parseTrustProxy } from './config/index.ts';
 
 /** The client address: the last entry of the trusted proxy header when configured, else the socket address. */
 export function clientAddress(request: Pick<FastifyRequest, 'headers' | 'ip'>, trustProxy?: string): string {

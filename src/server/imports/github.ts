@@ -1,3 +1,4 @@
+import { loadConfig } from '../config/index.ts';
 import { createRateBudget, type RateBudget, type RateBudgetStatus } from './rate-budget.ts';
 
 const sha = /^[a-f0-9]{40}$/;
@@ -107,7 +108,7 @@ function toCommit(value: unknown): CommitInfo {
 
 export function createGithubClient({
   fetch: fetchImpl = globalThis.fetch,
-  token = process.env.GITHUB_TOKEN,
+  token = loadConfig().github.token,
   baseUrl = 'https://api.github.com',
   timeoutMs = 15_000,
   budget = createRateBudget(),

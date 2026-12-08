@@ -36,16 +36,10 @@ export interface IndexWorker {
   stop(): void;
 }
 
-export const defaultWorkerCount = 1;
-export const maxWorkerCount = 8;
+import { defaultWorkerCount, maxWorkerCount } from '../config/index.ts';
+export { defaultWorkerCount, maxWorkerCount, workerCount } from '../config/index.ts';
 export const defaultJobTimeoutMs = 10 * 60_000;
 const steps = 4;
-
-/** Reads the REPO_MASTER_WORKERS setting: a whole number from 0 (no in-process worker) to 8; anything else means 1. */
-export function workerCount(value: string | undefined): number {
-  if (value === undefined || !/^\d+$/.test(value.trim())) return defaultWorkerCount;
-  return Math.min(Number(value), maxWorkerCount);
-}
 
 class Superseded extends Error {}
 class TimedOut extends Error {}

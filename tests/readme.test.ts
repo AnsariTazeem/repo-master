@@ -24,7 +24,7 @@ test('every configuration variable is read in src or scripts', () => {
   ok(rows.length > 0);
   for (const row of rows) {
     const name = row.match(/^\| `([A-Z_]+)`/)?.[1] ?? '';
-    ok(code.includes(`process.env.${name}`), `variable ${name} is not read`);
+    ok(new RegExp(`\\benv\\.${name}\\b`).test(code), `variable ${name} is not read`);
   }
 });
 

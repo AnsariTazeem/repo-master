@@ -1,5 +1,6 @@
 import { execFile, execFileSync, type StdioOptions } from 'node:child_process';
 import { promisify } from 'node:util';
+import { inheritedEnvironment } from '../config/index.ts';
 
 const exec = promisify(execFile);
 
@@ -44,7 +45,7 @@ function invocation(repository: string, args: string[], network: GitOptions['net
   }
   return {
     args: [...readOnlyPolicy.args, '-C', repository, ...config.flatMap((entry) => ['-c', entry]), ...args],
-    env: { ...process.env, ...readOnlyPolicy.env, ...(network ? networkPolicy.env : {}) },
+    env: { ...inheritedEnvironment(), ...readOnlyPolicy.env, ...(network ? networkPolicy.env : {}) },
   };
 }
 

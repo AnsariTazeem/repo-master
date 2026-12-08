@@ -1,7 +1,7 @@
+import { defaultSieModel, defaultSieUrl, loadConfig } from '../config/index.ts';
 import { maxCandidates, type Candidate } from './baseline.ts';
 
-export const defaultSieModel = 'Qwen/Qwen3-Reranker-0.6B';
-export const defaultSieUrl = 'https://api.superlinked.com';
+export { defaultSieModel, defaultSieUrl };
 
 const instruction =
   'Rank repository snippets that directly help answer the question. Prefer the implementation or assertion that proves the behavior.';
@@ -28,7 +28,7 @@ export interface RerankOptions {
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The key is read from the process environment at call time and only ever placed in the request header. */
-export const sieKey = () => process.env.SIE_API_KEY?.trim() || undefined;
+export const sieKey = () => loadConfig().sie.apiKey;
 
 function parseScores(body: unknown, sent: Set<string>): { id: string; score: number }[] | undefined {
   const rows = (body as { scores?: unknown } | null)?.scores;
@@ -50,14 +50,15 @@ function parseScores(body: unknown, sent: Set<string>): { id: string; score: num
  * reason that never includes the key or the reply body.
  */
 export async function rerankWithSie(options: RerankOptions): Promise<RerankResult> {
-  const key = sieKey();
+  const { sie } = loadConfig();
+  const key = sie.apiKey;
   if (!key) return { status: 'unavailable', reason: 'SIE_API_KEY is not set' };
   const { question, candidates } = options;
   if (!candidates.length || candidates.length > maxCandidates) {
     return { status: 'unavailable', reason: `SIE ranks between 1 and ${maxCandidates} candidates` };
   }
-  const model = options.model ?? process.env.SIE_RERANK_MODEL?.trim() ?? defaultSieModel;
-  const baseUrl = (options.baseUrl ?? process.env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, '');
+  const model = options.model ?? sie.model;
+  const baseUrl = (options.baseUrl ?? sie.baseUrl).replace(/\/+$/, '');
   const timeoutMs = options.timeoutMs ?? 20_000;
   const maxRetries = options.maxRetries ?? 2;
   const send = options.fetch ?? fetch;
