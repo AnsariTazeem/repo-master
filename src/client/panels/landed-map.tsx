@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from 'react';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import {
+  type ImpactReport,
   type MergeInventory,
   type MergeRecord,
   type RepositorySummary,
 } from '../api.ts';
 import { type Loadable } from '../hooks.ts';
 import { FileGraphView } from './diff.tsx';
+import { Map3dView } from './map-3d.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
 import { RepositoryMap } from './repository-map.tsx';
 import { Tabs } from './tabs.tsx';
@@ -20,6 +22,9 @@ export function LandedMap({
   onSelectPath,
   onSelectRepositoryPath = onSelectPath,
   impact,
+  impactReport,
+  onOpenDiff = onSelectPath,
+  onAskInChat = onSelectPath,
   onSelectEdge,
 }: {
   repository?: RepositorySummary;
@@ -30,6 +35,11 @@ export function LandedMap({
   /** Called when a changed file is picked in the Repository view. */
   onSelectRepositoryPath?: (path: string) => void;
   impact?: ImpactPathSelection;
+  /** Impact report shown on the map while the Impact tab is active. */
+  impactReport?: ImpactReport;
+  /** Opens the Diff for a file. */
+  onOpenDiff?: (path: string) => void;
+  onAskInChat?: (path: string) => void;
   onSelectEdge: (index: number) => void;
 }) {
   let body;
@@ -45,14 +55,28 @@ export function LandedMap({
     );
   } else if (!inventory.value.files.length) {
     body = <p role="status">The pinned revisions have identical trees, so no files are highlighted.</p>;
-  } else body = (
-      <FileGraphView
+  } else {
+    body = (
+      <Map3dView
         repository={repository}
+        merge={merge}
         files={inventory.value.files}
+        impact={impactReport}
         selectedPath={selectedPath}
-        onSelectPath={onSelectPath}
+        onSelectPath={impactReport ? onSelectPath : onOpenDiff}
+        onOpenDiff={onOpenDiff}
+        onAskInChat={onAskInChat}
+        fallback={
+          <FileGraphView
+            repository={repository}
+            files={inventory.value.files}
+            selectedPath={selectedPath}
+            onSelectPath={onSelectPath}
+          />
+        }
       />
     );
+  }
   if (!impact && repository && merge && inventory) {
     body = (
       <MapViews

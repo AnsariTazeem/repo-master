@@ -193,6 +193,13 @@ function Workspace() {
             onSelectPath={selectPath}
             onSelectRepositoryPath={selectFromExplorer}
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
+            impactReport={reportTab === 'impact' && impact?.state === 'ready' && impact.value.state === 'available' ? impact.value : undefined}
+            onOpenDiff={selectFromExplorer}
+            onAskInChat={(path) => {
+              selectPath(path);
+              setChosenPane('chat');
+              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat textarea')?.focus());
+            }}
             onSelectEdge={(edge) => impactSelection && chooseImpact({ ...impactSelection, edge })}
           />
           <section className={`panel report dock glass${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
