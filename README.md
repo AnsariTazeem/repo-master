@@ -88,7 +88,7 @@ An import fetches only the commits each merge needs, as commits and trees withou
 
 ## Hosting the web client on Vercel
 
-Import the repository on Vercel. `vercel.json` builds only the client with `npx vite build`, serves `dist/client` over HTTPS, and forwards `/api/*` to the backend server. Set the `ORIGIN_SECRET` environment variable in the Vercel project. Vercel sends its value in the `x-origin-secret` header on every forwarded request.
+Import the repository on Vercel. `vercel.json` builds only the client with `npx vite build` and serves `dist/client` over HTTPS. Routing middleware in `proxy.ts` forwards `/api/*` to the backend server, streaming the response back unchanged, and lets every other path fall through to the static files and `index.html`. Set the `ORIGIN_SECRET` environment variable in the Vercel project. The middleware sends its value in the `x-origin-secret` header on every forwarded request and passes the visitor address in `x-real-ip`. Without `ORIGIN_SECRET` it answers `503`, and it answers `502` when the backend is unreachable.
 
 On the server, reject requests whose `x-origin-secret` header does not match, and pass the visitor address through. With nginx:
 

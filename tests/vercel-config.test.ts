@@ -7,15 +7,10 @@ const raw = readFileSync('vercel.json', 'utf8');
 const config = JSON.parse(raw);
 const routes: Array<Record<string, any>> = config.routes;
 
-test('API route targets the backend and sets the origin secret header from the environment', () => {
-  const api = routes.find((route) => route.src === '/api/(.*)');
-  assert.ok(api);
-  assert.match(api.dest, /^http:\/\/16\.178\.39\.156\/api\/\$1$/);
-  const transform = api.transforms.find((t: any) => t.target?.key === 'x-origin-secret');
-  assert.equal(transform.type, 'request.headers');
-  assert.equal(transform.op, 'set');
-  assert.equal(transform.args, '$ORIGIN_SECRET');
-  assert.deepEqual(transform.env, ['ORIGIN_SECRET']);
+test('API requests are handled by the routing middleware, not a route', () => {
+  assert.equal(routes.some((route) => String(route.src).startsWith('/api')), false);
+  assert.equal(routes.some((route) => String(route.dest ?? '').startsWith('http')), false);
+  assert.deepEqual(config.proxy, { entrypoint: 'proxy.ts' });
 });
 
 test('filesystem handle precedes the index.html fallback', () => {
@@ -41,7 +36,7 @@ test('build settings match the Vite client build', () => {
 
 test('vercel.json contains no secret value', () => {
   assert.doesNotMatch(raw, /secret"?\s*:\s*"(?!\$)/i);
-  assert.equal([...raw.matchAll(/\$[A-Z_]+/g)].every((m) => m[0] === '$ORIGIN_SECRET' || m[0] === '$1'), true);
+  assert.equal([...raw.matchAll(/\$[A-Z_]+/g)].length, 0);
 });
 
 test('client sources use relative API URLs only', () => {
