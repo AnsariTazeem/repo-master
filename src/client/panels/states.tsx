@@ -25,11 +25,29 @@ export function ProgressBar({ done, total, label }: { done: number; total: numbe
   );
 }
 
-export function Notice({ title, children, tone = 'warn' }: { title: string; children: ReactNode; tone?: 'warn' | 'info' }) {
+export function Notice({
+  title,
+  children,
+  items,
+  tone = 'warn',
+}: {
+  title: string;
+  children: ReactNode;
+  /** Bullets listed after the text. */
+  items?: readonly string[];
+  tone?: 'warn' | 'info';
+}) {
   return (
     <div className={`notice notice-${tone}`} role="status">
       <strong>{title}</strong>
       <p>{children}</p>
+      {items && items.length > 0 && (
+        <ul>
+          {items.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

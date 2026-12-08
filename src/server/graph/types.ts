@@ -1,4 +1,4 @@
-export const indexerVersion = 'ts-syntax-1';
+export const indexerVersion = 'ts-syntax-2';
 
 export type NodeKind = 'file' | 'function' | 'component' | 'class' | 'const';
 export type EdgeKind = 'imports' | 'calls' | 'renders' | 'reexports' | 'lazy-imports';

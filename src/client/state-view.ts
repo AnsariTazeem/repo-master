@@ -6,6 +6,28 @@ export type ImportView =
   | { kind: 'failed'; reason: string }
   | { kind: 'ready'; note?: string };
 
+/** Joins names as "A", "A and B" or "A, B and C". */
+const joinNames = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
+
+/** One line per coverage limit. Languages without symbol support share a single line, and repeated lines appear once. */
+export function coverageBullets(limits: readonly { kind: string; language?: string; detail: string }[]): string[] {
+  const languages: string[] = [];
+  const bullets: string[] = [];
+  let languageSlot = -1;
+  for (const limit of limits) {
+    if (limit.kind === 'unindexed-language' && limit.language && limit.language !== 'Unrecognized files') {
+      if (!languages.includes(limit.language)) languages.push(limit.language);
+      if (languageSlot < 0) languageSlot = bullets.push('') - 1;
+    } else if (!bullets.includes(limit.detail)) {
+      bullets.push(limit.detail);
+    }
+  }
+  if (languageSlot >= 0) {
+    bullets[languageSlot] = `Symbol traversal is unavailable for ${joinNames(languages)}; these changes stay file-level.`;
+  }
+  return bullets;
+}
+
 /** The ISO time a rate-limit message says the import will resume, if it names one. */
 export function rateLimitReset(reason?: string): string | undefined {
   const match = reason?.match(/after (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/);

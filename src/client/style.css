@@ -1232,6 +1232,11 @@ button.tree-block {
   background: var(--surface);
 }
 
+.notice ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 .notice p {
   margin: 0.25rem 0 0;
   overflow-wrap: anywhere;

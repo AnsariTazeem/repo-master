@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,7 +29,7 @@ function setup(files: Record<string, string | Buffer>) {
   };
 }
 
-test('tree level lists directories first with file counts and sizes', async (context) => {
+test('tree level lists directories first with file counts', async (context) => {
   const repo = setup({
     'README.md': '12345',
     'apps/a/one.ts': 'aa',
@@ -45,9 +46,9 @@ test('tree level lists directories first with file counts and sizes', async (con
     revision: repo.commit,
     path: '',
     entries: [
-      { name: 'apps', path: 'apps', kind: 'directory', fileCount: 3, size: 6 },
-      { name: 'packages', path: 'packages', kind: 'directory', fileCount: 1, size: 4 },
-      { name: 'README.md', path: 'README.md', kind: 'file', fileCount: 1, size: 5 },
+      { name: 'apps', path: 'apps', kind: 'directory', fileCount: 3 },
+      { name: 'packages', path: 'packages', kind: 'directory', fileCount: 1 },
+      { name: 'README.md', path: 'README.md', kind: 'file', fileCount: 1 },
     ],
     total: 3,
     omitted: 0,
@@ -95,4 +96,41 @@ test('tree level reports an unknown repository', async (context) => {
   context.after(repo.remove);
   const response = await repo.app.inject(`/api/repositories/acme/other/tree?revision=${repo.commit}`);
   strictEqual(response.statusCode, 404);
+});
+
+test('tree level works on a blobless clone that has no file contents', async (context) => {
+  const source = createRevision({ 'README.md': 'hello', 'src/a/one.ts': 'aa', 'src/a/deep/two.ts': 'bbb', 'src/b.ts': 'c' });
+  const gitRoot = mkdtempSync(join(tmpdir(), 'repo-master-blobless-'));
+  mkdirSync(join(gitRoot, 'acme'));
+  const clone = join(gitRoot, 'acme', 'widgets.git');
+  source.git('config', 'uploadpack.allowFilter', 'true');
+  source.git('config', 'uploadpack.allowAnySHA1InWant', 'true');
+  execFileSync('git', ['clone', '-q', '--bare', '--filter=blob:none', `file://${source.dir}`, clone], {
+    env: { ...process.env, GIT_CONFIG_COUNT: '0' },
+  });
+  const previous = process.env.GIT_NO_LAZY_FETCH;
+  process.env.GIT_NO_LAZY_FETCH = '1';
+  const app = createApp({ gitRoot, catalog: [{ owner: 'acme', name: 'widgets', defaultBranch: 'main', merges: [] }] });
+  context.after(async () => {
+    if (previous === undefined) delete process.env.GIT_NO_LAZY_FETCH;
+    else process.env.GIT_NO_LAZY_FETCH = previous;
+    await app.close();
+    source.remove();
+    rmSync(gitRoot, { recursive: true, force: true });
+  });
+
+  strictEqual(execFileSync('git', ['-C', clone, 'config', 'remote.origin.partialclonefilter'], { encoding: 'utf8' }).trim(), 'blob:none');
+  const query = (extra: string) => app.inject(`/api/repositories/acme/widgets/tree?revision=${source.commit}${extra}`);
+  const root = await query('');
+  strictEqual(root.statusCode, 200);
+  deepStrictEqual(root.json().entries.map((entry: { path: string; kind: string; fileCount: number }) => [entry.path, entry.kind, entry.fileCount]), [
+    ['src', 'directory', 3],
+    ['README.md', 'file', 1],
+  ]);
+  const nested = await query('&path=src');
+  strictEqual(nested.statusCode, 200);
+  deepStrictEqual(nested.json().entries.map((entry: { path: string; kind: string; fileCount: number }) => [entry.path, entry.kind, entry.fileCount]), [
+    ['src/a', 'directory', 2],
+    ['src/b.ts', 'file', 1],
+  ]);
 });

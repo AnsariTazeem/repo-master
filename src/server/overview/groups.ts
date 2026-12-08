@@ -103,10 +103,10 @@ const languageNames: Record<string, string> = {
   '.sh': 'Shell', '.sql': 'SQL', '.graphql': 'GraphQL', '.gql': 'GraphQL', '.proto': 'Protocol Buffers',
 };
 
-/** Language name for a source path. TypeScript is the language the symbol index reads. */
+/** Language name for a source path. The symbol index reads TypeScript and JavaScript. */
 export function sourceLanguage(path: string) {
-  if (isSourcePath(path)) return 'TypeScript';
   const extension = posix.extname(path).toLowerCase();
+  if (isSourcePath(path)) return languageNames[extension] ?? 'TypeScript';
   return languageNames[extension] ?? (extension ? extension.slice(1).toUpperCase() : 'Unrecognized');
 }
 
