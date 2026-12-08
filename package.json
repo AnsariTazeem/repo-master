@@ -11,6 +11,7 @@
     "dev:api": "node --watch src/server/main.ts",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/main.js",
+    "worker": "node dist/server/worker.js",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "verify": "npm run typecheck && npm test && npm run build",

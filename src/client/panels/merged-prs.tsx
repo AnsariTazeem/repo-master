@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { listMergePage, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { isPending, shortRevision } from '../format.ts';
+import { indexNote } from '../indexing.ts';
 import { mergeProgress } from '../state-view.ts';
 import { ProgressBar, Skeleton } from './states.tsx';
 import { mergeRowHeight, mergeRows, scrollTopForRow, visibleRange } from '../merge-list.ts';
@@ -224,6 +225,12 @@ export function MergedPrs({
                         <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
                           {' · '}
                           {mergeNotes[merge.status]}
+                        </span>
+                      )}
+                      {indexNote(merge.index) && (
+                        <span className={`merge-note merge-index-${merge.index?.status}`} title={merge.index?.reason}>
+                          {' · '}
+                          {indexNote(merge.index)}
                         </span>
                       )}
                     </span>

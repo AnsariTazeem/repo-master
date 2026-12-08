@@ -18,11 +18,11 @@ test('runs migrations once and seeds the default catalog without duplicates', (c
   const first = openStore(path);
   const snapshot = first.repositories();
   first.close();
-  strictEqual(schemaVersion(path), 4);
+  strictEqual(schemaVersion(path), 5);
 
   const second = openStore(path);
   context.after(() => second.close());
-  strictEqual(schemaVersion(path), 4);
+  strictEqual(schemaVersion(path), 5);
   deepStrictEqual(second.repositories(), snapshot);
   strictEqual(snapshot.length, defaultCatalog.length);
   strictEqual(snapshot[0].merges.length, defaultCatalog[0].merges.length);
@@ -66,4 +66,25 @@ test('serves the same API responses from the store and from an injected catalog'
   const merges = (await fromStore.inject('/api/repositories/RocketChat/Rocket.Chat/merges')).json();
   deepStrictEqual(Object.keys(merges.merges[0]), ['number', 'url', 'before', 'landed', 'basis', 'status']);
   strictEqual((await fromStore.inject('/api/repositories/nobody/none/merges')).statusCode, 404);
+});
+
+test('upgrades a database created before indexing jobs were added', async (context) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdirSync } = await import('node:fs');
+  const { dirname } = await import('node:path');
+  const { migrations } = await import('../src/server/store/store.ts');
+  const path = tempDatabase(context);
+  mkdirSync(dirname(path), { recursive: true });
+  const old = new DatabaseSync(path);
+  for (const sql of migrations.slice(0, 4)) old.exec(sql);
+  old.exec('PRAGMA user_version = 4');
+  old.close();
+
+  const store = openStore(path);
+  context.after(() => store.close());
+  strictEqual(schemaVersion(path), 5);
+  const check = new DatabaseSync(path);
+  const columns = (check.prepare('PRAGMA table_info(import_jobs)').all() as { name: string }[]).map((c) => c.name);
+  check.close();
+  for (const name of ['kind', 'merge_number', 'progress_done', 'mode']) strictEqual(columns.includes(name), true, name);
 });

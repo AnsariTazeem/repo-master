@@ -363,6 +363,11 @@ code {
   margin: 0.25rem 0 0;
 }
 
+.indexing progress {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
 .inventory {
   width: 100%;
   border-collapse: collapse;

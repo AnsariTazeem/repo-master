@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import {
+  type IndexingState,
   type OverviewReport,
   type OverviewResult,
 } from '../api.ts';
+import { IndexingNotice } from './indexing.tsx';
 import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-view.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
@@ -96,7 +98,7 @@ export function OverviewPanel({
   onOpenDiff,
   onSelectPath,
 }: {
-  overview?: Loadable<OverviewResult>;
+  overview?: Loadable<OverviewResult | IndexingState>;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
@@ -110,6 +112,7 @@ export function OverviewPanel({
       </div>
     );
   }
+  if (overview.value.state === 'indexing') return <IndexingNotice title="Indexing this merge" state={overview.value} />;
   if (overview.value.state === 'unavailable') {
     return (
       <div className="unavailable" role="status">

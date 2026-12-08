@@ -17,7 +17,22 @@ export interface MergeRecord {
   reason?: string;
   /** Explains a basis that is weaker than a proven landed range. */
   label?: string;
+  /** Background indexing of this merge; absent when no indexing job exists for it. */
+  index?: MergeIndex;
 }
+
+export const indexStatuses = ['inventory-ready', 'indexing', 'indexed', 'partial', 'failed'] as const;
+export type IndexStatus = (typeof indexStatuses)[number];
+
+export interface MergeIndex {
+  status: IndexStatus;
+  /** Why indexing failed or is incomplete. */
+  reason?: string;
+  progress?: { done: number; total: number };
+}
+
+/** True while a merge waits for or undergoes background indexing. */
+export const isIndexing = (merge: MergeRecord) => merge.index?.status === 'inventory-ready' || merge.index?.status === 'indexing';
 
 export const importStatuses = ['queued', 'importing', 'ready', 'partial', 'failed'] as const;
 export type ImportStatus = (typeof importStatuses)[number];

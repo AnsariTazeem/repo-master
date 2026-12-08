@@ -15,6 +15,8 @@ export interface ImporterOptions {
   leaseMs?: number;
   /** Delay before the first retry; it doubles with each attempt. */
   retryDelayMs?: number;
+  /** Called after an imported merge is queued for indexing. */
+  onIndexQueued?: () => void;
 }
 
 export interface Importer {
@@ -76,6 +78,7 @@ export function createImporter({
   now = Date.now,
   leaseMs = 120_000,
   retryDelayMs = 5_000,
+  onIndexQueued,
 }: ImporterOptions): Importer {
   const backoffAt = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
 
@@ -115,6 +118,7 @@ export function createImporter({
       try {
         const landing = await resolveLanding({ github, owner, name, gitPath, remote }, listed);
         store.saveMerge(repositoryId, { ...merge, mergedAt: listed.mergedAt, ...details(listed), ...landing });
+        if (store.enqueueIndex(repositoryId, number, now()).created) onIndexQueued?.();
       } catch (error) {
         if (error instanceof GithubError && error.status === 429) {
           const retryAfterMs = resetMs(error.resetAt) ?? backoffAt(job);

@@ -4,24 +4,30 @@ import { createApp } from './app.ts';
 import { createGithubClient } from './imports/github.ts';
 import { createImporter } from './imports/importer.ts';
 import { createImportService } from './imports/service.ts';
+import { createIndexWorker, workerCount } from './merges/index-worker.ts';
 import { defaultDatabasePath, openStore } from './store/store.ts';
 
 const clientRoot = resolve(import.meta.dirname, '../client');
 const store = openStore(resolve(process.env.REPO_MASTER_DATA ?? defaultDatabasePath));
 const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
 const github = createGithubClient();
-const importer = createImporter({ store, github, gitRoot });
+const workers = workerCount(process.env.REPO_MASTER_WORKERS);
+const indexWorker = workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: workers }) : undefined;
+const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
 const app = createApp({
   store,
   imports: createImportService({ store, github, importer }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
   graph: store.graph,
+  backgroundIndexing: true,
 });
 
 app.addHook('onClose', async () => {
   importer.stop();
+  indexWorker?.stop();
   await importer.idle();
+  await indexWorker?.idle();
   store.close();
 });
 
@@ -31,6 +37,7 @@ try {
     port: Number(process.env.PORT ?? 3001),
   });
   importer.start(5_000);
+  indexWorker?.start(2_000);
   process.stdout.write(`Repo Master listening at ${address}\n`);
 } catch (error) {
   console.error(error);

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { backoffDelay } from './indexing.ts';
 
 export interface Selection {
   repository?: string;
@@ -66,12 +67,16 @@ export function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | undefin
   return result?.key === key ? result.value : { state: 'loading' };
 }
 
-/** Like `useLoad`, but reloads every second while `poll` is set and keeps showing the last result meanwhile. */
+/**
+ * Like `useLoad`, but reloads every second while `poll` is set and keeps showing the last result meanwhile. While
+ * `keepPolling` accepts the last result it reloads with a growing delay instead; both stop on unmount.
+ */
 export function usePolled<T>(
   load: ((signal: AbortSignal) => Promise<T>) | undefined,
   key: string,
   poll: boolean,
   version = '',
+  keepPolling?: (value: T) => boolean,
 ): [Loadable<T> | undefined, () => void] {
   const [result, setResult] = useState<{ key: string; value: Loadable<T> }>();
   const [tick, setTick] = useState(0);
@@ -89,11 +94,20 @@ export function usePolled<T>(
     // `key` identifies the request; `load` is recreated on every render.
   }, [key, tick, version]);
 
+  const waits = useRef(0);
+  const waiting = result?.key === key && result.value.state === 'ready' && !!keepPolling?.(result.value.value);
   useEffect(() => {
-    if (!poll) return;
-    const timer = setTimeout(() => setTick((value) => value + 1), 1000);
+    if (!poll && !waiting) {
+      waits.current = 0;
+      return;
+    }
+    const delay = poll ? 1000 : backoffDelay(waits.current);
+    const timer = setTimeout(() => {
+      waits.current += 1;
+      setTick((value) => value + 1);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [poll, tick, result]);
+  }, [poll, waiting, tick, result]);
 
   const reload = () => setTick((value) => value + 1);
   if (!load) return [undefined, reload];

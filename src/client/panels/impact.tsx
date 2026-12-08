@@ -1,6 +1,7 @@
 import {
   readSource,
   type ImpactDependent,
+  type IndexingState,
   type ImpactFinding,
   type ImpactResult,
   type ImpactStep,
@@ -10,6 +11,7 @@ import { isSelectKey } from '../file-graph.ts';
 import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, sourceWindow, spanLabel, type ImpactSelection } from '../impact-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { plural } from '../format.ts';
+import { IndexingNotice } from './indexing.tsx';
 import { Notice, Skeleton } from './states.tsx';
 
 export interface ImpactPathSelection {
@@ -152,7 +154,7 @@ export function ImpactPanel({
   onExpand,
 }: {
   repository: RepositorySummary;
-  impact?: Loadable<ImpactResult>;
+  impact?: Loadable<ImpactResult | IndexingState>;
   selection?: ImpactSelection;
   resolved?: ImpactPathSelection;
   onSelect: (selection: ImpactSelection) => void;
@@ -169,6 +171,7 @@ export function ImpactPanel({
     );
   }
   const report = impact.value;
+  if (report.state === 'indexing') return <IndexingNotice title="Indexing this merge" state={report} />;
   if (report.state === 'unavailable') {
     return (
       <div className="unavailable" role="status">
