@@ -29,6 +29,7 @@ import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
 import { isRankerChoice, type RankOptions } from './retrieval/rank.ts';
 import { isMergeNumber, isQuestion, isRevision, parseRepositoryName, questionError, rankerError } from './retrieval/request.ts';
+import { createRateLimiter, type RateLimitSettings } from './rate-limit.ts';
 import { applySecurity, maxBodyBytes } from './security.ts';
 import { retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/retrieve.ts';
 
@@ -50,6 +51,8 @@ export interface AppOptions {
   patchLimit?: number;
   /** Settings for the hosted reranker, mainly a replacement `fetch` for tests. */
   rerank?: RankOptions;
+  /** Per-client request limits for a public deployment; without them requests are not limited. */
+  limits?: RateLimitSettings;
 }
 
 interface RepositoryParams {
@@ -67,9 +70,11 @@ export function createApp({
   backgroundIndexing,
   patchLimit,
   rerank,
+  limits,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
   applySecurity(app);
+  const limiter = createRateLimiter(limits);
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const chatLogs = createChatLogs();
   const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
@@ -96,7 +101,7 @@ export function createApp({
 
   app.get('/api/repositories', () => ({ repositories: listRepositories(source).map(summarize) }));
 
-  app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', async (request, reply) => {
+  app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) return reply.code(501).send({ error: 'Importing repositories is not enabled.' });
     try {
       const body = request.body && typeof request.body === 'object' ? request.body : {};
@@ -142,7 +147,7 @@ export function createApp({
     };
   });
 
-  app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', async (request, reply) => {
+  app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) return reply.code(501).send({ error: 'Importing repositories is not enabled' });
     try {
       return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
@@ -248,6 +253,7 @@ export function createApp({
 
   app.post<{ Body: { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown } | null }>(
     '/api/retrieve',
+    { preHandler: limiter.guard('chat') },
     async (request, reply) => {
       const body = request.body && typeof request.body === 'object' ? request.body : {};
       if (body.revision !== undefined) return retrieveAtRevision(body, reply);
@@ -361,7 +367,7 @@ export function createApp({
 
   app.post<{
     Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
-  }>('/api/chat', async (request, reply) => {
+  }>('/api/chat', { preHandler: limiter.guard('chat') }, async (request, reply) => {
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const { question, merge: mergeNumber, path, ranker = 'auto' } = body;
     const parsed = parseRepositoryName(body.repository);
