@@ -21,6 +21,7 @@
   --added-text: #4ade80;
   --ripple-text: #fbbf24;
   --deleted-text: #9ca3af;
+  --badge-text: #000;
   --line-add: color-mix(in srgb, var(--added) 18%, transparent);
   --line-remove: color-mix(in srgb, var(--changed) 20%, transparent);
   --header-height: 44px;
@@ -48,9 +49,10 @@
   --ring: oklch(0.556 0 0);
   --link: #1d4ed8;
   --changed-text: #b91c1c;
-  --added-text: #15803d;
+  --added-text: #166534;
   --ripple-text: #b45309;
   --deleted-text: #4b5563;
+  --badge-text: #000;
 }
 
 /* Base */
@@ -1404,10 +1406,14 @@ textarea:hover {
 }
 
 .graph-file .graph-badge {
-  fill: var(--background);
+  fill: var(--badge-text);
   font-family: var(--font-sans);
   font-size: 10px;
   font-weight: 700;
+}
+
+.graph-file.status-D .graph-badge {
+  fill: #fff;
 }
 
 .graph-file text:not(.graph-badge) {
