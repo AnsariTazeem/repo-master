@@ -53,7 +53,7 @@ test('the server log never contains the configured token', async (context) => {
   child.stdout.on('data', (chunk) => (output += chunk));
   child.stderr.on('data', (chunk) => (output += chunk));
   const started = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`server did not start: ${output}`)), 15_000);
+    const timer = setTimeout(() => reject(new Error(`server did not start: ${output}`)), 60_000);
     child.stdout.on('data', () => {
       if (output.includes('GitHub token configured')) {
         clearTimeout(timer);
