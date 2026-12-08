@@ -1,3 +1,5 @@
+import { createRateBudget, type RateBudget, type RateBudgetStatus } from './rate-budget.ts';
+
 const sha = /^[a-f0-9]{40}$/;
 
 export class GithubError extends Error {
@@ -63,6 +65,8 @@ export interface GithubClient {
   pull(owner: string, name: string, number: number): Promise<PullDetail>;
   commit(owner: string, name: string, revision: string): Promise<CommitInfo>;
   pullCommits(owner: string, name: string, number: number): Promise<CommitInfo[]>;
+  /** Whether a token is configured and what the last responses reported about the rate limit. */
+  status?(): { authenticated: boolean } & RateBudgetStatus;
 }
 
 export interface GithubClientOptions {
@@ -71,6 +75,8 @@ export interface GithubClientOptions {
   token?: string;
   baseUrl?: string;
   timeoutMs?: number;
+  /** Budget shared by every request; a private one is used when omitted. */
+  budget?: RateBudget;
 }
 
 const bad = () => new GithubError('GitHub returned an unexpected response.', 502, false);
@@ -104,6 +110,7 @@ export function createGithubClient({
   token = process.env.GITHUB_TOKEN,
   baseUrl = 'https://api.github.com',
   timeoutMs = 15_000,
+  budget = createRateBudget(),
 }: GithubClientOptions = {}): GithubClient {
   async function get(path: string): Promise<unknown> {
     const headers: Record<string, string> = {
@@ -112,12 +119,17 @@ export function createGithubClient({
       'user-agent': 'repo-master',
     };
     if (token) headers.authorization = `Bearer ${token}`;
+    const waitUntil = budget.acquire();
+    if (waitUntil !== undefined) throw new GithubError('The GitHub API rate limit was reached.', 429, true, waitUntil);
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
     } catch {
       throw new GithubError('GitHub could not be reached.', 503, true);
+    } finally {
+      budget.release();
     }
+    budget.record(response.headers);
     if (response.ok) {
       try {
         return await response.json();
@@ -140,6 +152,8 @@ export function createGithubClient({
   const repo = (owner: string, name: string) => `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 
   return {
+    status: () => ({ authenticated: !!token, ...budget.status() }),
+
     async repository(owner, name) {
       const body = object(await get(repo(owner, name)));
       if (body.private === true) throw new GithubError('Not found on GitHub. The repository must be public.', 404, false);
