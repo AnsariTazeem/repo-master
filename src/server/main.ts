@@ -2,11 +2,9 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
-import { createGithubClient, tokenNotice } from './imports/github.ts';
-import { createImporter } from './imports/importer.ts';
-import { createImportService } from './imports/service.ts';
-import { createIndexWorker } from './merges/index-worker.ts';
-import { openStore } from './store/store.ts';
+import { createGithubClient, tokenNotice } from './repositories/index.ts';
+import { createImportService, createImporter, createIndexWorker } from './jobs/index.ts';
+import { openStore } from './store/index.ts';
 
 const config = loadConfig();
 const clientRoot = resolve(import.meta.dirname, '../client');

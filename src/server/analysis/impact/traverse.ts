@@ -1,5 +1,4 @@
-import type { GraphStore, SnapshotKey } from '../graph/graph-store.ts';
-import type { EdgeKind, GraphEdge, GraphNode } from '../graph/types.ts';
+import type { EdgeKind, GraphEdge, GraphNode, GraphStore, SnapshotKey } from '../../indexing/index.ts';
 
 /** Relations followed from a dependency back to the code that depends on it. */
 export const impactEdgeKinds: EdgeKind[] = ['calls', 'renders', 'references', 'imports'];

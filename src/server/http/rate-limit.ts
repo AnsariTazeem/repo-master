@@ -18,7 +18,7 @@ const messages: Record<LimitKind, string> = {
   chat: 'Too many questions from your address.',
 };
 
-export { parseLimit, parseTrustProxy } from './config/index.ts';
+export { parseLimit, parseTrustProxy } from '../config/index.ts';
 
 /** The client address: the last entry of the trusted proxy header when configured, else the socket address. */
 export function clientAddress(request: Pick<FastifyRequest, 'headers' | 'ip'>, trustProxy?: string): string {

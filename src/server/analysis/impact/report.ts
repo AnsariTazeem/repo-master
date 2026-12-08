@@ -1,15 +1,8 @@
 import { posix } from 'node:path';
-import { readFilePatch } from '../git/file-patch.ts';
-import { inspectLandedChanges, type ChangedPath } from '../git/landed-changes.ts';
-import { fileNodeId } from '../graph/parse-file.ts';
-import type { GraphStore, SnapshotKey, SnapshotRecord } from '../graph/graph-store.ts';
-import { indexRevision } from '../graph/index-revision.ts';
-import { adapterConfigured } from '../graph/languages/index.ts';
-import { isSourcePath } from '../graph/revision-files.ts';
-import type { GraphEdge, GraphNode, SourceSpan } from '../graph/types.ts';
-import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
-import { localGitPath } from '../merges/inventory.ts';
-import { prepareMergeBlobs, skipDetail } from '../merges/merge-blobs.ts';
+import { localGitPath, prepareMergeBlobs, readFilePatch, skipDetail } from '../../merges/index.ts';
+import { type ChangedPath, inspectLandedChanges } from '../../git/index.ts';
+import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileNodeId, indexRevision, isSourcePath } from '../../indexing/index.ts';
+import { type MergeRecord, type RepositoryRecord, repositoryId } from '../../repositories/index.ts';
 import { mapHunksToSymbols, type HunkRef } from './changed-symbols.ts';
 import {
   impactDefaults,

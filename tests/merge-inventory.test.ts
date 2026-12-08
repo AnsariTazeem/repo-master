@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import type { RepositoryRecord } from '../src/server/merges/catalog.ts';
+import type { RepositoryRecord } from '../src/server/repositories/catalog.ts';
 
 const missing = 'f'.repeat(40);
 

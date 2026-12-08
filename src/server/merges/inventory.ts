@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { inspectLandedChanges, type ChangedPath } from '../git/landed-changes.ts';
-import { repositoryId, type MergeRecord, type RepositoryRecord } from './catalog.ts';
+import { type ChangedPath, inspectLandedChanges } from '../git/index.ts';
+import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
 
 export interface PinnedComparison {
   before: string;

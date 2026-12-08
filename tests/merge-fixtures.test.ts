@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog, repositoryId } from '../src/server/merges/catalog.ts';
+import { defaultCatalog, repositoryId } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath, type MergeInventory } from '../src/server/merges/inventory.ts';
 
 const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');

@@ -1,6 +1,5 @@
-import { fetchCommits, firstParentChain } from '../git/fetch.ts';
-import { inspectLandedChanges } from '../git/landed-changes.ts';
-import type { MergeBasis } from '../merges/catalog.ts';
+import { fetchCommits, firstParentChain, inspectLandedChanges } from '../git/index.ts';
+import type { MergeBasis } from './catalog.ts';
 import type { GithubClient, MergedPull, PullDetail } from './github.ts';
 
 /** A failure while importing one merged pull request. */

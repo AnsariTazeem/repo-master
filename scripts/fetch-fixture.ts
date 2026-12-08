@@ -2,7 +2,7 @@
 // catalog repository into local Git data, so both the inventory and source reading work.
 // REPO_MASTER_FETCH_BASE optionally replaces https://github.com/ as the remote prefix.
 import { loadConfig } from '../src/server/config/index.ts';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
+import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { fetchPinnedRevisions } from '../src/server/merges/fetch.ts';
 
 const { gitRoot, fetchBase } = loadConfig();

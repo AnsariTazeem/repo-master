@@ -1,6 +1,5 @@
-import { inspectLandedChanges, type ChangedPath } from './landed-changes.ts';
-import { runGit } from './run-git.ts';
-import { prepareMergeBlobs, skipDetail, skippedFile } from '../merges/merge-blobs.ts';
+import { type ChangedPath, inspectLandedChanges, runGit } from '../git/index.ts';
+import { prepareMergeBlobs, skipDetail, skippedFile } from './merge-blobs.ts';
 
 export interface PatchLine {
   kind: 'context' | 'add' | 'remove';

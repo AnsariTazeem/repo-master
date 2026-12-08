@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { GithubClient } from '../src/server/imports/github.ts';
-import { RequestError } from '../src/server/imports/repository-url.ts';
+import type { GithubClient } from '../src/server/repositories/github.ts';
+import { RequestError } from '../src/server/repositories/repository-url.ts';
 import { createApp } from '../src/server/app.ts';
-import { buildGraph } from '../src/server/graph/build-graph.ts';
-import { createImportService } from '../src/server/imports/service.ts';
-import { findRepository } from '../src/server/merges/catalog.ts';
+import { buildGraph } from '../src/server/indexing/build-graph.ts';
+import { createImportService } from '../src/server/jobs/import-service.ts';
+import { findRepository } from '../src/server/repositories/catalog.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 function setup(context: { after(fn: () => void): void }, maxGitBytes: number) {

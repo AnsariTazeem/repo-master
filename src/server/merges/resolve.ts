@@ -1,4 +1,4 @@
-import { repositoryId, type MergeRecord, type RepositoryRecord } from './catalog.ts';
+import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
 import { localGitPath } from './inventory.ts';
 
 export { localGitPath };

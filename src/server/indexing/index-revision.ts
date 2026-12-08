@@ -1,8 +1,6 @@
 import { performance } from 'node:perf_hooks';
-import { fetchBlobs, type BlobFetchReport } from '../git/blob-fetch.ts';
-import { runGit } from '../git/run-git.ts';
-import { inspectLandedChanges } from '../git/landed-changes.ts';
-import { defaultCatalog, type RepositoryRecord } from '../merges/catalog.ts';
+import { type BlobFetchReport, fetchBlobs, inspectLandedChanges, runGit } from '../git/index.ts';
+import { type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
 import { buildGraph } from './build-graph.ts';
 import { loadAdapters } from './languages/index.ts';
 import type { GraphStore, PublishInput, SnapshotRecord } from './graph-store.ts';

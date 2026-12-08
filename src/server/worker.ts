@@ -1,7 +1,7 @@
 // Runs the merge indexing worker as its own process, next to a server started with REPO_MASTER_WORKERS=0.
 import { loadConfig } from './config/index.ts';
-import { createIndexWorker } from './merges/index-worker.ts';
-import { openStore } from './store/store.ts';
+import { createIndexWorker } from './jobs/index.ts';
+import { openStore } from './store/index.ts';
 
 const config = loadConfig();
 const store = openStore(config.databasePath);

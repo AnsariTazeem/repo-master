@@ -1,10 +1,9 @@
 // Prepares the reference merge data: pinned revisions in local Git data and one indexed snapshot per landed merge.
 // Running it again changes nothing once the data is in place.
 import { existsSync } from 'node:fs';
-import { runGitSync } from '../git/run-git.ts';
-import { indexRevision } from '../graph/index-revision.ts';
-import type { GraphStore } from '../graph/graph-store.ts';
-import { repositoryId, type RepositoryRecord } from './catalog.ts';
+import { runGitSync } from '../git/index.ts';
+import { type GraphStore, indexRevision } from '../indexing/index.ts';
+import { type RepositoryRecord, repositoryId } from '../repositories/index.ts';
 import { localRepositoryPath } from './inventory.ts';
 
 export interface PrepareOptions {

@@ -22,7 +22,7 @@ test('a revision pool caps each excerpt at the shared excerpt limit', async (con
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { execFileSync } = await import('node:child_process');
-  const { indexRevision } = await import('../src/server/graph/index-revision.ts');
+  const { indexRevision } = await import('../src/server/indexing/index-revision.ts');
   const { poolLimits } = await import('../src/server/retrieval/evidence.ts');
   const dir = mkdtempSync(join(tmpdir(), 'repo-master-pool-'));
   context.after(() => rmSync(dir, { recursive: true, force: true }));

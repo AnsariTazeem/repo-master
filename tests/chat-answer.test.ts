@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { answerQuestion } from '../src/server/chat/answer.ts';
 import { readSourceRange } from '../src/server/git/source-range.ts';
-import { buildImpactReport } from '../src/server/impact/report.ts';
+import { buildImpactReport } from '../src/server/analysis/impact/report.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 const util = 'export function loadRoom() {\n  return 1;\n}\n\nexport function other() {\n  return 2;\n}\n';

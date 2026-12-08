@@ -1,7 +1,7 @@
 import { deepStrictEqual, rejects, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { createGithubClient, GithubError } from '../src/server/imports/github.ts';
-import { createRateBudget } from '../src/server/imports/rate-budget.ts';
+import { createGithubClient, GithubError } from '../src/server/repositories/github.ts';
+import { createRateBudget } from '../src/server/repositories/rate-budget.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
 
 const repo = { name: 'widgets', private: false, default_branch: 'main', owner: { login: 'acme' } };

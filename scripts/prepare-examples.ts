@@ -1,6 +1,6 @@
 // Fetches the pinned revisions and indexes the reference merges. Safe to run again.
 import { loadConfig } from '../src/server/config/index.ts';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
+import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { fetchPinnedRevisions } from '../src/server/merges/fetch.ts';
 import { prepareExamples } from '../src/server/merges/prepare.ts';
 import { openStore } from '../src/server/store/store.ts';

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { RepositoryRecord } from '../src/server/merges/catalog.ts';
+import type { RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { remoteUrl } from '../src/server/merges/fetch.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 

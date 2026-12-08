@@ -1,38 +1,14 @@
 import fastifyStatic from '@fastify/static';
 import fastify, { type FastifyReply } from 'fastify';
-import {
-  defaultCatalog,
-  findMerge,
-  isIndexing,
-  type MergeRecord,
-  useRepository,
-  listRepositories,
-  repositoryId,
-  type CatalogSource,
-  type RepositoryRecord,
-} from './merges/catalog.ts';
-import type { GithubClient } from './imports/github.ts';
-import type { ImportService } from './imports/service.ts';
-import { RequestError } from './imports/repository-url.ts';
-import { readFilePatch } from './git/file-patch.ts';
-import { readTreeLevel } from './git/tree.ts';
-import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
-import { isPaged, pageMerges, PageError, type PageQuery } from './merges/page.ts';
-import { readMergeInventory } from './merges/inventory.ts';
-import { prepareMergeBlobs } from './merges/merge-blobs.ts';
-import { isUsable, localGitPath, resolveMerge, unavailableMerge } from './merges/resolve.ts';
-import { indexingState, indexStatusBody } from './merges/index-status.ts';
-import type { GraphStore } from './graph/graph-store.ts';
-import { buildImpactReport } from './impact/report.ts';
-import { buildOverviewReport } from './overview/report.ts';
-import { impactDefaults } from './impact/traverse.ts';
-import { answerQuestion } from './chat/answer.ts';
-import { createChatLogs } from './chat/log.ts';
-import { isRankerChoice, type RankOptions } from './retrieval/rank.ts';
-import { isMergeNumber, isQuestion, isRevision, parseRepositoryName, questionError, rankerError } from './retrieval/request.ts';
-import { createRateLimiter, type RateLimitSettings } from './rate-limit.ts';
-import { applySecurity, maxBodyBytes } from './security.ts';
-import { retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/retrieve.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, RequestError, defaultCatalog, findMerge, isIndexing, listRepositories, repositoryId, useRepository } from './repositories/index.ts';
+import type { ImportService } from './jobs/index.ts';
+import { PageError, type PageQuery, indexStatusBody, indexingState, isPaged, isUsable, localGitPath, pageMerges, prepareMergeBlobs, readFilePatch, readMergeInventory, resolveMerge, unavailableMerge } from './merges/index.ts';
+import { isTreePath, maxSourceLines, parseRange, readSourceRange, readTreeLevel } from './git/index.ts';
+import type { GraphStore } from './indexing/index.ts';
+import { buildImpactReport, buildOverviewReport, impactDefaults } from './analysis/index.ts';
+import { answerQuestion, createChatLogs } from './chat/index.ts';
+import { type RankOptions, isMergeNumber, isQuestion, isRankerChoice, isRevision, parseRepositoryName, questionError, rankerError, retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/index.ts';
+import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes } from './http/index.ts';
 
 export interface AppOptions {
   clientRoot?: string;

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { createGithubClient, tokenNotice } from '../src/server/imports/github.ts';
+import { createGithubClient, tokenNotice } from '../src/server/repositories/github.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
 
 const secret = 'ghp_health_secret_456';

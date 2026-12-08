@@ -1,4 +1,4 @@
-import { runGit } from '../git/run-git.ts';
+import { runGit } from '../git/index.ts';
 
 type GitRunner = typeof runGit;
 

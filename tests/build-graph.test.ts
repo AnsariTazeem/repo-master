@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildGraph, type InputFile } from '../src/server/graph/build-graph.ts';
+import { buildGraph, type InputFile } from '../src/server/indexing/build-graph.ts';
 
 const sources: Record<string, string> = {
   'app/Route.tsx': `import { lazy } from 'react';

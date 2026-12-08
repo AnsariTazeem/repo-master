@@ -1,5 +1,5 @@
-import type { PatchHunk } from '../git/file-patch.ts';
-import type { GraphNode } from '../graph/types.ts';
+import type { PatchHunk } from '../../merges/index.ts';
+import type { GraphNode } from '../../indexing/index.ts';
 
 /** Identifies one hunk of the landed patch. */
 export interface HunkRef {

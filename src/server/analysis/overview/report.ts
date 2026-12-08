@@ -1,9 +1,7 @@
-import type { ChangedPath } from '../git/landed-changes.ts';
-import { isSourcePath } from '../graph/revision-files.ts';
-import type { GraphStore } from '../graph/graph-store.ts';
-import type { GraphNode } from '../graph/types.ts';
-import type { MergeRecord, RepositoryRecord } from '../merges/catalog.ts';
-import { readMergeInventory } from '../merges/inventory.ts';
+import type { ChangedPath } from '../../git/index.ts';
+import { type GraphNode, type GraphStore, isSourcePath } from '../../indexing/index.ts';
+import type { MergeRecord, RepositoryRecord } from '../../repositories/index.ts';
+import { readMergeInventory } from '../../merges/index.ts';
 import { buildImpactReport } from '../impact/report.ts';
 import { coverageStatement, groupFiles, sourceLanguage, type CoverageStatement, type FileGroup, type UnanalyzedSource } from './groups.ts';
 

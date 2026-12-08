@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createRevision } from './git-fixture.ts';
-import { listRevisionFiles, readRevisionBlobs, selectScope } from '../src/server/graph/revision-files.ts';
+import { listRevisionFiles, readRevisionBlobs, selectScope } from '../src/server/indexing/revision-files.ts';
 
 test('reads files from the commit and not from the working tree', async (context) => {
   const revision = createRevision({ 'src/a.ts': 'export const a = 1;\n', 'src/blob.bin': Buffer.from([0xff, 0xfe, 0x00]) });

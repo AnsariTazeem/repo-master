@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { PublishInput } from '../src/server/graph/graph-store.ts';
-import { findRepository, type RepositoryRecord } from '../src/server/merges/catalog.ts';
+import type { PublishInput } from '../src/server/indexing/graph-store.ts';
+import { findRepository, type RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 const seed: RepositoryRecord[] = [

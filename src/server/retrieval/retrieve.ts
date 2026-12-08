@@ -1,6 +1,6 @@
-import type { GraphStore } from '../graph/graph-store.ts';
-import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
-import { defaultUnavailableReason, isUsable } from '../merges/resolve.ts';
+import type { GraphStore } from '../indexing/index.ts';
+import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { defaultUnavailableReason, isUsable } from '../merges/index.ts';
 import { buildEvidencePool, buildRevisionPool, type EvidenceItem, type PoolNote } from './evidence.ts';
 import { maxCandidates } from './baseline.ts';
 import { rank, type RankerChoice, type RankerReport, type RankOptions } from './rank.ts';

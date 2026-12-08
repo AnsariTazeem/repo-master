@@ -1,12 +1,9 @@
 // Background indexing: claims queued merge jobs, fetches the files a merge needs, indexes both of its revisions and
 // publishes the snapshots with the job's completion in one transaction.
-import { inspectLandedChanges } from '../git/landed-changes.ts';
-import { buildRevisionSnapshot } from '../graph/index-revision.ts';
-import type { PublishInput, SnapshotRecord } from '../graph/graph-store.ts';
-import { isSourcePath } from '../graph/revision-files.ts';
-import type { IndexJob, Store } from '../store/store.ts';
-import { localRepositoryPath } from './inventory.ts';
-import { prepareMergeBlobs } from './merge-blobs.ts';
+import { inspectLandedChanges } from '../git/index.ts';
+import { type PublishInput, type SnapshotRecord, buildRevisionSnapshot, isSourcePath } from '../indexing/index.ts';
+import type { IndexJob, Store } from '../store/index.ts';
+import { localRepositoryPath, prepareMergeBlobs } from '../merges/index.ts';
 
 export interface IndexWorkerOptions {
   store: Store;

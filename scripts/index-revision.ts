@@ -1,7 +1,7 @@
 // Indexes TypeScript sources of one commit into the local snapshot database.
 // Extra arguments after the commit are the changed paths that define the scope; by default they come from Git.
 import { loadConfig } from '../src/server/config/index.ts';
-import { indexRevision } from '../src/server/graph/index-revision.ts';
+import { indexRevision } from '../src/server/indexing/index-revision.ts';
 import { commitPattern } from '../src/server/git/run-git.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 import { openStore } from '../src/server/store/store.ts';

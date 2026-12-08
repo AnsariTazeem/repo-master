@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import type { EdgeKind, GraphEdge, GraphNode } from '../src/server/graph/types.ts';
-import { snapshotImpactGraph, traverseDependents, type ImpactGraph } from '../src/server/impact/traverse.ts';
+import type { EdgeKind, GraphEdge, GraphNode } from '../src/server/indexing/types.ts';
+import { snapshotImpactGraph, traverseDependents, type ImpactGraph } from '../src/server/analysis/impact/traverse.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 const span = (line: number) => ({ startLine: line, startColumn: 1, endLine: line, endColumn: 9, startOffset: line, endOffset: line + 8 });

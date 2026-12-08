@@ -1,8 +1,8 @@
 import { deepStrictEqual, strictEqual, throws } from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildGraph } from '../src/server/graph/build-graph.ts';
-import type { PublishInput } from '../src/server/graph/graph-store.ts';
-import { indexerVersion, type CoverageSummary } from '../src/server/graph/types.ts';
+import { buildGraph } from '../src/server/indexing/build-graph.ts';
+import type { PublishInput } from '../src/server/indexing/graph-store.ts';
+import { indexerVersion, type CoverageSummary } from '../src/server/indexing/types.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 const files = [

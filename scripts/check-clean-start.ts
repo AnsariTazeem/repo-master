@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { inheritedEnvironment } from '../src/server/config/index.ts';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
+import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dataDir = mkdtempSync(join(tmpdir(), 'repo-master-clean-start-'));

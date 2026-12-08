@@ -1,9 +1,8 @@
-import { readFilePatch } from '../git/file-patch.ts';
-import { readSourceRange } from '../git/source-range.ts';
-import type { GraphNode } from '../graph/types.ts';
-import type { GraphStore } from '../graph/graph-store.ts';
-import type { ImpactResult } from '../impact/report.ts';
-import { buildRevisionPool, poolLimits } from '../retrieval/evidence.ts';
+import { readFilePatch } from '../merges/index.ts';
+import { readSourceRange } from '../git/index.ts';
+import type { GraphNode, GraphStore } from '../indexing/index.ts';
+import type { ImpactResult } from '../analysis/index.ts';
+import { buildRevisionPool, poolLimits } from '../retrieval/index.ts';
 
 /** Longest span, in lines, quoted for one piece of evidence. */
 export const maxSpanLines = poolLimits.excerptLines;

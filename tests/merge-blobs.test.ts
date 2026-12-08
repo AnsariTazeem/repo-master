@@ -1,9 +1,9 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { readFilePatch } from '../src/server/git/file-patch.ts';
+import { readFilePatch } from '../src/server/merges/file-patch.ts';
 import { readSourceRange } from '../src/server/git/source-range.ts';
-import { indexRevision } from '../src/server/graph/index-revision.ts';
-import { readRevisionBlobs } from '../src/server/graph/revision-files.ts';
+import { indexRevision } from '../src/server/indexing/index-revision.ts';
+import { readRevisionBlobs } from '../src/server/indexing/revision-files.ts';
 import { clearPreparedMerges, mergeFiles, prepareMergeBlobs } from '../src/server/merges/merge-blobs.ts';
 import { findTestReferences, clearTestReferenceCache } from '../src/server/retrieval/test-references.ts';
 import { isTestPath } from '../src/server/retrieval/evidence.ts';

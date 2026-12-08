@@ -2,7 +2,7 @@ import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { indexRevision, readChangedPaths } from '../src/server/graph/index-revision.ts';
+import { indexRevision, readChangedPaths } from '../src/server/indexing/index-revision.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { createRevision } from './git-fixture.ts';
 

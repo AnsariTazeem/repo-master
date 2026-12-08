@@ -1,0 +1,7 @@
+// Public entry of the repositories module.
+export { defaultCatalog, findMerge, findRepository, isIndexing, listRepositories, repositoryId, useRepository } from './catalog.ts';
+export type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from './catalog.ts';
+export { GithubError, createGithubClient, tokenNotice } from './github.ts';
+export type { GithubClient } from './github.ts';
+export { ImportFailure, resolveLanding } from './landing.ts';
+export { RequestError, parseBranch, parseRepositoryUrl } from './repository-url.ts';

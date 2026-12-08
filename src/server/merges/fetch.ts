@@ -1,8 +1,8 @@
 // Fetches only the commits pinned in a merge catalog (depth 1, with their blobs) into local bare
 // repositories, so both the inventory and source reading work.
 import { existsSync, mkdirSync } from 'node:fs';
-import { repositoryId, type RepositoryRecord } from './catalog.ts';
-import { runGitSync } from '../git/run-git.ts';
+import { type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { runGitSync } from '../git/index.ts';
 import { localRepositoryPath } from './inventory.ts';
 
 export const defaultFetchBase = 'https://github.com/';

@@ -1,12 +1,10 @@
 import { rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { directoryBytes } from '../git/disk-usage.ts';
-import { localRepositoryPath } from '../merges/inventory.ts';
-import { findRepository, repositoryId } from '../merges/catalog.ts';
-import type { Store } from '../store/store.ts';
-import { GithubError, type GithubClient } from './github.ts';
+import { directoryBytes } from '../git/index.ts';
+import { localRepositoryPath } from '../merges/index.ts';
+import { type GithubClient, GithubError, RequestError, findRepository, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
+import type { Store } from '../store/index.ts';
 import type { Importer } from './importer.ts';
-import { parseBranch, parseRepositoryUrl, RequestError } from './repository-url.ts';
 
 export interface ImportService {
   /** Validates the request, resolves the repository on GitHub, queues the import and returns promptly. */

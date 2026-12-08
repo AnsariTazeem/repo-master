@@ -3,17 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { defaultDatabasePath } from '../config/index.ts';
-import { createGraphStore, graphMigration, type GraphStore, type PublishInput } from '../graph/graph-store.ts';
-import {
-  defaultCatalog,
-  type CatalogSource,
-  type ImportStatus,
-  type IndexStatus,
-  type MergeBasis,
-  type MergeIndex,
-  type MergeRecord,
-  type RepositoryRecord,
-} from '../merges/catalog.ts';
+import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
+import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
 

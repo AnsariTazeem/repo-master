@@ -1,9 +1,7 @@
-import { prepareRepository } from '../git/fetch.ts';
-import { localRepositoryPath } from '../merges/inventory.ts';
-import type { ImportStatus } from '../merges/catalog.ts';
-import type { ImportCursor, ImportJob, Store } from '../store/store.ts';
-import { GithubError, type GithubClient } from './github.ts';
-import { ImportFailure, resolveLanding } from './landing.ts';
+import { prepareRepository } from '../git/index.ts';
+import { localRepositoryPath } from '../merges/index.ts';
+import { type GithubClient, GithubError, ImportFailure, type ImportStatus, resolveLanding } from '../repositories/index.ts';
+import type { ImportCursor, ImportJob, Store } from '../store/index.ts';
 
 export interface ImporterOptions {
   store: Store;

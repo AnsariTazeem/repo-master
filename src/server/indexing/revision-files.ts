@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { inheritedEnvironment } from '../config/index.ts';
-import { missingBlobIds, treeBlobs } from '../git/blob-fetch.ts';
-import { commitPattern, requireCommit, runGit } from '../git/run-git.ts';
+import { commitPattern, missingBlobIds, requireCommit, runGit, treeBlobs } from '../git/index.ts';
 import { adapterConfigured } from './languages/index.ts';
 
 export const defaultFileBudget = 600;

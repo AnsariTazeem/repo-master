@@ -1,14 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readFilePatch } from '../git/file-patch.ts';
-import { inspectLandedChanges, type ChangedPath } from '../git/landed-changes.ts';
-import { runGit, commitPattern } from '../git/run-git.ts';
-import { readSourceRange } from '../git/source-range.ts';
-import type { GraphStore, SnapshotKey } from '../graph/graph-store.ts';
-import type { GraphNode } from '../graph/types.ts';
-import { isSourcePath } from '../graph/revision-files.ts';
-import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
-import { localGitPath } from '../merges/inventory.ts';
-import { buildImpactReport } from '../impact/report.ts';
+import { localGitPath, readFilePatch } from '../merges/index.ts';
+import { type ChangedPath, commitPattern, inspectLandedChanges, readSourceRange, runGit } from '../git/index.ts';
+import { type GraphNode, type GraphStore, type SnapshotKey, isSourcePath } from '../indexing/index.ts';
+import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { buildImpactReport } from '../analysis/index.ts';
 import { baselineOrder, maxCandidates, terms } from './baseline.ts';
 import { findTestReferences } from './test-references.ts';
 

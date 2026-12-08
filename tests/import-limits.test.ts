@@ -1,8 +1,8 @@
 import { rejects, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import type { GithubClient } from '../src/server/imports/github.ts';
-import { createImportService, parseAllowedOwners, type ImportLimits } from '../src/server/imports/service.ts';
-import { RequestError } from '../src/server/imports/repository-url.ts';
+import type { GithubClient } from '../src/server/repositories/github.ts';
+import { createImportService, parseAllowedOwners, type ImportLimits } from '../src/server/jobs/import-service.ts';
+import { RequestError } from '../src/server/repositories/repository-url.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 function setup(context: { after(fn: () => void): void }, limits: ImportLimits) {

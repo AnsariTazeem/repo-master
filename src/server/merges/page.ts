@@ -1,4 +1,4 @@
-import type { MergeRecord } from './catalog.ts';
+import type { MergeRecord } from '../repositories/index.ts';
 
 export const defaultPageSize = 30;
 export const maxPageSize = 100;

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadConfig } from '../src/server/config/index.ts';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
+import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { maxCandidates } from '../src/server/retrieval/baseline.ts';
 import type { LabeledQuestionResult, LabeledReport } from '../src/server/retrieval/compare.ts';
 import { scoreQuestion, type RetrievalFixture } from '../src/server/retrieval/fixture-eval.ts';

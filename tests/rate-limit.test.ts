@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { parseLimit, parseTrustProxy, type RateLimitSettings } from '../src/server/rate-limit.ts';
+import { parseLimit, parseTrustProxy, type RateLimitSettings } from '../src/server/http/rate-limit.ts';
 
 function setup(context: { after(fn: () => void): void }, limits: RateLimitSettings) {
   const clock = { time: 1_000_000 };

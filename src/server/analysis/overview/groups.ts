@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { isSourcePath } from '../graph/revision-files.ts';
+import { isSourcePath } from '../../indexing/index.ts';
 
 export const groupIds = ['source', 'tests', 'docs', 'config', 'changesets', 'generated', 'other'] as const;
 export type GroupId = (typeof groupIds)[number];

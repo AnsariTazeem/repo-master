@@ -1,6 +1,6 @@
-import { buildGraph } from '../../src/server/graph/build-graph.ts';
-import { loadAdapters } from '../../src/server/graph/languages/index.ts';
-import type { GraphFacts, GraphNode } from '../../src/server/graph/types.ts';
+import { buildGraph } from '../../src/server/indexing/build-graph.ts';
+import { loadAdapters } from '../../src/server/indexing/languages/index.ts';
+import type { GraphFacts, GraphNode } from '../../src/server/indexing/types.ts';
 
 /** Indexes in-memory files, loading the grammars they need first. */
 export async function graphOf(files: Record<string, string>, extraPaths: string[] = []): Promise<GraphFacts> {
