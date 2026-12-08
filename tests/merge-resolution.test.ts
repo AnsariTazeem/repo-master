@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { MergeRecord, RepositoryRecord } from '../src/server/merges/catalog.ts';
+import type { MergeRecord, RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { createApp } from '../src/server/app.ts';
 import { isUsable, localGitPath, resolveMerge } from '../src/server/merges/resolve.ts';
 

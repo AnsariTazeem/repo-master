@@ -1,9 +1,7 @@
-import { readSourceRange } from '../git/source-range.ts';
-import type { GraphStore } from '../graph/graph-store.ts';
-import type { ImpactResult } from '../impact/report.ts';
-import { indexRevision } from '../graph/index-revision.ts';
-import { baselineOrder, maxCandidates } from '../retrieval/baseline.ts';
-import { rank, type RankerChoice, type RankerReport, type RankOptions } from '../retrieval/rank.ts';
+import { readSourceRange } from '../git/index.ts';
+import { type GraphStore, indexRevision } from '../indexing/index.ts';
+import type { ImpactResult } from '../analysis/index.ts';
+import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank } from '../retrieval/index.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
 
 const maxGroups = 6;

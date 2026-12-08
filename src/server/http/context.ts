@@ -1,0 +1,31 @@
+import type { ImportService } from '../jobs/index.ts';
+import type { GraphStore } from '../indexing/index.ts';
+import type { RankOptions } from '../retrieval/index.ts';
+import type { createChatLogs } from '../chat/index.ts';
+import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
+import type { createRateLimiter } from './rate-limit.ts';
+
+/** What every route needs: the services behind it and the settings it was started with. */
+export interface RouteContext {
+  source: CatalogSource;
+  gitRoot?: string;
+  imports?: ImportService;
+  github?: Pick<GithubClient, 'status'>;
+  graph?: GraphStore;
+  backgroundIndexing?: boolean;
+  patchLimit?: number;
+  rerank?: RankOptions;
+  limiter: ReturnType<typeof createRateLimiter>;
+  chatLogs: ReturnType<typeof createChatLogs>;
+  /** Finds a repository by owner and name. */
+  find: (owner: string, name: string) => RepositoryRecord | undefined;
+  /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
+  awaitingIndex: (repository: RepositoryRecord, merge: MergeRecord) => object | undefined;
+}
+
+export interface RepositoryParams {
+  owner: string;
+  name: string;
+}
+
+export type MergeParams = RepositoryParams & { number: string };

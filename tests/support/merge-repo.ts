@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { TestContext } from 'node:test';
-import type { RepositoryRecord } from '../../src/server/merges/catalog.ts';
+import type { RepositoryRecord } from '../../src/server/repositories/catalog.ts';
 
 /** A throwaway repository at `<root>/acme/app.git` with one commit per file set. */
 export function createMergeRepo(context: TestContext, ...revisions: Array<Record<string, string>>) {

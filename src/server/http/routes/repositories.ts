@@ -1,0 +1,66 @@
+import type { FastifyInstance } from 'fastify';
+import { AppError } from '../../errors.ts';
+import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
+import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
+import type { RepositoryParams, RouteContext } from '../context.ts';
+
+const summarize = (repository: RepositoryRecord) => ({
+  id: repositoryId(repository),
+  owner: repository.owner,
+  name: repository.name,
+  defaultBranch: repository.defaultBranch,
+  status: !repository.status || repository.status === 'active' ? 'ready' : repository.status,
+  ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
+});
+
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find }: RouteContext) {
+  app.get('/api/health', () => {
+    const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
+    return {
+      status: 'ok',
+      github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
+    };
+  });
+
+  app.get('/api/repositories', () => ({ repositories: listRepositories(source).map(summarize) }));
+
+  app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', { preHandler: limiter.guard('import') }, async (request, reply) => {
+    if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled.');
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    return reply.code(202).send({ repository: await imports.submit(body) });
+  });
+
+  app.get<{ Params: RepositoryParams; Querystring: PageQuery }>('/api/repositories/:owner/:name/merges', (request) => {
+    const repository = find(request.params.owner, request.params.name);
+    if (!repository) throw new AppError('not-found', 'Unknown repository');
+
+    // Without paging parameters the whole list is returned, oldest number first.
+    const paged = isPaged(request.query);
+    const page = paged ? pageMerges(repository.merges, request.query) : { merges: repository.merges, nextCursor: null };
+    return {
+      repository: repositoryId(repository),
+      defaultBranch: repository.defaultBranch,
+      status: summarize(repository).status,
+      merges: page.merges.map(({ number, url, before, landed, basis, mergedAt, title, author, status, reason, label, index }) => ({
+        number,
+        url,
+        before,
+        landed,
+        ...(basis ? { basis } : {}),
+        ...(paged && mergedAt ? { mergedAt } : {}),
+        ...(paged && title ? { title } : {}),
+        ...(paged && author ? { author } : {}),
+        status: status ?? 'ready',
+        ...(reason ? { reason } : {}),
+        ...(label ? { label } : {}),
+        ...(index ? { index } : {}),
+      })),
+      ...(paged ? { nextCursor: page.nextCursor, olderAvailable: repository.olderAvailable === true } : {}),
+    };
+  });
+
+  app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', { preHandler: limiter.guard('import') }, async (request, reply) => {
+    if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled');
+    return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
+  });
+}

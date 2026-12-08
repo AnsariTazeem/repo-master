@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { createIndexWorker } from '../src/server/merges/index-worker.ts';
+import { createIndexWorker } from '../src/server/jobs/index-worker.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { createMergeRepo } from './support/merge-repo.ts';
 

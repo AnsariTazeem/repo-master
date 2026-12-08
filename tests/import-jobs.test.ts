@@ -1,6 +1,6 @@
 import { deepStrictEqual, notStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { findRepository } from '../src/server/merges/catalog.ts';
+import { findRepository } from '../src/server/repositories/catalog.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 const request = { owner: 'acme', name: 'widgets', defaultBranch: 'main' };

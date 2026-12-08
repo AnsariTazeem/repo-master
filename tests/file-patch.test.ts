@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { parseHunks } from '../src/server/git/file-patch.ts';
-import { defaultCatalog, type RepositoryRecord } from '../src/server/merges/catalog.ts';
+import { parseHunks } from '../src/server/merges/file-patch.ts';
+import { defaultCatalog, type RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 
 const numbered = (count: number, edits: Record<number, string> = {}) =>

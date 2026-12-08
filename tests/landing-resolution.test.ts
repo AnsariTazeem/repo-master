@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { inspectLandedChanges } from '../src/server/git/landed-changes.ts';
 import { prepareRepository } from '../src/server/git/fetch.ts';
-import { createGithubClient, type PullDetail } from '../src/server/imports/github.ts';
-import { ImportFailure, resolveLanding, submittedPatchLabel } from '../src/server/imports/landing.ts';
+import { createGithubClient, type PullDetail } from '../src/server/repositories/github.ts';
+import { ImportFailure, resolveLanding, submittedPatchLabel } from '../src/server/repositories/landing.ts';
 import { createLandingRemote } from './support/landing-fixture.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
 

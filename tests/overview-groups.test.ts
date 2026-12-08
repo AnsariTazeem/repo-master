@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyPath, coverageStatement, groupFiles, sourceLanguage, type GroupId } from '../src/server/overview/groups.ts';
+import { classifyPath, coverageStatement, groupFiles, sourceLanguage, type GroupId } from '../src/server/analysis/overview/groups.ts';
 
 const expectations: Array<[GroupId, string[]]> = [
   ['source', ['apps/meteor/client/views/room/hooks/useOpenRoom.ts', 'pkg/cmd/main.go', 'lib/tool.py', 'web/app.css']],

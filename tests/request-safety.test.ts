@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { maxBodyBytes } from '../src/server/security.ts';
+import { maxBodyBytes } from '../src/server/http/security.ts';
 
 const app = (context: { after(fn: () => void): void }) => {
   const created = createApp({ catalog: [] });

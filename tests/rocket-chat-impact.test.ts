@@ -3,7 +3,7 @@ import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import type { ImpactReport } from '../src/server/impact/report.ts';
+import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');

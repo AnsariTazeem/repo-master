@@ -1,7 +1,7 @@
 import { deepStrictEqual, rejects, strictEqual, throws } from 'node:assert/strict';
 import { test } from 'node:test';
-import { createGithubClient, GithubError } from '../src/server/imports/github.ts';
-import { parseBranch, parseRepositoryUrl, RequestError } from '../src/server/imports/repository-url.ts';
+import { createGithubClient, GithubError } from '../src/server/repositories/github.ts';
+import { parseBranch, parseRepositoryUrl, RequestError } from '../src/server/repositories/repository-url.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
 
 const a = 'a'.repeat(40);

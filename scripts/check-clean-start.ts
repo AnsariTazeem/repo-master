@@ -5,11 +5,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
+import { inheritedEnvironment } from '../src/server/config/index.ts';
+import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dataDir = mkdtempSync(join(tmpdir(), 'repo-master-clean-start-'));
-const env = { ...process.env, REPO_MASTER_DATA: join(dataDir, 'repo-master.db'), HOST: '127.0.0.1' };
+const env = { ...inheritedEnvironment(), REPO_MASTER_DATA: join(dataDir, 'repo-master.db'), HOST: '127.0.0.1' };
 
 const freePort = () =>
   new Promise<number>((resolvePort, reject) => {

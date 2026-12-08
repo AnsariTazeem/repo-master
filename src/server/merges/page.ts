@@ -1,4 +1,5 @@
-import type { MergeRecord } from './catalog.ts';
+import { AppError } from '../errors.ts';
+import type { MergeRecord } from '../repositories/index.ts';
 
 export const defaultPageSize = 30;
 export const maxPageSize = 100;
@@ -17,7 +18,11 @@ export interface MergePage {
   nextCursor: string | null;
 }
 
-export class PageError extends Error {}
+export class PageError extends AppError {
+  constructor(message: string) {
+    super('invalid', message);
+  }
+}
 
 /** True when the request asks for a bounded, searchable page rather than the full list. */
 export const isPaged = ({ cursor, limit, q }: PageQuery) => cursor !== undefined || limit !== undefined || q !== undefined;

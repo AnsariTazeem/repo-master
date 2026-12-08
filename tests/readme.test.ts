@@ -24,12 +24,12 @@ test('every configuration variable is read in src or scripts', () => {
   ok(rows.length > 0);
   for (const row of rows) {
     const name = row.match(/^\| `([A-Z_]+)`/)?.[1] ?? '';
-    ok(code.includes(`process.env.${name}`), `variable ${name} is not read`);
+    ok(new RegExp(`\\benv\\.${name}\\b`).test(code), `variable ${name} is not read`);
   }
 });
 
 test('every listed route exists in the server', () => {
-  const app = readFileSync('src/server/app.ts', 'utf8');
+  const app = sourceFiles('src/server/http/routes').map((file) => readFileSync(file, 'utf8')).join('\n');
   const routes = [...section('API').matchAll(/^- `(GET|POST) (\/[^`]+)`/gm)];
   ok(routes.length > 0);
   for (const [, method, path] of routes) {

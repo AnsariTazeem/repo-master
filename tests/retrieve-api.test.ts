@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp, type AppOptions } from '../src/server/app.ts';
-import { indexRevision } from '../src/server/graph/index-revision.ts';
+import { indexRevision } from '../src/server/indexing/index-revision.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 const secret = 'test-secret-value';

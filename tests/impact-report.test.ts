@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import type { ImpactReport } from '../src/server/impact/report.ts';
+import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 /** A throwaway repository at `<root>/acme/app.git` with two commits. */

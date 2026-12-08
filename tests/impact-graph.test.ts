@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactStep } from '../src/server/impact/report.ts';
+import type { ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactStep } from '../src/server/analysis/impact/report.ts';
 import { layoutImpactPath, resolveImpactSelection, sourceWindow, spanLabel } from '../src/client/impact-graph.ts';
 
 const ref = (name: string): ImpactNodeRef => ({ id: `symbol:${name}.ts#${name}`, name, kind: 'function', path: `${name}.ts`, language: 'typescript' });

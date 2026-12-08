@@ -2,8 +2,8 @@
 import { ok, strictEqual } from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { indexRevision } from '../src/server/graph/index-revision.ts';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
+import { indexRevision } from '../src/server/indexing/index-revision.ts';
+import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 import { openStore } from '../src/server/store/store.ts';
 

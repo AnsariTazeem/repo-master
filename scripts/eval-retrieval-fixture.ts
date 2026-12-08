@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { loadConfig } from '../src/server/config/index.ts';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog } from '../src/server/merges/catalog.ts';
+import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { maxCandidates } from '../src/server/retrieval/baseline.ts';
 import type { LabeledQuestionResult, LabeledReport } from '../src/server/retrieval/compare.ts';
 import { scoreQuestion, type RetrievalFixture } from '../src/server/retrieval/fixture-eval.ts';
@@ -24,7 +25,7 @@ export interface FixtureEvalOptions {
  * ranker reads the same candidate pool: the first `maxCandidates` baseline results of each question.
  */
 export async function evaluateFixture(options: FixtureEvalOptions): Promise<LabeledReport> {
-  const gitRoot = resolve(options.gitRoot ?? process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+  const gitRoot = resolve(options.gitRoot ?? loadConfig().gitRoot);
   const fixture = JSON.parse(readFileSync(resolve(options.fixturePath ?? 'tests/fixtures/retrieval-questions.json'), 'utf8')) as RetrievalFixture;
   const store = openStore(':memory:', defaultCatalog);
   const app = createApp({ gitRoot, store, graph: store.graph, rerank: options.rerank });

@@ -1,8 +1,7 @@
 // Decides which file contents a merge needs and fetches only those: the changed files on both sides, then the
 // source files of the index scope of each side. Repeated requests for the same merge share one fetch.
-import { fetchBlobs, fetchLimits, type BlobFetchReport, type FetchLimits, type SkippedBlob, type WantedBlob } from '../git/blob-fetch.ts';
-import { inspectLandedChanges } from '../git/landed-changes.ts';
-import { defaultFileBudget, isSourcePath, listRevisionFiles, selectScope } from '../graph/revision-files.ts';
+import { type BlobFetchReport, type FetchLimits, type SkippedBlob, type WantedBlob, fetchBlobs, fetchLimits, inspectLandedChanges } from '../git/index.ts';
+import { defaultFileBudget, isSourcePath, listRevisionFiles, selectScope } from '../indexing/index.ts';
 
 export interface MergeRevisions {
   before: string;

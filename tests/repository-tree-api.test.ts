@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { maxTreeEntries } from '../src/server/git/tree.ts';
-import type { RepositoryRecord } from '../src/server/merges/catalog.ts';
+import type { RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { createRevision } from './git-fixture.ts';
 
 function setup(files: Record<string, string | Buffer>) {

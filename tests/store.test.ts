@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog, findMerge, listMerges, listRepositories, type RepositoryRecord } from '../src/server/merges/catalog.ts';
+import { defaultCatalog, findMerge, listMerges, listRepositories, type RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { migrations, openStore, schemaVersion } from '../src/server/store/store.ts';
 
 const tempDatabase = (context: { after(fn: () => void): void }) => {

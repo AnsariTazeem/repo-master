@@ -1,6 +1,7 @@
 // Fetches the contents of named files at pinned commits, one blob ID at a time, within byte and file limits.
 // Repositories hold pinned commits without file contents, and every other Git call has lazy fetching disabled,
 // so this is the only place file contents are transferred. Nothing from the repository is ever executed.
+import { defaultFetchLimits, loadConfig } from '../config/index.ts';
 import { commitPattern, runGit } from './run-git.ts';
 
 export interface FetchLimits {
@@ -10,24 +11,14 @@ export interface FetchLimits {
   maxFiles: number;
 }
 
-export const defaultFetchLimits: FetchLimits = { maxBytes: 64 * 1024 * 1024, maxFiles: 4000 };
+export { defaultFetchLimits };
 
 const largestBatch = 200;
 const pathsPerListing = 500;
 const fetchTimeout = 180_000;
 
-const positiveInteger = (value: string | undefined, fallback: number) => {
-  const text = value?.trim() ?? '';
-  return /^[1-9]\d{0,15}$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : fallback;
-};
-
-/** Limits from `REPO_MASTER_FETCH_BYTES` and `REPO_MASTER_FETCH_FILES`, or the defaults. */
-export function fetchLimits(): FetchLimits {
-  return {
-    maxBytes: positiveInteger(process.env.REPO_MASTER_FETCH_BYTES, defaultFetchLimits.maxBytes),
-    maxFiles: positiveInteger(process.env.REPO_MASTER_FETCH_FILES, defaultFetchLimits.maxFiles),
-  };
-}
+/** Limits from the configuration, read when called so a changed environment applies. */
+export const fetchLimits = (): FetchLimits => loadConfig().fetch;
 
 export interface WantedBlob {
   commit: string;

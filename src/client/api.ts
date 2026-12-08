@@ -1,11 +1,11 @@
-import type { MergeRecord } from '../server/merges/catalog.ts';
-import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
-import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/impact/report.ts';
+import type { MergeRecord } from '../server/repositories/catalog.ts';
+import type { FilePatch, PatchHunk, PatchLine } from '../server/merges/file-patch.ts';
+import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/analysis/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
 import { failureMessage, RequestFailure } from './limits.ts';
 import { isIndexingState, type IndexingState } from './indexing.ts';
 import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
-import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/overview/report.ts';
+import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/analysis/overview/report.ts';
 
 export type { ImpactReport, ImpactResult, ImpactFinding, ImpactDependent, ImpactStep, ImpactNodeRef, CoverageLimit };
 import type { ChatAnswer, Citation } from '../server/chat/answer.ts';

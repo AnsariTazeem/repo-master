@@ -1,8 +1,8 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseHunks } from '../src/server/git/file-patch.ts';
-import { mapHunksToSymbols } from '../src/server/impact/changed-symbols.ts';
-import type { GraphNode } from '../src/server/graph/types.ts';
+import { parseHunks } from '../src/server/merges/file-patch.ts';
+import { mapHunksToSymbols } from '../src/server/analysis/impact/changed-symbols.ts';
+import type { GraphNode } from '../src/server/indexing/types.ts';
 
 const symbol = (name: string, startLine: number, endLine: number): GraphNode => ({
   id: `symbol:a.ts#${name}`,

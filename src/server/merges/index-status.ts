@@ -1,4 +1,4 @@
-import { repositoryId, type IndexStatus, type MergeIndex, type MergeRecord, type RepositoryRecord } from './catalog.ts';
+import { type IndexStatus, type MergeIndex, type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
 
 export interface IndexStatusBody {
   repository: string;

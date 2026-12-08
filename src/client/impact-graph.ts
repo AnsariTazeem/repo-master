@@ -1,4 +1,4 @@
-import type { ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactStep } from '../server/impact/report.ts';
+import type { ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactStep } from '../server/analysis/impact/report.ts';
 
 export const impactGraphLayout = { rowHeight: 68, padding: 16, labelX: 34, characterWidth: 7.4 } as const;
 

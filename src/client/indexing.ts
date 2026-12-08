@@ -1,5 +1,5 @@
 import type { IndexingState } from '../server/merges/index-status.ts';
-import type { MergeRecord } from '../server/merges/catalog.ts';
+import type { MergeRecord } from '../server/repositories/catalog.ts';
 
 export type { IndexingState };
 
