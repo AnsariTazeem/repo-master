@@ -174,6 +174,7 @@ function Workspace() {
             inventory={inventory}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
+            onSelectRepositoryPath={selectFromExplorer}
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
             onSelectEdge={(edge) => impactSelection && chooseImpact({ ...impactSelection, edge })}
           />

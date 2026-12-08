@@ -1020,3 +1020,101 @@ code {
   font-size: 0.75rem;
   color: var(--text-muted);
 }
+
+.repository-map .breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+  font-family: ui-monospace, monospace;
+}
+
+.breadcrumb li:not(:last-child)::after {
+  content: '/';
+  margin-left: 0.25rem;
+  color: var(--text-muted);
+}
+
+.breadcrumb button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0 0.125rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tree-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-block-item {
+  display: flex;
+  flex-basis: 8rem;
+  min-width: 0;
+}
+
+.tree-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  width: 100%;
+  min-height: 3.5rem;
+  padding: 0.5rem 0.625rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+button.tree-block {
+  cursor: pointer;
+}
+
+.tree-block.has-changes {
+  border-color: var(--text);
+}
+
+.tree-block.is-selected {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.tree-static {
+  color: var(--text-muted);
+}
+
+.tree-name {
+  font-family: ui-monospace, monospace;
+}
+
+.tree-meta,
+.tree-omitted {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.tree-marker {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.breadcrumb button:focus-visible,
+.tree-block:focus-visible,
+.explorer-toggle:focus-visible,
+.explorer-mode button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
