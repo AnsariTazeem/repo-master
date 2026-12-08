@@ -179,6 +179,11 @@ export function MergedPrs({
   return (
     <div className="merged-prs">
       {pending && rows.length > 0 && <ProgressBar {...indexing} label="Indexing merged PRs" />}
+      {pending && waitingForGithub(repository.failureReason) && (
+        <p role="status" className="merge-waiting">
+          {waitingForGithub(repository.failureReason)}. Merged PRs resume importing automatically.
+        </p>
+      )}
       <label className="filter" htmlFor={filterId}>
         Search merged PRs
       </label>
