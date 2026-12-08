@@ -2,6 +2,7 @@ import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   canSend,
+  coverageBullets,
   formatResetTime,
   importView,
   mergeProgress,
@@ -74,4 +75,27 @@ test('allows sending only with a repository, text and no send in flight', () => 
   strictEqual(canSend(true, '   ', false), false);
   strictEqual(canSend(true, 'hi', true), false);
   strictEqual(canSend(false, 'hi', false), false);
+});
+
+test('coverage bullets group unsupported languages once and never join sentences with a stray semicolon', () => {
+  const limits = [
+    { kind: 'unindexed-language', language: 'Rust', detail: 'Symbol traversal is unavailable for Rust; these changes stay file-level.' },
+    { kind: 'out-of-scope', detail: 'Changed files outside the indexed scope stay file-level.' },
+    { kind: 'unindexed-language', language: 'Markdown', detail: 'Symbol traversal is unavailable for Markdown; these changes stay file-level.' },
+    { kind: 'unindexed-language', language: 'Rust', detail: 'Symbol traversal is unavailable for Rust; these changes stay file-level.' },
+    { kind: 'out-of-scope', detail: 'Changed files outside the indexed scope stay file-level.' },
+  ];
+  const bullets = coverageBullets(limits);
+  deepStrictEqual(bullets, [
+    'Symbol traversal is unavailable for Rust and Markdown; these changes stay file-level.',
+    'Changed files outside the indexed scope stay file-level.',
+  ]);
+  strictEqual(bullets.join(' ').includes('.;'), false);
+  strictEqual(coverageBullets(limits.filter((limit) => limit.language)).length, 1);
+  deepStrictEqual(coverageBullets([{ kind: 'unindexed-language', language: 'Go', detail: 'x' }, { kind: 'unindexed-language', language: 'Rust', detail: 'x' }, { kind: 'unindexed-language', language: 'Zig', detail: 'x' }]), [
+    'Symbol traversal is unavailable for Go, Rust and Zig; these changes stay file-level.',
+  ]);
+  deepStrictEqual(coverageBullets([{ kind: 'unindexed-language', language: 'Unrecognized files', detail: 'Symbol traversal is unavailable for files without a recognized language; these changes stay file-level.' }]), [
+    'Symbol traversal is unavailable for files without a recognized language; these changes stay file-level.',
+  ]);
 });

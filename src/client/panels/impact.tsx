@@ -11,6 +11,7 @@ import { isSelectKey } from '../file-graph.ts';
 import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, sourceWindow, spanLabel, type ImpactSelection } from '../impact-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { plural } from '../format.ts';
+import { coverageBullets } from '../state-view.ts';
 import { IndexingNotice } from './indexing.tsx';
 import { Notice, Skeleton } from './states.tsx';
 
@@ -185,8 +186,8 @@ export function ImpactPanel({
   return (
     <div className="impact">
       {report.coverage.limits.length > 0 && (
-        <Notice title="Partial coverage">
-          Not covered: {report.coverage.limits.map((limit) => limit.detail).join('; ')}
+        <Notice title="Partial coverage" items={coverageBullets(report.coverage.limits)}>
+          Not covered:
         </Notice>
       )}
       <p className="impact-summary">
