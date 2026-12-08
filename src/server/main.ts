@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { parseLimit, parseTrustProxy } from './rate-limit.ts';
-import { createGithubClient } from './imports/github.ts';
+import { createGithubClient, tokenNotice } from './imports/github.ts';
 import { createImporter } from './imports/importer.ts';
 import { createImportService, parseAllowedOwners } from './imports/service.ts';
 import { createIndexWorker, workerCount } from './merges/index-worker.ts';
@@ -17,6 +17,7 @@ const indexWorker = workers > 0 ? createIndexWorker({ store, gitRoot, concurrenc
 const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
 const app = createApp({
   store,
+  github,
   imports: createImportService({
     store,
     github,
@@ -55,6 +56,7 @@ try {
   importer.start(5_000);
   indexWorker?.start(2_000);
   process.stdout.write(`Repo Master listening at ${address}\n`);
+  process.stdout.write(`${tokenNotice(!!github.status?.().authenticated)}\n`);
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

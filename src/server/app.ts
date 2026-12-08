@@ -11,6 +11,7 @@ import {
   type CatalogSource,
   type RepositoryRecord,
 } from './merges/catalog.ts';
+import type { GithubClient } from './imports/github.ts';
 import type { ImportService } from './imports/service.ts';
 import { RequestError } from './imports/repository-url.ts';
 import { readFilePatch } from './git/file-patch.ts';
@@ -43,6 +44,8 @@ export interface AppOptions {
   store?: CatalogSource;
   /** Accepts repository imports; without it importing is disabled. */
   imports?: ImportService;
+  /** GitHub client whose token and rate limit status `/api/health` reports. */
+  github?: Pick<GithubClient, 'status'>;
   /** Revision-pinned graph snapshots used for impact analysis; without it changes stay file-level. */
   graph?: GraphStore;
   /** Merges that a background worker indexes answer `indexing` instead of indexing inside the request. */
@@ -66,6 +69,7 @@ export function createApp({
   catalog = defaultCatalog,
   store,
   imports,
+  github,
   graph,
   backgroundIndexing,
   patchLimit,
@@ -88,7 +92,13 @@ export function createApp({
     return undefined;
   };
 
-  app.get('/api/health', () => ({ status: 'ok' }));
+  app.get('/api/health', () => {
+    const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
+    return {
+      status: 'ok',
+      github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
+    };
+  });
 
   const summarize = (repository: RepositoryRecord) => ({
     id: repositoryId(repository),

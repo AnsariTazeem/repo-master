@@ -231,3 +231,9 @@ export function createGithubClient({
     },
   };
 }
+
+/** The startup line saying whether a token is configured; it never contains the token. */
+export const tokenNotice = (authenticated: boolean) =>
+  authenticated
+    ? 'GitHub token configured: up to 5,000 API calls per hour.'
+    : 'No GitHub token configured: GitHub allows 60 API calls per hour. Set GITHUB_TOKEN for 5,000.';
