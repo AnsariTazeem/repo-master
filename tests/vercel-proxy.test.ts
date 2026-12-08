@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import proxy, { BACKEND_ORIGIN } from '../proxy.ts';
+import proxy from '../proxy.ts';
+
+const BACKEND_ORIGIN = 'https://backend.test';
 
 const realFetch = globalThis.fetch;
 const realSecret = process.env.ORIGIN_SECRET;
+const realOrigin = process.env.BACKEND_ORIGIN;
 let calls: Array<{ url: string; init: any }> = [];
 let reply: () => Response | Promise<Response>;
 
 beforeEach(() => {
   calls = [];
   process.env.ORIGIN_SECRET = 'test-value';
+  process.env.BACKEND_ORIGIN = BACKEND_ORIGIN;
   reply = () => new Response('{"ok":true}', { status: 201, headers: { 'content-type': 'application/json' } });
   globalThis.fetch = (async (url: any, init: any) => {
     calls.push({ url: String(url), init });
@@ -21,6 +25,8 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   if (realSecret === undefined) delete process.env.ORIGIN_SECRET;
   else process.env.ORIGIN_SECRET = realSecret;
+  if (realOrigin === undefined) delete process.env.BACKEND_ORIGIN;
+  else process.env.BACKEND_ORIGIN = realOrigin;
 });
 
 test('forwards /api requests with the same path and query', async () => {
@@ -90,4 +96,61 @@ test('non-api paths continue without fetching', async () => {
     assert.equal(response.headers.get('x-middleware-next'), '1');
   }
   assert.equal(calls.length, 0);
+});
+
+test('missing or invalid BACKEND_ORIGIN returns 503 without calling fetch', async () => {
+  const bad = [undefined, '', 'backend.test', 'ftp://backend.test', 'https://backend.test/', 'https://backend.test/base', 'https://backend.test?x=1'];
+  for (const value of bad) {
+    if (value === undefined) delete process.env.BACKEND_ORIGIN;
+    else process.env.BACKEND_ORIGIN = value;
+    const response = (await proxy(new Request('https://site.example/api/health'))) as Response;
+    assert.equal(response.status, 503, String(value));
+    assert.ok(JSON.parse(await response.text()).error);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('accepts an http origin', async () => {
+  process.env.BACKEND_ORIGIN = 'http://backend.test:8080';
+  await proxy(new Request('https://site.example/api/health'));
+  assert.equal(calls[0].url, 'http://backend.test:8080/api/health');
+});
+
+test('asks the backend for an identity-encoded body', async () => {
+  await proxy(new Request('https://site.example/api/health', { headers: { 'accept-encoding': 'gzip, br' } }));
+  assert.equal(calls[0].init.headers.get('accept-encoding'), 'identity');
+});
+
+test('removes encoding, length and hop-by-hop headers from the response', async () => {
+  reply = () =>
+    new Response('{"ok":true}', {
+      status: 200,
+      headers: {
+        'content-type': 'application/json',
+        'content-encoding': 'gzip',
+        'content-length': '99',
+        connection: 'keep-alive',
+        'keep-alive': 'timeout=5',
+        'transfer-encoding': 'chunked',
+        upgrade: 'h2c',
+        'x-kept': 'yes',
+      },
+    });
+  const response = (await proxy(new Request('https://site.example/api/health'))) as Response;
+  for (const name of ['content-encoding', 'content-length', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade']) {
+    assert.equal(response.headers.get(name), null, name);
+  }
+  assert.equal(response.headers.get('x-kept'), 'yes');
+  assert.equal(await response.text(), '{"ok":true}');
+});
+
+test('bounds the forwarded call and returns 504 on timeout', async () => {
+  await proxy(new Request('https://site.example/api/health'));
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
+  reply = () => {
+    throw new DOMException('The operation timed out', 'TimeoutError');
+  };
+  const response = (await proxy(new Request('https://site.example/api/health'))) as Response;
+  assert.equal(response.status, 504);
+  assert.ok(JSON.parse(await response.text()).error);
 });
