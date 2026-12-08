@@ -409,7 +409,7 @@ function seedCatalog(db: DatabaseSync, catalog: RepositoryRecord[]) {
   );
   const findId = db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ?');
   const insertMerge = db.prepare(
-    'INSERT OR IGNORE INTO merges (repository_id, number, url, before, landed, basis, merged_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO merges (repository_id, number, url, before, landed, basis, merged_at, title, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -417,7 +417,7 @@ function seedCatalog(db: DatabaseSync, catalog: RepositoryRecord[]) {
       insertRepository.run(repository.owner, repository.name, repository.defaultBranch, repository.status ?? 'active');
       const id = findId.get(repository.owner, repository.name)?.id as number;
       for (const merge of repository.merges) {
-        insertMerge.run(id, merge.number, merge.url, merge.before, merge.landed, merge.basis ?? 'merge-commit', merge.mergedAt ?? null);
+        insertMerge.run(id, merge.number, merge.url, merge.before, merge.landed, merge.basis ?? 'merge-commit', merge.mergedAt ?? null, merge.title ?? null, merge.author ?? null);
       }
     }
     db.exec('COMMIT');

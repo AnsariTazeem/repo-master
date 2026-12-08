@@ -132,6 +132,7 @@ test('searches by number, title and author text', async (context) => {
   await importer.drain();
   deepStrictEqual(numbers(await list('?q=4')), [4]);
   deepStrictEqual(numbers(await list('?q=%233')), [3]);
+  deepStrictEqual(numbers(await list('?q=%2310')), []);
   deepStrictEqual(numbers(await list('?q=BILLING')), [5, 3, 1]);
   deepStrictEqual(numbers(await list('?q=grace&limit=2')), [6, 4]);
   strictEqual((await list('?q=grace&limit=2')).nextCursor !== null, true);

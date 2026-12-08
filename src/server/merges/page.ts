@@ -45,9 +45,11 @@ function parseLimit(value: unknown) {
   return Math.min(Number(value), maxPageSize);
 }
 
-/** Matches PR number text, title or author text, or the start of a pinned revision. */
+/** Matches PR number text (`#123` matches that number exactly), title or author text, or the start of a pinned revision. */
 export function matchesSearch(merge: MergeRecord, text: string) {
-  const needle = text.trim().toLowerCase().replace(/^#/, '');
+  const trimmed = text.trim().toLowerCase();
+  if (/^#\d+$/.test(trimmed)) return merge.number === Number(trimmed.slice(1));
+  const needle = trimmed.replace(/^#/, '');
   if (!needle) return true;
   return (
     String(merge.number).includes(needle) ||
