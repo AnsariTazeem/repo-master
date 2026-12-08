@@ -51,7 +51,7 @@ export function createImportService({
       if (!victim) {
         throw new RequestError(
           `This server has used its ${maxGitBytes} byte Git data limit and every other repository is still being processed. Try again later.`,
-          507,
+          'storage-full',
         );
       }
       const path = localRepositoryPath(gitRoot, victim);
@@ -64,12 +64,12 @@ export function createImportService({
   };
   const checkOwner = (owner: string) => {
     if (allowedOwners.length && !allowedOwners.includes(owner.toLowerCase())) {
-      throw new RequestError(`This server only imports repositories owned by ${allowedOwners.join(', ')}.`, 403);
+      throw new RequestError(`This server only imports repositories owned by ${allowedOwners.join(', ')}.`, 'forbidden');
     }
   };
   const unavailable = (error: unknown) => {
     if (error instanceof GithubError) {
-      throw new RequestError(error.message, error.status === 404 ? 404 : error.retryable ? 503 : 502);
+      throw new RequestError(error.message, error.status === 404 ? 'not-found' : error.retryable ? 'unavailable' : 'bad-gateway');
     }
     throw error;
   };
@@ -86,7 +86,7 @@ export function createImportService({
   return {
     loadOlder(owner, name) {
       const repository = findRepository(store, owner, name);
-      if (!repository) throw new RequestError('Unknown repository', 404);
+      if (!repository) throw new RequestError('Unknown repository', 'not-found');
       if (repository.olderAvailable) {
         store.enqueueImport(
           { owner, name, defaultBranch: repository.defaultBranch, branch: repository.branch ?? repository.defaultBranch, mode: 'older' },
@@ -106,11 +106,11 @@ export function createImportService({
       if (maxRepositories) {
         const known = store.repositories();
         if (known.length >= maxRepositories && !findRepository(store, identity.owner, identity.name)) {
-          throw new RequestError(`This server already holds its limit of ${maxRepositories} repositories. Try again later.`, 507);
+          throw new RequestError(`This server already holds its limit of ${maxRepositories} repositories. Try again later.`, 'storage-full');
         }
       }
       if (branch && !(await github.branchExists(identity.owner, identity.name, branch).catch(unavailable))) {
-        throw new RequestError(`The branch ${branch} was not found.`, 404);
+        throw new RequestError(`The branch ${branch} was not found.`, 'not-found');
       }
       await makeRoom(identity);
       store.enqueueImport({ ...identity, branch }, now());

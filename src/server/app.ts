@@ -1,14 +1,14 @@
 import fastifyStatic from '@fastify/static';
 import fastify, { type FastifyReply } from 'fastify';
-import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, RequestError, defaultCatalog, findMerge, isIndexing, listRepositories, repositoryId, useRepository } from './repositories/index.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, defaultCatalog, findMerge, isIndexing, listRepositories, repositoryId, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
-import { PageError, type PageQuery, indexStatusBody, indexingState, isPaged, isUsable, localGitPath, pageMerges, prepareMergeBlobs, readFilePatch, readMergeInventory, resolveMerge, unavailableMerge } from './merges/index.ts';
+import { type PageQuery, indexStatusBody, indexingState, isPaged, isUsable, localGitPath, pageMerges, prepareMergeBlobs, readFilePatch, readMergeInventory, resolveMerge, unavailableMerge } from './merges/index.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange, readTreeLevel } from './git/index.ts';
 import type { GraphStore } from './indexing/index.ts';
 import { buildImpactReport, buildOverviewReport, impactDefaults } from './analysis/index.ts';
 import { answerQuestion, createChatLogs } from './chat/index.ts';
 import { type RankOptions, isMergeNumber, isQuestion, isRankerChoice, isRevision, parseRepositoryName, questionError, rankerError, retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/index.ts';
-import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes } from './http/index.ts';
+import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler } from './http/index.ts';
 
 export interface AppOptions {
   clientRoot?: string;
@@ -54,6 +54,7 @@ export function createApp({
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
   applySecurity(app);
+  registerErrorHandler(app);
   const limiter = createRateLimiter(limits);
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const chatLogs = createChatLogs();
@@ -89,13 +90,8 @@ export function createApp({
 
   app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) return reply.code(501).send({ error: 'Importing repositories is not enabled.' });
-    try {
-      const body = request.body && typeof request.body === 'object' ? request.body : {};
-      return reply.code(202).send({ repository: await imports.submit(body) });
-    } catch (error) {
-      if (error instanceof RequestError) return reply.code(error.status).send({ error: error.message });
-      throw error;
-    }
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    return reply.code(202).send({ repository: await imports.submit(body) });
   });
 
   app.get<{ Params: RepositoryParams; Querystring: PageQuery }>('/api/repositories/:owner/:name/merges', (request, reply) => {
@@ -104,13 +100,7 @@ export function createApp({
 
     // Without paging parameters the whole list is returned, oldest number first.
     const paged = isPaged(request.query);
-    let page;
-    try {
-      page = paged ? pageMerges(repository.merges, request.query) : { merges: repository.merges, nextCursor: null };
-    } catch (error) {
-      if (error instanceof PageError) return reply.code(400).send({ error: error.message });
-      throw error;
-    }
+    const page = paged ? pageMerges(repository.merges, request.query) : { merges: repository.merges, nextCursor: null };
     return {
       repository: repositoryId(repository),
       defaultBranch: repository.defaultBranch,
@@ -135,12 +125,7 @@ export function createApp({
 
   app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) return reply.code(501).send({ error: 'Importing repositories is not enabled' });
-    try {
-      return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
-    } catch (error) {
-      if (error instanceof RequestError) return reply.code(error.status).send({ error: error.message });
-      throw error;
-    }
+    return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
   });
 
   app.get<{ Params: RepositoryParams & { number: string } }>(

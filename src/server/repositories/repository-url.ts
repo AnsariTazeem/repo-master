@@ -1,13 +1,14 @@
+import { AppError, type ErrorCode } from '../errors.ts';
+
 export interface RepositoryRef {
   owner: string;
   name: string;
 }
 
-export class RequestError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
+/** A request the caller can correct or retry; `code` selects the HTTP status. */
+export class RequestError extends AppError {
+  constructor(message: string, code: ErrorCode = 'invalid') {
+    super(code, message);
   }
 }
 
