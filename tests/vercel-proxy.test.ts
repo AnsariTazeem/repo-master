@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+import proxy, { BACKEND_ORIGIN } from '../proxy.ts';
+
+const realFetch = globalThis.fetch;
+const realSecret = process.env.ORIGIN_SECRET;
+let calls: Array<{ url: string; init: any }> = [];
+let reply: () => Response | Promise<Response>;
+
+beforeEach(() => {
+  calls = [];
+  process.env.ORIGIN_SECRET = 'test-value';
+  reply = () => new Response('{"ok":true}', { status: 201, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = (async (url: any, init: any) => {
+    calls.push({ url: String(url), init });
+    return reply();
+  }) as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  if (realSecret === undefined) delete process.env.ORIGIN_SECRET;
+  else process.env.ORIGIN_SECRET = realSecret;
+});
+
+test('forwards /api requests with the same path and query', async () => {
+  await proxy(new Request('https://site.example/api/health?a=1&b=2'));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, `${BACKEND_ORIGIN}/api/health?a=1&b=2`);
+});
+
+test('sets the origin secret and drops host and hop-by-hop headers', async () => {
+  await proxy(
+    new Request('https://site.example/api/health', {
+      headers: { host: 'site.example', connection: 'close', 'keep-alive': 'timeout=5', 'x-other': 'kept', 'x-origin-secret': 'spoofed' },
+    }),
+  );
+  const headers: Headers = calls[0].init.headers;
+  assert.equal(headers.get('x-origin-secret'), 'test-value');
+  assert.equal(headers.get('host'), null);
+  assert.equal(headers.get('connection'), null);
+  assert.equal(headers.get('keep-alive'), null);
+  assert.equal(headers.get('x-other'), 'kept');
+});
+
+test('x-real-ip comes from x-real-ip, else the first x-forwarded-for value', async () => {
+  await proxy(new Request('https://site.example/api/a', { headers: { 'x-real-ip': '1.1.1.1', 'x-forwarded-for': '2.2.2.2' } }));
+  assert.equal(calls[0].init.headers.get('x-real-ip'), '1.1.1.1');
+  await proxy(new Request('https://site.example/api/a', { headers: { 'x-forwarded-for': '2.2.2.2, 3.3.3.3' } }));
+  assert.equal(calls[1].init.headers.get('x-real-ip'), '2.2.2.2');
+});
+
+test('forwards POST bodies and returns the backend status and body', async () => {
+  const response = (await proxy(
+    new Request('https://site.example/api/chat', { method: 'POST', body: '{"q":1}', headers: { 'content-type': 'application/json' } }),
+  )) as Response;
+  const init = calls[0].init;
+  assert.equal(init.method, 'POST');
+  assert.equal(init.duplex, 'half');
+  assert.equal(await new Response(init.body).text(), '{"q":1}');
+  assert.equal(response.status, 201);
+  assert.equal(await response.text(), '{"ok":true}');
+});
+
+test('GET requests carry no body', async () => {
+  await proxy(new Request('https://site.example/api/health'));
+  assert.equal(calls[0].init.body, undefined);
+});
+
+test('missing ORIGIN_SECRET returns 503 without calling fetch', async () => {
+  delete process.env.ORIGIN_SECRET;
+  const response = (await proxy(new Request('https://site.example/api/health'))) as Response;
+  assert.equal(response.status, 503);
+  assert.ok(JSON.parse(await response.text()).error);
+  assert.equal(calls.length, 0);
+});
+
+test('fetch failure returns 502', async () => {
+  reply = () => {
+    throw new Error('down');
+  };
+  const response = (await proxy(new Request('https://site.example/api/health'))) as Response;
+  assert.equal(response.status, 502);
+  assert.ok(JSON.parse(await response.text()).error);
+});
+
+test('non-api paths continue without fetching', async () => {
+  for (const path of ['/', '/assets/app.js', '/apix']) {
+    const response = (await proxy(new Request(`https://site.example${path}`))) as Response;
+    assert.equal(response.headers.get('x-middleware-next'), '1');
+  }
+  assert.equal(calls.length, 0);
+});
