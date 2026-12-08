@@ -28,7 +28,8 @@ import { impactDefaults } from './impact/traverse.ts';
 import { answerQuestion } from './chat/answer.ts';
 import { createChatLogs } from './chat/log.ts';
 import { isRankerChoice, type RankOptions } from './retrieval/rank.ts';
-import { isQuestion, parseRepositoryName, questionError, rankerError } from './retrieval/request.ts';
+import { isMergeNumber, isQuestion, isRevision, parseRepositoryName, questionError, rankerError } from './retrieval/request.ts';
+import { applySecurity, maxBodyBytes } from './security.ts';
 import { retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from './retrieval/retrieve.ts';
 
 export interface AppOptions {
@@ -67,7 +68,8 @@ export function createApp({
   patchLimit,
   rerank,
 }: AppOptions = {}) {
-  const app = fastify();
+  const app = fastify({ bodyLimit: maxBodyBytes });
+  applySecurity(app);
   const source: CatalogSource = store ?? { repositories: () => catalog };
   const chatLogs = createChatLogs();
   const lookup = ({ owner, name }: RepositoryParams) => findRepository(source, owner, name);
@@ -226,7 +228,7 @@ export function createApp({
       const { revision, question, ranker = 'auto' } = body;
       const parsed = parseRepositoryName(body.repository);
       if (!parsed) return reply.code(400).send({ error: 'The repository must be owner/name' });
-      if (typeof revision !== 'string') return reply.code(400).send({ error: 'A revision is required' });
+      if (!isRevision(revision)) return reply.code(400).send({ error: 'A revision is required' });
       if (!isQuestion(question)) return reply.code(400).send({ error: questionError });
       if (!isRankerChoice(ranker)) return reply.code(400).send({ error: rankerError });
       const repository = lookup(parsed);
@@ -260,7 +262,7 @@ export function createApp({
       if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > retrievalLimits.maxLimit) {
         return reply.code(400).send({ error: `The limit must be a whole number from 1 to ${retrievalLimits.maxLimit}` });
       }
-      if (number !== undefined && (typeof number !== 'number' || !Number.isInteger(number) || number < 1)) {
+      if (number !== undefined && !isMergeNumber(number)) {
         return reply.code(400).send({ error: 'The merge must be a positive PR number' });
       }
       if (!isRankerChoice(ranker)) return reply.code(400).send({ error: 'The ranker must be baseline, sie or auto' });
@@ -366,10 +368,13 @@ export function createApp({
     if (!parsed) return reply.code(400).send({ error: 'The repository must be owner/name' });
     if (!isQuestion(question)) return reply.code(400).send({ error: questionError });
     if (!isRankerChoice(ranker)) return reply.code(400).send({ error: rankerError });
-    if (path !== undefined && (typeof path !== 'string' || !isTreePath(path))) {
+    if (path !== undefined && (typeof path !== 'string' || path.length > 1000 || !isTreePath(path))) {
       return reply.code(400).send({ error: 'The file must be a path inside the repository' });
     }
-    if (body.revision !== undefined && typeof body.revision !== 'string') return reply.code(400).send({ error: 'The revision must be a commit ID' });
+    if (mergeNumber !== undefined && !isMergeNumber(mergeNumber)) {
+      return reply.code(400).send({ error: 'The merge must be a positive PR number' });
+    }
+    if (body.revision !== undefined && !isRevision(body.revision)) return reply.code(400).send({ error: 'The revision must be a commit ID' });
     const repository = lookup(parsed);
     if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
     const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
