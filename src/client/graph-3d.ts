@@ -303,3 +303,34 @@ export function focusNeighbourhood(edges: readonly Pick<Graph3dEdge, 'from' | 't
 export function boundingRadius(positions: readonly Vec3[]): number {
   return positions.reduce((largest, [x, y, z]) => Math.max(largest, Math.hypot(x, y, z)), 1);
 }
+
+export const cameraFov = 50;
+
+/** Camera position that frames a graph of the given radius from a slight angle. */
+export function initialCameraPosition(radius: number): Vec3 {
+  const distance = (radius / Math.sin((cameraFov * Math.PI) / 360)) * 1.1;
+  return [round(distance * 0.35), round(distance * 0.25), round(distance * 0.9)];
+}
+
+/** Centre and distance that frame the given positions in a camera with the field of view above. */
+export function frameDistance(positions: readonly Vec3[]): { center: Vec3; distance: number } {
+  if (!positions.length) return { center: [0, 0, 0], distance: 20 };
+  const sum = positions.reduce<[number, number, number]>((total, [x, y, z]) => [total[0] + x, total[1] + y, total[2] + z], [0, 0, 0]);
+  const center: Vec3 = [sum[0] / positions.length, sum[1] / positions.length, sum[2] / positions.length];
+  const radius = positions.reduce((largest, [x, y, z]) => Math.max(largest, Math.hypot(x - center[0], y - center[1], z - center[2])), 0);
+  const distance = ((radius + 4) / Math.sin((cameraFov * Math.PI) / 360)) * 1.05;
+  return { center, distance: Math.max(14, round(distance)) };
+}
+
+/** Lines added and removed in a patch, used for the node card. */
+export function patchLineCounts(hunks: readonly { lines: readonly { kind: 'context' | 'add' | 'remove' }[] }[]) {
+  let added = 0;
+  let removed = 0;
+  for (const hunk of hunks) {
+    for (const line of hunk.lines) {
+      if (line.kind === 'add') added += 1;
+      else if (line.kind === 'remove') removed += 1;
+    }
+  }
+  return { added, removed };
+}

@@ -8,12 +8,16 @@ import {
   directoryId,
   fileId,
   focusNeighbourhood,
+  frameDistance,
+  initialCameraPosition,
+  patchLineCounts,
   graph3dLimits,
   nodeSize,
   statusColors,
   visibleEdges,
   visibleNodeIds,
 } from '../src/client/graph-3d.ts';
+import { prefersReducedMotion, webglAvailable } from '../src/client/webgl.ts';
 
 const files: ChangedPath[] = [
   { status: 'M', path: 'apps/meteor/client/room.ts' },
@@ -122,4 +126,22 @@ test('node size grows with lines changed and is clamped', () => {
   equal(nodeSize(10_000_000), 1.6);
   const graph = buildGraph3d({ files, lines: new Map([['README.md', 500]]) });
   equal(graph.nodes.find((node) => node.id === fileId('README.md'))!.size, nodeSize(500));
+});
+
+test('camera helpers frame the graph and count patch lines', () => {
+  const [x, y, z] = initialCameraPosition(40);
+  ok(Math.hypot(x, y, z) > 40);
+  deepStrictEqual(frameDistance([]), { center: [0, 0, 0], distance: 20 });
+  const framed = frameDistance([[0, 0, 0], [10, 0, 0]]);
+  deepStrictEqual(framed.center, [5, 0, 0]);
+  ok(framed.distance > 14);
+  deepStrictEqual(
+    patchLineCounts([{ lines: [{ kind: 'add' }, { kind: 'context' }, { kind: 'remove' }, { kind: 'add' }] }, { lines: [{ kind: 'remove' }] }]),
+    { added: 2, removed: 2 },
+  );
+});
+
+test('WebGL is reported unavailable outside a browser', () => {
+  equal(webglAvailable(), false);
+  equal(prefersReducedMotion(), false);
 });
