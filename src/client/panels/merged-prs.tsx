@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { listMergePage, type MergeRecord, type RepositorySummary } from '../api.ts';
-import { isPending, shortRevision } from '../format.ts';
+import { isPending, plural, shortRevision } from '../format.ts';
 import { indexNote } from '../indexing.ts';
 import { mergeProgress, waitingForGithub } from '../state-view.ts';
 import { ProgressBar, Skeleton } from './states.tsx';
@@ -18,7 +18,9 @@ const mergeNotes: Record<NonNullable<MergeRecord['status']>, string> = {
 
 const pageSize = 50;
 const searchDelayMs = 250;
-const viewportHeight = 440;
+const viewportHeight = 600;
+const maxStaggered = 10;
+const staggerMs = 30;
 
 interface Loaded {
   key: string;
@@ -46,12 +48,15 @@ export function MergedPrs({
   selected,
   onSelect,
   onLoadOlder,
+  fileCount,
 }: {
   repository?: RepositorySummary;
   selected?: number;
   onSelect: (merge: number) => void;
   /** Asks the server to import the next page of older merges. */
   onLoadOlder: () => Promise<void>;
+  /** Number of landed files in the selected merge, known once its inventory has loaded. */
+  fileCount?: number;
 }) {
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
@@ -212,7 +217,8 @@ export function MergedPrs({
                   data-index={index}
                   aria-setsize={rows.length}
                   aria-posinset={index + 1}
-                  style={{ top: index * mergeRowHeight, height: mergeRowHeight }}
+                  className="merge-card-item"
+                  style={{ top: index * mergeRowHeight, height: mergeRowHeight, '--reveal': `${Math.min(offset, maxStaggered) * staggerMs}ms` } as CSSProperties}
                 >
                   <button
                     type="button"
@@ -225,7 +231,7 @@ export function MergedPrs({
                       <span className="merge-number">#{merge.number}</span> {merge.title ?? ''}
                     </span>
                     <span className="merge-meta">
-                      {[merge.author, merge.mergedAt?.slice(0, 10)].filter(Boolean).join(' · ')}
+                      {[merge.author, merge.mergedAt?.slice(0, 10), merge.number === selected && fileCount !== undefined ? plural(fileCount, 'file') : undefined].filter(Boolean).join(' · ')}
                       {merge.status && (
                         <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
                           {' · '}

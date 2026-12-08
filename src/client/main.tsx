@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import {
   findMerge,
   requestOlderMerges,
@@ -11,11 +11,12 @@ import {
 import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection, type ImpactSelection } from './impact-graph.ts';
 import { useSelection, useLoad, usePolled } from './hooks.ts';
-import { isPending } from './format.ts';
-import { waitingForGithub } from './state-view.ts';
+import { isPending, shortRevision } from './format.ts';
 import { isIndexingState, isIndexPending } from './indexing.ts';
 import { createRoot } from 'react-dom/client';
-import { checkHealth, AddRepository } from './panels/repository.tsx';
+import { checkHealth } from './panels/repository.tsx';
+import { DockResizer, DockToggle, PaneSelector, WorkspaceHeader, useTheme, useViewportWidth } from './panels/shell.tsx';
+import { dockLimits, visiblePane, type Pane } from './workspace-layout.ts';
 import { DiffInventory, FileHunks } from './panels/diff.tsx';
 import { Explorer } from './panels/navigation.tsx';
 import { MergedPrs } from './panels/merged-prs.tsx';
@@ -29,6 +30,11 @@ import './style.css';
 
 function Workspace() {
   const [selection, select] = useSelection();
+  const [theme, toggleTheme] = useTheme();
+  const width = useViewportWidth();
+  const [chosenPane, setChosenPane] = useState<Pane>('map');
+  const center = useRef<HTMLElement>(null);
+  const [dockHeight, setDockHeight] = useState<number>(dockLimits.defaultHeight);
   const health = useLoad(checkHealth, 'health');
   const [pendingList, setPendingList] = useState(false);
   const [repositories, reloadRepositories] = usePolled(listRepositories, 'repositories', pendingList);
@@ -107,38 +113,20 @@ function Workspace() {
 
   return (
     <>
-      <header>
-        <span className="brand">Repo Master</span>
-        <label className="repository-picker">
-          Repository
-          <select
-            value={repository?.id ?? ''}
-            disabled={!repositoryList.length}
-            onChange={(event) => select({ repository: event.target.value })}
-          >
-            {!repositoryList.length && (
-              <option value="">{repositories?.state === 'error' ? 'Unavailable' : 'Loading…'}</option>
-            )}
-            {repositoryList.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.id} · {candidate.defaultBranch}
-                {candidate.status === 'ready' ? '' : ` · ${(candidate.status === 'queued' && waitingForGithub(candidate.failureReason)) || candidate.status}`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <AddRepository
-          repositories={repositoryList}
-          onAdded={(id) => {
-            select({ repository: id });
-            reloadRepositories();
-          }}
-        />
-        <span className="api-status" role="status">
-          {health?.state === 'ready' ? 'API connected' : health?.state === 'error' ? 'API unavailable' : 'Connecting to the API…'}
-        </span>
-      </header>
-      <div className="workspace">
+      <WorkspaceHeader
+        repositories={repositoryList}
+        loaded={repositories?.state}
+        repository={repository}
+        health={health?.state}
+        theme={theme}
+        onTheme={toggleTheme}
+        onSelect={(id) => select({ repository: id })}
+        onAdded={(id) => {
+          select({ repository: id });
+          reloadRepositories();
+        }}
+      />
+      <div className="workspace" data-pane={visiblePane(chosenPane, width)}>
         <aside className="panel left-panel" aria-label="Repository navigation">
           <Tabs
             label="Navigation"
@@ -166,6 +154,7 @@ function Workspace() {
                   <MergedPrs
                     repository={repository}
                     selected={selection.merge}
+                    fileCount={inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files.length : undefined}
                     onSelect={(number) => select({ repository: repository?.id, merge: number })}
                     onLoadOlder={async () => {
                       if (repository) await requestOlderMerges(repository);
@@ -177,7 +166,25 @@ function Workspace() {
             ]}
           />
         </aside>
-        <main className={`center${dockOpen ? ' dock-open' : ''}`}>
+        <main className={`center${dockOpen ? ' dock-open' : ''}`} ref={center} style={{ '--dock-height': `${dockHeight}px` } as CSSProperties}>
+          <div className="map-bar">
+            {repository ? (
+              <>
+                <span className="map-bar-repo">{repository.id}</span>
+                {merge && (
+                  <>
+                    <span className="map-bar-pr">#{merge.number}</span>
+                    {merge.title && <span className="map-bar-title">{merge.title}</span>}
+                    <code className="map-bar-range">
+                      {shortRevision(merge.before)}..{shortRevision(merge.landed)}
+                    </code>
+                  </>
+                )}
+              </>
+            ) : (
+              <span className="map-bar-repo">No repository</span>
+            )}
+          </div>
           <LandedMap
             repository={repository}
             merge={merge}
@@ -188,16 +195,9 @@ function Workspace() {
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
             onSelectEdge={(edge) => impactSelection && chooseImpact({ ...impactSelection, edge })}
           />
-          <section className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
-            <button
-              type="button"
-              className="dock-toggle"
-              aria-expanded={dockOpen}
-              aria-controls={`report-${reportTab}-panel`}
-              onClick={() => setDockOpen(!dockOpen)}
-            >
-              {dockOpen ? 'Collapse report' : 'Expand report'}
-            </button>
+          <section className={`panel report dock glass${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
+            <DockResizer height={dockHeight} container={center} onChange={setDockHeight} />
+            <DockToggle open={dockOpen} controls={`report-${reportTab}-panel`} onToggle={() => setDockOpen(!dockOpen)} />
             <div className="dock-tabs">
               <Tabs
                 label="Report"
@@ -268,6 +268,7 @@ function Workspace() {
           />
         </aside>
       </div>
+      <PaneSelector active={chosenPane} onChange={setChosenPane} />
     </>
   );
 }
