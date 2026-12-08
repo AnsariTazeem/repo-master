@@ -11,18 +11,9 @@ export const securityHeaders = {
   'x-frame-options': 'DENY',
 } as const;
 
-/** Adds the security headers to every response and reports client errors as `{ error }`. */
+/** Adds the security headers to every response. */
 export function applySecurity(app: FastifyInstance) {
   app.addHook('onSend', async (_request, reply) => {
     reply.headers(securityHeaders);
-  });
-  app.setErrorHandler((error: Error & { statusCode?: number; code?: string }, _request, reply) => {
-    const status = error.statusCode;
-    if (status && status >= 400 && status < 500) {
-      const message = error.code === 'FST_ERR_CTP_BODY_TOO_LARGE' ? `The request body must be at most ${maxBodyBytes} bytes.` : error.message;
-      return reply.code(status).send({ error: message });
-    }
-    reply.log.error(error);
-    return reply.code(500).send({ error: 'Internal server error' });
   });
 }

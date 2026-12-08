@@ -28,6 +28,8 @@ test('the HTTP layer answers an application error with its mapped status and mes
   const missing = await app.inject('/missing');
   strictEqual(missing.statusCode, 404);
   deepStrictEqual(missing.json(), { error: 'Nothing here' });
-  strictEqual((await app.inject('/broken')).statusCode, 500);
+  const broken = await app.inject('/broken');
+  strictEqual(broken.statusCode, 500);
+  deepStrictEqual(broken.json(), { error: 'Internal server error' });
   await app.close();
 });
