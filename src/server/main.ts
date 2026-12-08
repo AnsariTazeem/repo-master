@@ -4,7 +4,7 @@ import { createApp } from './app.ts';
 import { parseLimit, parseTrustProxy } from './rate-limit.ts';
 import { createGithubClient } from './imports/github.ts';
 import { createImporter } from './imports/importer.ts';
-import { createImportService } from './imports/service.ts';
+import { createImportService, parseAllowedOwners } from './imports/service.ts';
 import { createIndexWorker, workerCount } from './merges/index-worker.ts';
 import { defaultDatabasePath, openStore } from './store/store.ts';
 
@@ -17,7 +17,15 @@ const indexWorker = workers > 0 ? createIndexWorker({ store, gitRoot, concurrenc
 const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
 const app = createApp({
   store,
-  imports: createImportService({ store, github, importer }),
+  imports: createImportService({
+    store,
+    github,
+    importer,
+    limits: {
+      maxRepositories: parseLimit(process.env.REPO_MASTER_MAX_REPOS) ?? 50,
+      allowedOwners: parseAllowedOwners(process.env.REPO_MASTER_ALLOWED_OWNERS),
+    },
+  }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
   graph: store.graph,
