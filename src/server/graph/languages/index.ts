@@ -1,9 +1,10 @@
 import type { LanguageAdapter } from './adapter.ts';
 import { goAdapter } from './go.ts';
+import { javaAdapter } from './java.ts';
 import { pythonAdapter } from './python.ts';
 import { isGrammarLoaded, loadGrammar } from './runtime.ts';
 
-export const adapters: readonly LanguageAdapter[] = [goAdapter, pythonAdapter];
+export const adapters: readonly LanguageAdapter[] = [goAdapter, pythonAdapter, javaAdapter];
 
 const extensionOf = (path: string) => path.slice(path.lastIndexOf('.')).toLowerCase();
 
