@@ -12,7 +12,7 @@ const fixture = {
   'web/missing.ts': "import './nowhere';\nexport const x = 1;\n",
   'lib/format.ts': 'export const fmt = (n: number) => String(n);\n',
   'docs/guide.md': '# Guide\n',
-  'service/main.py': 'print(1)\n',
+  'service/main.rb': 'puts 1\n',
   'service/util.ts': 'export const util = 1;\n',
 };
 
@@ -60,8 +60,30 @@ test('records file-level nodes for other languages and the budget as a gap', asy
   strictEqual(snapshot.coverage.fileCount, 2);
   strictEqual(snapshot.coverage.omittedFiles > 0, true);
   strictEqual(store.graph.readGaps(options, { kind: 'budget' }).length, 1);
-  const python = store.graph.readNodes(options, { path: 'service/main.py' });
-  deepStrictEqual(python.map((node) => [node.kind, node.language]), [['file', 'py']]);
+  const ruby = store.graph.readNodes(options, { path: 'service/main.rb' });
+  deepStrictEqual(ruby.map((node) => [node.kind, node.language]), [['file', 'rb']]);
+});
+
+test('indexes Go and Python sources within the file budget', async (context) => {
+  const revision = createRevision({
+    'svc/a.go': 'package svc\n\nfunc A() { B() }\n',
+    'svc/b.go': 'package svc\n\nfunc B() {}\n',
+    'svc/c.go': 'package svc\n\nfunc C() {}\n',
+    'tools/run.py': 'def run():\n    pass\n',
+  });
+  context.after(revision.remove);
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+
+  const options = { graph: store.graph, repositoryPath: revision.dir, repository: 'acme/app', commit: revision.commit, changedPaths: ['svc/a.go', 'tools/run.py'], fileBudget: 3 };
+  const { snapshot } = await indexRevision(options);
+  strictEqual(snapshot.coverage.fileCount, 3);
+  strictEqual(snapshot.coverage.sourceFileCount, 3);
+  strictEqual(snapshot.coverage.omittedFiles, 1);
+  deepStrictEqual(store.graph.readNodes(options, { path: 'svc/a.go' }).map((node) => [node.id, node.language]), [['file:svc/a.go', 'go'], ['symbol:svc/a.go#A', 'go']]);
+  deepStrictEqual(store.graph.readNodes(options, { path: 'tools/run.py' }).map((node) => node.language), ['python', 'python']);
+  const slice = store.graph.readSlice({ ...options, seeds: ['symbol:svc/a.go#A'], direction: 'outbound', maxDepth: 1 });
+  deepStrictEqual(slice.edges.map((edge) => `${edge.kind}>${edge.target}`), ['calls>symbol:svc/b.go#B']);
 });
 
 test('derives changed paths from the first parent diff', async (context) => {

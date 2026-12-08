@@ -65,6 +65,7 @@ test('Java calls resolve within a class, a package and through imports', async (
     `imports ${at} -> src/main/java/com/acme/util/Helper.java`,
     `imports ${at} -> src/main/java/com/acme/model/Item.java`,
   ]) ok(edges.includes(expected), `${expected}\n${edges.join('\n')}`);
+  ok(!edges.includes(`calls ${at}#Service -> src/main/java/com/acme/app/Audit.java#Audit.log`), 'calls inside a method belong to the method, not its class');
 });
 
 test('Java references that cannot be resolved are reported and never guessed', async () => {
