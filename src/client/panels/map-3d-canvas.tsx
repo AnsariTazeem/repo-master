@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, Line, OrbitControls } from '@react-three/drei';
 import { Color, Object3D, Sphere, Vector3, type InstancedMesh } from 'three';
@@ -48,7 +48,10 @@ export default function Map3dCanvas(props: Map3dCanvasProps) {
   const position = useMemo(() => initialCameraPosition(radius), [radius]);
   // A new graph starts a fresh scene so the animation buffers match its node count.
   const generation = useMemo(() => ++generations, [props.graph]);
+  const labelLayer = useRef<HTMLDivElement>(null as unknown as HTMLDivElement);
   return (
+    <>
+    <div ref={labelLayer} className="map3d-labels" />
     <Canvas
       frameloop="demand"
       dpr={[1, 2]}
@@ -59,13 +62,14 @@ export default function Map3dCanvas(props: Map3dCanvasProps) {
     >
       <ambientLight intensity={1.2} />
       <directionalLight position={[20, 30, 20]} intensity={2} />
-      <Scene key={generation} {...props} />
+      <Scene key={generation} {...props} labelLayer={labelLayer} />
       <OrbitControls makeDefault enableDamping dampingFactor={0.1} maxDistance={400} />
     </Canvas>
+    </>
   );
 }
 
-function Scene({ graph, visible, edges, selectedId, lines, showLabels, showEdges, showClusters, reducedMotion, onSelect }: Map3dCanvasProps) {
+function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabels, showEdges, showClusters, reducedMotion, onSelect }: Map3dCanvasProps & { labelLayer: RefObject<HTMLElement> }) {
   const { invalidate, camera, gl, controls } = useThree();
   const mesh = useRef<InstancedMesh>(null);
   const [hovered, setHovered] = useState<number>();
@@ -301,7 +305,7 @@ function Scene({ graph, visible, edges, selectedId, lines, showLabels, showEdges
 
       {showClusters &&
         graph.clusters.map((cluster) => (
-          <Html key={`cluster:${cluster.name}`} position={[...cluster.center]} center className="map3d-label map3d-cluster" style={{ color: cluster.color }}>
+          <Html key={`cluster:${cluster.name}`} position={[...cluster.center]} center portal={labelLayer} className="map3d-label map3d-cluster" style={{ color: cluster.color }}>
             {cluster.label}
           </Html>
         ))}
@@ -309,7 +313,7 @@ function Scene({ graph, visible, edges, selectedId, lines, showLabels, showEdges
       {[...labelled].map((index) => {
         const node = graph.nodes[index];
         return (
-          <Html key={node.id} position={[...node.position]} center className="map3d-label map3d-node-label" zIndexRange={[20, 10]}>
+          <Html key={node.id} position={[...node.position]} center portal={labelLayer} className="map3d-label map3d-node-label" zIndexRange={[20, 10]}>
             {node.label}
           </Html>
         );

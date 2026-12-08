@@ -1860,6 +1860,14 @@ textarea:disabled {
   height: 100%;
 }
 
+.map3d-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .map3d-stage .skeleton {
   position: absolute;
   inset: 1rem;
