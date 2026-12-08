@@ -13,3 +13,6 @@ export function failureMessage(status: number, retryAfter: string | null, error:
   const seconds = retryAfter && /^\d{1,9}$/.test(retryAfter) ? Number(retryAfter) : undefined;
   return seconds === undefined ? `${message} Try again later.` : `${message} Try again in ${formatWait(seconds)}.`;
 }
+
+/** A failed request whose message is written for the person using the page. */
+export class RequestFailure extends Error {}

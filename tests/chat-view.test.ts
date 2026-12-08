@@ -1,6 +1,7 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { citationImpact, citationLabel, stripCitationMarkers, submitsOnKey } from '../src/client/chat-view.ts';
+import { RequestFailure } from '../src/client/limits.ts';
+import { citationImpact, citationLabel, errorMessage, stripCitationMarkers, submitsOnKey } from '../src/client/chat-view.ts';
 
 const base = { path: 'src/a.ts', startLine: 4, endLine: 9, shortRevision: '1a2b3c4' };
 
@@ -24,4 +25,10 @@ test('submits on plain Enter only, not Shift+Enter or while composing', () => {
   strictEqual(submitsOnKey('Enter', true, false), false);
   strictEqual(submitsOnKey('Enter', false, true), false);
   strictEqual(submitsOnKey('a', false, false), false);
+});
+
+test('shows the server message for a failed question but not for a network error', () => {
+  strictEqual(errorMessage(new RequestFailure('Too many questions. Try again in 30 seconds.')), 'Too many questions. Try again in 30 seconds.');
+  strictEqual(errorMessage(new TypeError('Failed to fetch')), undefined);
+  strictEqual(errorMessage(undefined), undefined);
 });

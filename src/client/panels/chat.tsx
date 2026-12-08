@@ -8,7 +8,7 @@ import {
   type RepositorySummary,
 } from '../api.ts';
 import { type ImpactSelection } from '../impact-graph.ts';
-import { citationImpact, citationLabel, stripCitationMarkers, submitsOnKey } from '../chat-view.ts';
+import { citationImpact, citationLabel, errorMessage, stripCitationMarkers, submitsOnKey } from '../chat-view.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { shortRevision } from '../format.ts';
 import { backoffDelay, isIndexingState } from '../indexing.ts';
@@ -103,7 +103,7 @@ export function ChatPanel({
           update({ state: 'loading' }, value);
           setTimeout(() => !signal.aborted && attempt(waits + 1), backoffDelay(waits));
         })
-        .catch(() => !signal.aborted && update({ state: 'error' }));
+        .catch((error: unknown) => !signal.aborted && update({ state: 'error', message: errorMessage(error) }));
     attempt(0);
   };
 
@@ -139,7 +139,7 @@ export function ChatPanel({
               </p>
             ) : turn.result.state === 'error' ? (
               <div className="chat-error" role="alert">
-                <p>The question could not be answered.</p>
+                <p>{turn.result.message ?? 'The question could not be answered.'}</p>
                 <button type="button" disabled={sending} onClick={() => send(turn.question, index)}>
                   Retry
                 </button>
