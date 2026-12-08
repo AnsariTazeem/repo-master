@@ -1,0 +1,319 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { Html, Line, OrbitControls } from '@react-three/drei';
+import { Color, Object3D, Sphere, Vector3, type InstancedMesh } from 'three';
+import {
+  bfsDistances,
+  boundingRadius,
+  cameraFov,
+  focusNeighbourhood,
+  frameDistance,
+  graph3dLimits,
+  initialCameraPosition,
+  nodeSize,
+  statusColor,
+  type Graph3d,
+  type Graph3dEdge,
+} from '../graph-3d.ts';
+
+export interface Map3dCanvasProps {
+  graph: Graph3d;
+  visible: ReadonlySet<string>;
+  edges: readonly Graph3dEdge[];
+  selectedId?: string;
+  lines: ReadonlyMap<string, number>;
+  showLabels: boolean;
+  showEdges: boolean;
+  showClusters: boolean;
+  reducedMotion: boolean;
+  onSelect: (path: string) => void;
+  onReady: () => void;
+}
+
+let generations = 0;
+const easeSpeed = 4;
+const growSeconds = 0.5;
+const growStagger = 0.12;
+const flySeconds = 0.8;
+const settled = 0.002;
+const dimFactor = 0.3;
+interface OrbitControlsImpl {
+  target: Vector3;
+  update: () => void;
+}
+const edgeKey = (edge: Graph3dEdge) => `${edge.from}>${edge.to}`;
+
+export default function Map3dCanvas(props: Map3dCanvasProps) {
+  const radius = useMemo(() => boundingRadius(props.graph.nodes.map((node) => node.position)), [props.graph]);
+  const position = useMemo(() => initialCameraPosition(radius), [radius]);
+  // A new graph starts a fresh scene so the animation buffers match its node count.
+  const generation = useMemo(() => ++generations, [props.graph]);
+  return (
+    <Canvas
+      frameloop="demand"
+      dpr={[1, 2]}
+      camera={{ position: [...position], fov: cameraFov, near: 0.1, far: 1000 }}
+      gl={{ antialias: true, alpha: true }}
+      aria-label="Landed files as a 3D graph"
+      onCreated={props.onReady}
+    >
+      <ambientLight intensity={1.2} />
+      <directionalLight position={[20, 30, 20]} intensity={2} />
+      <Scene key={generation} {...props} />
+      <OrbitControls makeDefault enableDamping dampingFactor={0.1} maxDistance={400} />
+    </Canvas>
+  );
+}
+
+function Scene({ graph, visible, edges, selectedId, lines, showLabels, showEdges, showClusters, reducedMotion, onSelect }: Map3dCanvasProps) {
+  const { invalidate, camera, gl, controls } = useThree();
+  const mesh = useRef<InstancedMesh>(null);
+  const [hovered, setHovered] = useState<number>();
+  const [nearest, setNearest] = useState<number[]>([]);
+  const count = graph.nodes.length;
+  const indexOf = useMemo(() => new Map(graph.nodes.map((node, index) => [node.id, index])), [graph]);
+  const focus = useMemo(() => focusNeighbourhood(graph.edges, selectedId), [graph, selectedId]);
+
+  const targets = useMemo(() => {
+    const position = new Float32Array(count * 3);
+    const scale = new Float32Array(count);
+    const color = new Float32Array(count * 3);
+    const paint = new Color();
+    graph.nodes.forEach((node, index) => {
+      position.set(node.position, index * 3);
+      const size = node.kind === 'file' && lines.has(node.path) ? nodeSize(lines.get(node.path)) : node.size;
+      const dimmed = focus.size > 0 && !focus.has(node.id);
+      scale[index] = visible.has(node.id) ? size * (node.id === selectedId ? 1.5 : dimmed ? 0.8 : 1) : 0;
+      paint.set(node.kind === 'directory' ? graph.clusters[node.cluster].color : statusColor(node.status));
+      if (dimmed) paint.multiplyScalar(dimFactor);
+      color.set([paint.r, paint.g, paint.b], index * 3);
+    });
+    return { position, scale, color };
+  }, [graph, visible, focus, selectedId, lines, count]);
+
+  const live = useRef({
+    position: new Float32Array(count * 3),
+    scale: new Float32Array(count),
+    color: new Float32Array(count * 3),
+    edgeEpoch: 0,
+    delays: new Map<string, number>(),
+    fly: undefined as undefined | { start: number; fromCamera: Vector3; toCamera: Vector3; fromTarget: Vector3; toTarget: Vector3 },
+  });
+  const lineRefs = useRef(new Map<string, { geometry: { setPositions: (positions: number[]) => void } } | null>());
+  const dummy = useMemo(() => new Object3D(), []);
+  const paint = useMemo(() => new Color(), []);
+
+  useEffect(() => {
+    const instances = mesh.current;
+    if (!instances) return;
+    instances.boundingSphere = new Sphere(new Vector3(), graph3dLimits.radius * 2);
+    invalidate();
+  }, [graph, invalidate]);
+
+  useEffect(() => {
+    invalidate();
+  }, [targets, reducedMotion, invalidate]);
+
+  // Edges grow again, nearest to the focused node first, when the focus or the edge set changes.
+  useEffect(() => {
+    const origin = selectedId ?? graph.nodes.find((node) => node.status !== 'other')?.id;
+    const distance = origin ? bfsDistances(edges, origin) : new Map<string, number>();
+    const delays = new Map<string, number>();
+    for (const edge of edges) {
+      delays.set(edgeKey(edge), Math.min(distance.get(edge.from) ?? 8, distance.get(edge.to) ?? 8) * growStagger);
+    }
+    live.current.delays = delays;
+    live.current.edgeEpoch = performance.now() / 1000;
+    invalidate();
+  }, [edges, selectedId, graph, invalidate]);
+
+  // The camera flies to frame the selected node and its neighbours.
+  useEffect(() => {
+    if (!selectedId) return;
+    const orbit = controls as unknown as OrbitControlsImpl | null;
+    const members = [...focus].map((id) => graph.nodes[indexOf.get(id) ?? -1]).filter((node) => node && visible.has(node.id));
+    if (!orbit || !members.length) return;
+    const { center, distance } = frameDistance(members.map((node) => node.position));
+    const offset = camera.position.clone().sub(orbit.target);
+    if (offset.lengthSq() < 1e-6) offset.set(0.35, 0.25, 0.9);
+    const toTarget = new Vector3(...center);
+    const toCamera = toTarget.clone().add(offset.normalize().multiplyScalar(distance));
+    if (reducedMotion) {
+      camera.position.copy(toCamera);
+      orbit.target.copy(toTarget);
+      orbit.update();
+    } else {
+      live.current.fly = {
+        start: performance.now() / 1000,
+        fromCamera: camera.position.clone(),
+        toCamera,
+        fromTarget: orbit.target.clone(),
+        toTarget,
+      };
+    }
+    invalidate();
+    // The camera only moves when the selection changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
+  useFrame((_, delta) => {
+    const instances = mesh.current;
+    if (!instances) return;
+    const state = live.current;
+    const now = performance.now() / 1000;
+    const mix = reducedMotion ? 1 : 1 - Math.exp(-easeSpeed * Math.min(delta, 0.1));
+    let moving = false;
+    const approach = (current: Float32Array, target: Float32Array, index: number) => {
+      const next = current[index] + (target[index] - current[index]) * mix;
+      current[index] = Math.abs(target[index] - next) < settled ? target[index] : next;
+      if (current[index] !== target[index]) moving = true;
+    };
+    for (let index = 0; index < count; index += 1) {
+      for (let axis = 0; axis < 3; axis += 1) {
+        approach(state.position, targets.position, index * 3 + axis);
+        approach(state.color, targets.color, index * 3 + axis);
+      }
+      approach(state.scale, targets.scale, index);
+      dummy.position.set(state.position[index * 3], state.position[index * 3 + 1], state.position[index * 3 + 2]);
+      dummy.scale.setScalar(Math.max(state.scale[index], 0.0001));
+      dummy.updateMatrix();
+      instances.setMatrixAt(index, dummy.matrix);
+      instances.setColorAt(index, paint.setRGB(state.color[index * 3], state.color[index * 3 + 1], state.color[index * 3 + 2]));
+    }
+    instances.instanceMatrix.needsUpdate = true;
+    if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
+
+    for (const edge of edges) {
+      const line = lineRefs.current.get(edgeKey(edge));
+      const from = indexOf.get(edge.from);
+      const to = indexOf.get(edge.to);
+      if (!line || from === undefined || to === undefined) continue;
+      const progress = reducedMotion ? 1 : Math.min(1, Math.max(0, (now - state.edgeEpoch - (state.delays.get(edgeKey(edge)) ?? 0)) / growSeconds));
+      if (progress < 1) moving = true;
+      const a = state.position.subarray(from * 3, from * 3 + 3);
+      const b = state.position.subarray(to * 3, to * 3 + 3);
+      line.geometry.setPositions([a[0], a[1], a[2], a[0] + (b[0] - a[0]) * progress, a[1] + (b[1] - a[1]) * progress, a[2] + (b[2] - a[2]) * progress]);
+    }
+
+    const fly = state.fly;
+    const orbit = controls as unknown as OrbitControlsImpl | null;
+    if (fly && orbit) {
+      const t = Math.min(1, (now - fly.start) / flySeconds);
+      const eased = t * t * (3 - 2 * t);
+      camera.position.lerpVectors(fly.fromCamera, fly.toCamera, eased);
+      orbit.target.lerpVectors(fly.fromTarget, fly.toTarget, eased);
+      orbit.update();
+      if (t < 1) moving = true;
+      else state.fly = undefined;
+    }
+    if (moving) invalidate();
+  });
+
+  // Up to three files nearest to the cursor get a label.
+  useEffect(() => {
+    const element = gl.domElement;
+    const point = new Vector3();
+    const onMove = (event: PointerEvent) => {
+      const box = element.getBoundingClientRect();
+      const x = event.clientX - box.left;
+      const y = event.clientY - box.top;
+      const ranked: Array<[number, number]> = [];
+      graph.nodes.forEach((node, index) => {
+        if (node.kind !== 'file' || !visible.has(node.id)) return;
+        point.set(...node.position).project(camera);
+        const distance = Math.hypot(((point.x + 1) / 2) * box.width - x, ((1 - point.y) / 2) * box.height - y);
+        if (point.z < 1 && distance < 160) ranked.push([distance, index]);
+      });
+      const next = ranked.sort((left, right) => left[0] - right[0]).slice(0, 3).map(([, index]) => index);
+      setNearest((previous) => (previous.length === next.length && previous.every((value, at) => value === next[at]) ? previous : next));
+    };
+    const onLeave = () => setNearest([]);
+    element.addEventListener('pointermove', onMove);
+    element.addEventListener('pointerleave', onLeave);
+    return () => {
+      element.removeEventListener('pointermove', onMove);
+      element.removeEventListener('pointerleave', onLeave);
+    };
+  }, [graph, visible, camera, gl]);
+
+  useEffect(() => {
+    gl.domElement.style.cursor = hovered === undefined ? '' : 'pointer';
+  }, [hovered, gl]);
+
+  const hit = (event: ThreeEvent<PointerEvent | MouseEvent>) => {
+    const index = event.instanceId;
+    const node = index === undefined ? undefined : graph.nodes[index];
+    return node && node.kind === 'file' && visible.has(node.id) ? index : undefined;
+  };
+
+  const labelled = new Set<number>();
+  if (showLabels) {
+    nearest.forEach((index) => labelled.add(index));
+    if (hovered !== undefined) labelled.add(hovered);
+    const selected = selectedId ? indexOf.get(selectedId) : undefined;
+    if (selected !== undefined) labelled.add(selected);
+  }
+
+  return (
+    <>
+      <instancedMesh
+        ref={mesh}
+        args={[undefined, undefined, count]}
+        onPointerMove={(event) => {
+          const index = hit(event);
+          if (index !== undefined) event.stopPropagation();
+          setHovered(index);
+        }}
+        onPointerOut={() => setHovered(undefined)}
+        onClick={(event) => {
+          const index = hit(event);
+          if (index === undefined) return;
+          event.stopPropagation();
+          onSelect(graph.nodes[index].path);
+        }}
+      >
+        <sphereGeometry args={[1, 18, 14]} />
+        <meshStandardMaterial roughness={0.45} metalness={0.1} />
+      </instancedMesh>
+
+      {showEdges && (
+        <group>
+          {edges.map((edge) => {
+            const from = graph.nodes[indexOf.get(edge.from)!];
+            const to = graph.nodes[indexOf.get(edge.to)!];
+            const near = focus.size === 0 || (focus.has(edge.from) && focus.has(edge.to));
+            return (
+              <Line
+                key={edgeKey(edge)}
+                ref={(line: unknown) => {
+                  lineRefs.current.set(edgeKey(edge), line as never);
+                }}
+                points={[from.position, from.position]}
+                color={edge.kind === 'impact' ? '#f59e0b' : '#64748b'}
+                lineWidth={edge.kind === 'impact' ? 2 : 1}
+                transparent
+                opacity={near ? (edge.kind === 'impact' ? 0.9 : 0.45) : 0.1}
+              />
+            );
+          })}
+        </group>
+      )}
+
+      {showClusters &&
+        graph.clusters.map((cluster) => (
+          <Html key={`cluster:${cluster.name}`} position={[...cluster.center]} center className="map3d-label map3d-cluster" style={{ color: cluster.color }}>
+            {cluster.label}
+          </Html>
+        ))}
+
+      {[...labelled].map((index) => {
+        const node = graph.nodes[index];
+        return (
+          <Html key={node.id} position={[...node.position]} center className="map3d-label map3d-node-label" zIndexRange={[20, 10]}>
+            {node.label}
+          </Html>
+        );
+      })}
+    </>
+  );
+}
