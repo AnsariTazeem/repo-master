@@ -7,6 +7,10 @@ export interface MergeRecord {
   basis?: MergeBasis;
   /** ISO-8601 time the pull request was merged. */
   mergedAt?: string;
+  /** Pull request title. */
+  title?: string;
+  /** Login of the pull request author. */
+  author?: string;
   /** Import progress; records without a status are ready. */
   status?: ImportStatus;
   /** Why the import failed or is incomplete. */
@@ -45,6 +49,8 @@ export interface RepositoryRecord {
   /** Tracked branch when it differs from the default branch. */
   branch?: string;
   failureReason?: string;
+  /** True while older merged pull requests remain to be imported for the tracked branch. */
+  olderAvailable?: boolean;
   merges: MergeRecord[];
 }
 

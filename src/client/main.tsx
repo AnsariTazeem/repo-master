@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
-  listMerges,
+  findMerge,
+  requestOlderMerges,
   listRepositories,
   readImpact,
   readInventory,
@@ -15,12 +16,14 @@ import { isIndexingState, isIndexPending } from './indexing.ts';
 import { createRoot } from 'react-dom/client';
 import { checkHealth, AddRepository } from './panels/repository.tsx';
 import { DiffInventory, FileHunks } from './panels/diff.tsx';
-import { Explorer, MergedPrs } from './panels/navigation.tsx';
+import { Explorer } from './panels/navigation.tsx';
+import { MergedPrs } from './panels/merged-prs.tsx';
 import { ImpactPanel } from './panels/impact.tsx';
 import { LandedMap } from './panels/landed-map.tsx';
 import { OverviewPanel } from './panels/overview.tsx';
 import { ChatPanel } from './panels/chat.tsx';
 import { Tabs } from './panels/tabs.tsx';
+import { Skeleton } from './panels/states.tsx';
 import './style.css';
 
 function Workspace() {
@@ -34,15 +37,14 @@ function Workspace() {
   const repository: RepositorySummary | undefined =
     repositoryList.find((candidate) => candidate.id === selection.repository) ?? repositoryList[0];
 
-  const [merges] = usePolled(
-    repository && ((signal) => listMerges(repository, signal)),
-    `merges:${repository?.id}`,
+  const [selectedMerge] = usePolled(
+    repository && selection.merge ? (signal) => findMerge(repository, selection.merge!, signal) : undefined,
+    `merge:${repository?.id}:${selection.merge}`,
     isPending(repository?.status),
     repository?.status,
-    (list) => list.some(isIndexPending),
+    (found) => !!found && isIndexPending(found),
   );
-  const merge =
-    merges?.state === 'ready' ? merges.value.find((candidate) => candidate.number === selection.merge) : undefined;
+  const merge = selectedMerge?.state === 'ready' ? selectedMerge.value : undefined;
   const inventory = useLoad(
     repository && merge && ((signal) => readInventory(repository, merge.number, signal)),
     `inventory:${repository?.id}:${merge?.number}`,
@@ -98,7 +100,7 @@ function Workspace() {
 
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
-  else if (merges?.state !== 'ready') report = <p role="status">Loading the selected merge…</p>;
+  else if (selectedMerge?.state !== 'ready') report = <Skeleton label="Loading the selected merge…" rows={3} />;
   else if (!merge) report = <p role="status">PR #{selection.merge} is not a recorded merge for this repository.</p>;
   else if (inventory) report = <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} onSelectPath={selectPath} />;
 
@@ -161,10 +163,13 @@ function Workspace() {
                 label: 'Merged PRs',
                 content: (
                   <MergedPrs
-                    merges={merges}
                     repository={repository}
-                    selected={merge?.number}
+                    selected={selection.merge}
                     onSelect={(number) => select({ repository: repository?.id, merge: number })}
+                    onLoadOlder={async () => {
+                      if (repository) await requestOlderMerges(repository);
+                      reloadRepositories();
+                    }}
                   />
                 ),
               },
@@ -178,6 +183,7 @@ function Workspace() {
             inventory={inventory}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
+            onSelectRepositoryPath={selectFromExplorer}
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
             onSelectEdge={(edge) => impactSelection && chooseImpact({ ...impactSelection, edge })}
           />

@@ -23,10 +23,20 @@ export interface GithubRepository {
 export interface MergedPull {
   number: number;
   mergedAt: string;
+  title?: string;
+  author?: string;
   /** Merge commit reported by the pull list, when present. */
   mergeCommitSha?: string;
   baseSha?: string;
   headSha?: string;
+}
+
+/** Narrows a merged pull request listing to one side of what is already known. */
+export interface MergedPullWindow {
+  /** Only pulls merged strictly before this one, newest first. */
+  olderThan?: { mergedAt: string; number: number };
+  /** Only pulls merged at or after this time. */
+  since?: string;
 }
 
 export interface PullDetail {
@@ -49,7 +59,7 @@ export interface CommitInfo {
 export interface GithubClient {
   repository(owner: string, name: string): Promise<GithubRepository>;
   branchExists(owner: string, name: string, branch: string): Promise<boolean>;
-  mergedPulls(owner: string, name: string, branch: string, limit: number): Promise<MergedPull[]>;
+  mergedPulls(owner: string, name: string, branch: string, limit: number, window?: MergedPullWindow): Promise<MergedPull[]>;
   pull(owner: string, name: string, number: number): Promise<PullDetail>;
   commit(owner: string, name: string, revision: string): Promise<CommitInfo>;
   pullCommits(owner: string, name: string, number: number): Promise<CommitInfo[]>;
@@ -146,25 +156,38 @@ export function createGithubClient({
       }
     },
 
-    async mergedPulls(owner, name, branch, limit) {
+    async mergedPulls(owner, name, branch, limit, window = {}) {
+      const { olderThan, since } = window;
+      const maxPages = olderThan ? 50 : 5;
       const found: MergedPull[] = [];
-      for (let page = 1; page <= 5 && found.length < limit; page += 1) {
+      for (let page = 1; page <= maxPages && found.length < limit; page += 1) {
         const query = `state=closed&base=${encodeURIComponent(branch)}&sort=updated&direction=desc&per_page=100&page=${page}`;
         const body = await get(`${repo(owner, name)}/pulls?${query}`);
         if (!Array.isArray(body)) throw bad();
+        let recent = false;
         for (const item of body) {
           const pull = object(item);
+          const updatedAt = typeof pull.updated_at === 'string' ? pull.updated_at : undefined;
+          if (!since || !updatedAt || updatedAt >= since) recent = true;
           if (typeof pull.merged_at !== 'string' || !Number.isSafeInteger(pull.number)) continue;
+          if (since && pull.merged_at < since) continue;
+          if (olderThan) {
+            const before = pull.merged_at.localeCompare(olderThan.mergedAt) || (pull.number as number) - olderThan.number;
+            if (before >= 0) continue;
+          }
           const shaOf = (value: unknown) => (typeof value === 'string' && sha.test(value) ? value : undefined);
+          const login = pull.user === null || pull.user === undefined ? undefined : object(pull.user).login;
           found.push({
             number: pull.number as number,
             mergedAt: pull.merged_at,
+            ...(typeof pull.title === 'string' ? { title: pull.title } : {}),
+            ...(typeof login === 'string' && login ? { author: login } : {}),
             mergeCommitSha: shaOf(pull.merge_commit_sha),
             baseSha: shaOf(object(pull.base ?? {}).sha),
             headSha: shaOf(object(pull.head ?? {}).sha),
           });
         }
-        if (body.length < 100) break;
+        if (body.length < 100 || !recent) break;
       }
       return found.sort((a, b) => b.mergedAt.localeCompare(a.mergedAt) || b.number - a.number).slice(0, limit);
     },

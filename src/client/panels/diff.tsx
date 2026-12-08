@@ -10,6 +10,7 @@ import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth, isSele
 import { useLoad, type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
+import { Skeleton } from './states.tsx';
 
 export function Comparison({ merge }: { merge: MergeRecord }) {
   return (
@@ -44,7 +45,7 @@ export function DiffInventory({
 
   let body;
   if (inventory.state === 'loading') {
-    body = <p role="status">Reading the changed paths…</p>;
+    body = <Skeleton label="Reading the changed paths…" rows={4} />;
   } else if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
     body = (
       <div className="unavailable" role="status">
@@ -130,7 +131,7 @@ export function FileHunks({
     `patch:${repository.id}:${merge.number}:${path}`,
   );
   let body;
-  if (!patch || patch.state === 'loading') body = <p role="status">Reading the patch…</p>;
+  if (!patch || patch.state === 'loading') body = <Skeleton label="Reading the patch…" rows={6} />;
   else if (patch.state === 'error') {
     body = (
       <div className="unavailable" role="status">
