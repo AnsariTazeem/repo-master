@@ -15,7 +15,7 @@ export interface RateBudget {
   status(): RateBudgetStatus;
 }
 
-const count = (value: string | null) => (value !== null && /^\d{1,9}$/.test(value) ? Number(value) : undefined);
+const count = (value: string | null) => (value !== null && /^\d{1,12}$/.test(value) ? Number(value) : undefined);
 
 /**
  * Tracks the GitHub API budget shared by every request. Calls stop once the reported remaining

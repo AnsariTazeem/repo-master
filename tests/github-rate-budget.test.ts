@@ -63,3 +63,9 @@ test('reports whether a token is configured without exposing it', () => {
   strictEqual(github.status!().authenticated, true);
   strictEqual(JSON.stringify(github.status!()).includes(secret), false);
 });
+
+test('reads reset times written as current ten digit epoch seconds', () => {
+  const budget = createRateBudget({ now: () => 1_700_000_000_000 });
+  budget.record(new Headers(limitHeaders(7, 1_700_003_600)));
+  deepStrictEqual(budget.status(), { remaining: 7, resetAt: 1_700_003_600 });
+});
