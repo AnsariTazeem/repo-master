@@ -70,7 +70,13 @@ export function spanOf(sourceFile: ts.SourceFile, node: ts.Node): SourceSpan {
   };
 }
 
-const scriptKinds: Record<string, ts.ScriptKind> = { '.tsx': ts.ScriptKind.TSX };
+const scriptKinds: Record<string, ts.ScriptKind> = {
+  '.tsx': ts.ScriptKind.TSX,
+  '.js': ts.ScriptKind.JSX,
+  '.jsx': ts.ScriptKind.JSX,
+  '.mjs': ts.ScriptKind.JS,
+  '.cjs': ts.ScriptKind.JS,
+};
 
 const hasModifier = (node: ts.Node, kind: ts.SyntaxKind) =>
   ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === kind);

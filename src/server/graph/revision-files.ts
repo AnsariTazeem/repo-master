@@ -6,7 +6,7 @@ export const defaultFileBudget = 600;
 export const maxBlobBytes = 1024 * 1024;
 const maxAncestorLevels = 2;
 
-export const sourceExtensions = ['.ts', '.tsx', '.mts', '.cts'] as const;
+export const sourceExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const;
 export const isSourcePath = (path: string) => sourceExtensions.some((extension) => path.endsWith(extension));
 
 /** Lists every blob path of a commit straight from Git objects. */

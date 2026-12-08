@@ -65,6 +65,16 @@ test('overview reports partial coverage when a changed Go file has no symbol sup
   ok(report.coverage.sentence.includes('Go symbol coverage is unavailable (1 file)'), report.coverage.sentence);
 });
 
+test('overview does not list JavaScript as unavailable', async (context) => {
+  const js = { 'lib/util.js': 'export function helper() {\n  return 1;\n}\n', 'ui/Card.jsx': "import { helper } from '../lib/util.js';\nexport const Card = () => helper();\n" };
+  const merge = createMerge(context, js, { ...js, 'lib/util.js': js['lib/util.js'].replace('return 1;', 'return 2;'), 'ui/Card.jsx': js['ui/Card.jsx'] + '// edited\n' });
+  const report = await merge.overview();
+  strictEqual(report.state, 'available');
+  strictEqual(report.coverage.state, 'full');
+  ok(!report.coverage.sentence.includes('JavaScript'), report.coverage.sentence);
+  strictEqual(report.symbols[0]?.path, 'lib/util.js');
+});
+
 test('overview reports missing coverage when no index is available', async (context) => {
   const merge = createMerge(context, base, { ...base, 'lib/util.ts': util.replace('return 1;', 'return 11;') }, false);
   const report = await merge.overview();

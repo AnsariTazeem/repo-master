@@ -1,4 +1,5 @@
 import type { ChangedPath } from '../git/landed-changes.ts';
+import { isSourcePath } from '../graph/revision-files.ts';
 import type { GraphStore } from '../graph/graph-store.ts';
 import type { GraphNode } from '../graph/types.ts';
 import type { MergeRecord, RepositoryRecord } from '../merges/catalog.ts';
@@ -59,7 +60,7 @@ export async function buildOverviewReport(
   for (const file of sourceFiles) {
     if (analyzed.has(file.path)) continue;
     const language = sourceLanguage(file.path);
-    const cause = language === 'TypeScript' ? 'index' : 'language';
+    const cause = isSourcePath(file.path) ? 'index' : 'language';
     const known = unanalyzed.get(`${cause}:${language}`) ?? { language, count: 0, cause };
     known.count += 1;
     unanalyzed.set(`${cause}:${language}`, known);

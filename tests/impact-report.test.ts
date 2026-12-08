@@ -120,6 +120,29 @@ test('a Go-only merge stays file-level and says symbol traversal is unavailable 
   strictEqual(report.summary.dependents, 0);
 });
 
+test('a merge of .js and .jsx files gets symbol findings and dependents', async (context) => {
+  const js = {
+    'lib/util.js': 'export function helper() {\n  return 1;\n}\n',
+    'ui/Card.jsx': "import { helper } from '../lib/util.js';\nexport function Card() {\n  return helper();\n}\n",
+    'ui/Page.jsx': "import { Card } from './Card.jsx';\nexport function Page() {\n  return <Card />;\n}\n",
+    'tools/run.mjs': "import { helper } from '../lib/util.js';\nexport const run = () => helper();\n",
+    'tools/old.cjs': 'function legacy() {\n  return 1;\n}\nmodule.exports = { legacy };\n',
+  };
+  const merge = createMerge(context, js, {
+    ...js,
+    'lib/util.js': js['lib/util.js'].replace('return 1;', 'return 11;'),
+    'tools/old.cjs': js['tools/old.cjs'].replace('return 1;', 'return 2;'),
+  });
+  const report = await merge.impact();
+  strictEqual(report.state, 'available');
+  const helper = report.findings.find((finding) => finding.changed.id === 'symbol:lib/util.js#helper');
+  ok(helper, 'the changed function is a symbol finding');
+  strictEqual(helper.traversal, 'indexed');
+  deepStrictEqual(helper.dependents.map((item) => `${item.node.name}:${item.hops}`).sort(), ['Card:1', 'Page:2', 'run:1']);
+  ok(report.findings.some((finding) => finding.changed.id === 'symbol:tools/old.cjs#legacy'));
+  strictEqual(report.coverage.limits.filter((limit) => limit.kind === 'unindexed-language').length, 0);
+});
+
 test('reports unavailable when no local Git data exists', async (context) => {
   const app = createApp({ gitRoot: join(tmpdir(), 'repo-master-missing-root') });
   context.after(() => app.close());
