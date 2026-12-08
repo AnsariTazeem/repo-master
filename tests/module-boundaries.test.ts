@@ -27,7 +27,10 @@ const crossings = sourceFiles(root).flatMap(imports).flatMap(([from, to]) => {
 });
 
 test('every domain module has one public entry', () => {
-  for (const domain of domains) ok(existsSync(join(root, domain, 'index.ts')), `${domain} has no index.ts`);
+  for (const domain of domains) {
+    ok(existsSync(join(root, domain, 'index.ts')), `${domain} has no index.ts`);
+    ok(sourceFiles(join(root, domain)).some((file) => !file.endsWith('/index.ts')), `${domain} has no modules`);
+  }
 });
 
 test('modules reach other domains only through their entry', () => {
