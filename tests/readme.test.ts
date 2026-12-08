@@ -29,7 +29,7 @@ test('every configuration variable is read in src or scripts', () => {
 });
 
 test('every listed route exists in the server', () => {
-  const app = readFileSync('src/server/app.ts', 'utf8');
+  const app = sourceFiles('src/server/http/routes').map((file) => readFileSync(file, 'utf8')).join('\n');
   const routes = [...section('API').matchAll(/^- `(GET|POST) (\/[^`]+)`/gm)];
   ok(routes.length > 0);
   for (const [, method, path] of routes) {
