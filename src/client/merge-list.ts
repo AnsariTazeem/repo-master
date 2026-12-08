@@ -25,3 +25,13 @@ export function mergeRows(loaded: readonly MergeRecord[], incoming: readonly Mer
     (a, b) => (b.mergedAt ?? '').localeCompare(a.mergedAt ?? '') || b.number - a.number,
   );
 }
+
+const countable = (merge: MergeRecord) => merge.status === undefined || merge.status === 'ready' || merge.status === 'partial';
+
+/** Numbers of rows in the window whose landed file count is not known yet. */
+export function mergesNeedingCounts(rows: readonly MergeRecord[], start: number, end: number, known: ReadonlyMap<number, number>) {
+  return rows
+    .slice(start, end)
+    .filter((merge) => countable(merge) && !known.has(merge.number))
+    .map((merge) => merge.number);
+}

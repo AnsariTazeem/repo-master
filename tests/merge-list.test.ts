@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeRows, mergeRowHeight, scrollTopForRow, visibleRange } from '../src/client/merge-list.ts';
+import { mergeRows, mergeRowHeight, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../src/client/merge-list.ts';
 
 const merge = (number: number, mergedAt?: string) => ({ number, url: '', before: '', landed: '', ...(mergedAt ? { mergedAt } : {}) });
 
@@ -25,4 +25,10 @@ test('adds merges without duplicating a PR and keeps the newest first', () => {
   const loaded = [merge(5, '2026-02-05T00:00:00Z'), merge(3, '2026-02-03T00:00:00Z')];
   const next = mergeRows(loaded, [merge(3, '2026-02-03T00:00:00Z'), merge(4, '2026-02-04T00:00:00Z'), merge(9)]);
   deepStrictEqual(next.map((item) => item.number), [5, 4, 3, 9]);
+});
+
+test('lists visible ready merges whose file count is unknown', () => {
+  const rows = [merge(5), { ...merge(4), status: 'queued' as const }, merge(3), merge(2), { ...merge(1), status: 'partial' as const }];
+  deepStrictEqual(mergesNeedingCounts(rows, 0, 4, new Map([[3, 7]])), [5, 2]);
+  deepStrictEqual(mergesNeedingCounts(rows, 4, 10, new Map()), [1]);
 });

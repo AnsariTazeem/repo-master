@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
-import { listMergePage, type MergeRecord, type RepositorySummary } from '../api.ts';
+import { listMergePage, readInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { isPending, plural, shortRevision } from '../format.ts';
 import { indexNote } from '../indexing.ts';
 import { mergeProgress, waitingForGithub } from '../state-view.ts';
 import { ProgressBar, Skeleton } from './states.tsx';
-import { mergeRowHeight, mergeRows, scrollTopForRow, visibleRange } from '../merge-list.ts';
+import { mergeRowHeight, mergeRows, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../merge-list.ts';
 
 const unready = (merge: MergeRecord) => merge.status === 'queued' || merge.status === 'importing' || merge.status === 'failed';
 
@@ -68,6 +68,7 @@ export function MergedPrs({
   const filterId = useId();
   const list = useRef<HTMLDivElement>(null);
   const [focusRow, setFocusRow] = useState<{ index: number }>();
+  const [counts, setCounts] = useState<ReadonlyMap<number, number>>(new Map());
   const key = `${repository?.id}:${term}:${attempt}`;
   const pending = isPending(repository?.status);
   const current = loaded?.key === key ? loaded : undefined;
@@ -106,6 +107,25 @@ export function MergedPrs({
     const timer = setTimeout(() => setTick((value) => value + 1), 1500);
     return () => clearTimeout(timer);
   }, [pending, tick]);
+
+  // File counts for the cards on screen, read one merge at a time.
+  const windowStart = visibleRange(scrollTop, viewportHeight, current?.rows.length ?? 0);
+  const wanted = current ? mergesNeedingCounts(current.rows, windowStart.start, windowStart.end, counts) : [];
+  const nextCount = wanted[0];
+  useEffect(() => {
+    setCounts(new Map());
+  }, [repository?.id]);
+  useEffect(() => {
+    if (!repository || nextCount === undefined) return;
+    const request = new AbortController();
+    readInventory(repository, nextCount, request.signal)
+      .then((inventory) => {
+        const value = inventory.state === 'available' ? inventory.files.length : -1;
+        setCounts((previous) => new Map(previous).set(nextCount, value));
+      })
+      .catch(() => !request.signal.aborted && setCounts((previous) => new Map(previous).set(nextCount, -1)));
+    return () => request.abort();
+  }, [repository?.id, nextCount]);
 
   useEffect(() => {
     if (focusRow) list.current?.querySelector<HTMLElement>(`[data-index="${focusRow.index}"] button`)?.focus();
@@ -177,6 +197,10 @@ export function MergedPrs({
     move(index, Math.min(Math.max(target, 0), rows.length));
   };
 
+  const fileCountFor = (number: number) => {
+    const known = number === selected && fileCount !== undefined ? fileCount : counts.get(number);
+    return known === undefined || known < 0 ? undefined : known;
+  };
   const indexing = mergeProgress(rows);
   const { start, end } = visibleRange(scrollTop, viewportHeight, rows.length);
   const noRows = pending ? 'Looking for merged PRs…' : term ? 'No merged PRs match this search.' : 'No merged PRs are recorded for this repository.';
@@ -231,7 +255,7 @@ export function MergedPrs({
                       <span className="merge-number">#{merge.number}</span> {merge.title ?? ''}
                     </span>
                     <span className="merge-meta">
-                      {[merge.author, merge.mergedAt?.slice(0, 10), merge.number === selected && fileCount !== undefined ? plural(fileCount, 'file') : undefined].filter(Boolean).join(' · ')}
+                      {[merge.author, merge.mergedAt?.slice(0, 10), fileCountFor(merge.number) !== undefined ? plural(fileCountFor(merge.number)!, 'file') : undefined].filter(Boolean).join(' · ')}
                       {merge.status && (
                         <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
                           {' · '}
