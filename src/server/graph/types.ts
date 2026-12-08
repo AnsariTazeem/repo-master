@@ -1,7 +1,9 @@
-export const indexerVersion = 'ts-syntax-2';
+export const indexerVersion = 'syntax-3';
 
-export type NodeKind = 'file' | 'function' | 'component' | 'class' | 'const';
-export type EdgeKind = 'imports' | 'calls' | 'renders' | 'reexports' | 'lazy-imports';
+export type NodeKind =
+  | 'file' | 'function' | 'component' | 'class' | 'const'
+  | 'method' | 'struct' | 'interface' | 'trait' | 'module' | 'enum' | 'type';
+export type EdgeKind = 'imports' | 'calls' | 'renders' | 'reexports' | 'lazy-imports' | 'references';
 /** How an edge target was determined: from the use site, through a lazy binding, or only down to its file. */
 export type EdgeBasis = 'syntax' | 'lazy-binding' | 'file';
 export type GapKind =
@@ -28,7 +30,7 @@ export interface GraphNode {
   kind: NodeKind;
   name: string;
   path: string;
-  /** `typescript` for parsed sources, otherwise the file extension. */
+  /** `typescript` for TypeScript and JavaScript sources, the language id for other indexed languages, otherwise the file extension. */
   language: string;
   exported: boolean;
   exportNames: string[];

@@ -103,7 +103,7 @@ const languageNames: Record<string, string> = {
   '.sh': 'Shell', '.sql': 'SQL', '.graphql': 'GraphQL', '.gql': 'GraphQL', '.proto': 'Protocol Buffers',
 };
 
-/** Language name for a source path. The symbol index reads TypeScript and JavaScript. */
+/** Language name for a source path. */
 export function sourceLanguage(path: string) {
   const extension = posix.extname(path).toLowerCase();
   if (isSourcePath(path)) return languageNames[extension] ?? 'TypeScript';
@@ -123,6 +123,8 @@ export interface CoverageInput {
   /** Source files whose symbols were read from the index. */
   analyzedFiles: number;
   unanalyzed: readonly UnanalyzedSource[];
+  /** Languages of the files whose symbols were analyzed. */
+  analyzedLanguages?: readonly string[];
 }
 
 export interface CoverageStatement {
@@ -153,11 +155,13 @@ export function coverageStatement(input: CoverageInput): CoverageStatement {
   if (input.analyzedFiles <= 0) {
     return { state: 'missing', sentence: `No symbols were analyzed: ${missing || 'no index is available'}. ${listed}` };
   }
+  const languages = [...new Set(input.analyzedLanguages ?? [])].sort();
+  const named = languages.length ? ` Languages analyzed: ${languages.join(', ')}.` : '';
   if (input.analyzedFiles >= input.sourceFiles && !gaps.length) {
-    return { state: 'full', sentence: `Analyzed symbols in all ${sourceFiles(input.sourceFiles)}. ${listed}` };
+    return { state: 'full', sentence: `Analyzed symbols in all ${sourceFiles(input.sourceFiles)}.${named} ${listed}` };
   }
   return {
     state: 'partial',
-    sentence: `Analyzed symbols in ${input.analyzedFiles} of ${sourceFiles(input.sourceFiles)}. Not analyzed: ${missing}. ${listed}`,
+    sentence: `Analyzed symbols in ${input.analyzedFiles} of ${sourceFiles(input.sourceFiles)}.${named} Not analyzed: ${missing}. ${listed}`,
   };
 }

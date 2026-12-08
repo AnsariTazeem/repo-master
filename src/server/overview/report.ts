@@ -89,6 +89,7 @@ export async function buildOverviewReport(
       sourceFiles: sourceFiles.length,
       analyzedFiles: sourceFiles.filter((file) => analyzed.has(file.path)).length,
       unanalyzed: [...unanalyzed.values()],
+      analyzedLanguages: sourceFiles.filter((file) => analyzed.has(file.path)).map((file) => sourceLanguage(file.path)),
     }),
   };
 }

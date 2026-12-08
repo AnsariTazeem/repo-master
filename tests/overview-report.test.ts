@@ -38,7 +38,7 @@ function createMerge(context: TestContext, first: Record<string, string>, second
 }
 
 const util = 'export function helper() {\n  return 1;\n}\n\nexport function other() {\n  return 2;\n}\n';
-const base = { 'lib/util.ts': util, 'docs/guide.md': '# Guide\n', 'main.go': 'package main\n\nfunc Run() {}\n' };
+const base = { 'lib/util.ts': util, 'docs/guide.md': '# Guide\n', 'Main.kt': 'fun run() {}\n', 'main.go': 'package main\n\nfunc Run() {}\n' };
 
 test('overview groups files, lists changed symbols and states full coverage', async (context) => {
   const merge = createMerge(context, base, {
@@ -57,12 +57,13 @@ test('overview groups files, lists changed symbols and states full coverage', as
   ok(report.coverage.sentence.startsWith('Analyzed symbols in all 1 changed source file.'), report.coverage.sentence);
 });
 
-test('overview reports partial coverage when a changed Go file has no symbol support', async (context) => {
-  const merge = createMerge(context, base, { ...base, 'lib/util.ts': util.replace('return 1;', 'return 11;'), 'main.go': 'package main\n\nfunc Run() { println() }\n' });
+test('overview reports partial coverage when a changed Kotlin file has no symbol support', async (context) => {
+  const merge = createMerge(context, base, { ...base, 'lib/util.ts': util.replace('return 1;', 'return 11;'), 'Main.kt': 'fun run() { println() }\n' });
   const report = await merge.overview();
   strictEqual(report.coverage.state, 'partial');
   ok(report.coverage.sentence.includes('Analyzed symbols in 1 of 2 changed source files.'), report.coverage.sentence);
-  ok(report.coverage.sentence.includes('Go symbol coverage is unavailable (1 file)'), report.coverage.sentence);
+  ok(report.coverage.sentence.includes('Languages analyzed: TypeScript.'), report.coverage.sentence);
+  ok(report.coverage.sentence.includes('Kotlin symbol coverage is unavailable (1 file)'), report.coverage.sentence);
 });
 
 test('overview does not list JavaScript as unavailable', async (context) => {
@@ -71,7 +72,8 @@ test('overview does not list JavaScript as unavailable', async (context) => {
   const report = await merge.overview();
   strictEqual(report.state, 'available');
   strictEqual(report.coverage.state, 'full');
-  ok(!report.coverage.sentence.includes('JavaScript'), report.coverage.sentence);
+  ok(!report.coverage.sentence.includes('unavailable'), report.coverage.sentence);
+  ok(report.coverage.sentence.includes('Languages analyzed: JavaScript.'), report.coverage.sentence);
   strictEqual(report.symbols[0]?.path, 'lib/util.js');
 });
 
@@ -127,9 +129,10 @@ test('Rocket.Chat #43647 overview shows a tests group', async (context) => {
   strictEqual(report.groups.reduce((sum, group) => sum + group.count, 0), report.changedFiles);
 });
 
-test('GitHub CLI #15238 overview states that Go symbol coverage is unavailable', async (context) => {
+test('GitHub CLI #15238 overview analyzes Go symbols and names the language', async (context) => {
   const report = await fixtureOverview(context, 'cli/cli/merges/15238');
-  strictEqual(report.coverage.state, 'missing');
-  ok(report.coverage.sentence.includes('Go symbol coverage is unavailable'), report.coverage.sentence);
-  deepStrictEqual(report.symbols, []);
+  strictEqual(report.coverage.state, 'full');
+  ok(report.coverage.sentence.includes('Languages analyzed: Go.'), report.coverage.sentence);
+  ok(!report.coverage.sentence.includes('unavailable'), report.coverage.sentence);
+  ok(report.symbols.some((entry) => entry.path === 'pkg/cmd/pr/review/review.go' && entry.symbols.some((symbol) => symbol.name === 'reviewRun')));
 });

@@ -105,19 +105,34 @@ test('changed lines outside any symbol become a file-level finding with its impo
   deepStrictEqual(file.dependents.map((item) => `${item.node.path}:${item.hops}:${item.path[0].kind}`), ['ui/Card.tsx:1:imports', 'ui/Page.tsx:2:imports']);
 });
 
-test('a Go-only merge stays file-level and says symbol traversal is unavailable for Go', async (context) => {
+test('a Kotlin-only merge stays file-level and says symbol traversal is unavailable for Kotlin', async (context) => {
   const merge = createMerge(
     context,
-    { 'cmd/main.go': 'package main\n\nfunc main() {}\n', 'README.md': '# App\n' },
-    { 'cmd/main.go': 'package main\n\nfunc main() { run() }\n', 'README.md': '# App\n' },
+    { 'cmd/Main.kt': 'fun main() {}\n', 'README.md': '# App\n' },
+    { 'cmd/Main.kt': 'fun main() { run() }\n', 'README.md': '# App\n' },
   );
   const report = await merge.impact();
   strictEqual(report.state, 'available');
-  deepStrictEqual(report.findings.map((finding) => [finding.changed.scope, finding.changed.path, finding.traversal]), [['file', 'cmd/main.go', 'unavailable']]);
+  deepStrictEqual(report.findings.map((finding) => [finding.changed.scope, finding.changed.path, finding.traversal]), [['file', 'cmd/Main.kt', 'unavailable']]);
   deepStrictEqual(report.coverage.limits.map((limit) => [limit.kind, limit.language, limit.detail]), [
-    ['unindexed-language', 'Go', 'Symbol traversal is unavailable for Go; these changes stay file-level.'],
+    ['unindexed-language', 'Kotlin', 'Symbol traversal is unavailable for Kotlin; these changes stay file-level.'],
   ]);
   strictEqual(report.summary.dependents, 0);
+});
+
+test('a Go merge maps hunks to functions and reports the calling function as a dependent', async (context) => {
+  const files = {
+    'util/util.go': 'package util\n\nfunc Format(v string) string {\n\treturn v\n}\n',
+    'cmd/main.go': 'package main\n\nimport "example.com/app/util"\n\nfunc main() {\n\tutil.Format("x")\n}\n',
+  };
+  const merge = createMerge(context, files, { ...files, 'util/util.go': files['util/util.go'].replace('return v', 'return v + "!"') });
+  const report = await merge.impact();
+  strictEqual(report.state, 'available');
+  const finding = report.findings.find((item) => item.changed.id === 'symbol:util/util.go#Format')!;
+  strictEqual(finding.changed.scope, 'symbol');
+  strictEqual(finding.changed.language, 'go');
+  deepStrictEqual(finding.dependents.map((item) => [item.node.id, item.hops, item.path[0].kind]), [['symbol:cmd/main.go#main', 1, 'calls']]);
+  ok(!report.coverage.limits.some((limit) => limit.kind === 'unindexed-language'));
 });
 
 test('a merge of .js and .jsx files gets symbol findings and dependents', async (context) => {

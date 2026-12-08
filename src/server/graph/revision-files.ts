@@ -1,13 +1,15 @@
 import { spawn } from 'node:child_process';
 import { missingBlobIds, treeBlobs } from '../git/blob-fetch.ts';
 import { commitPattern, requireCommit, runGit } from '../git/run-git.ts';
+import { adapterConfigured } from './languages/index.ts';
 
 export const defaultFileBudget = 600;
 export const maxBlobBytes = 1024 * 1024;
 const maxAncestorLevels = 2;
 
 export const sourceExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const;
-export const isSourcePath = (path: string) => sourceExtensions.some((extension) => path.endsWith(extension));
+/** Paths whose symbols the indexer reads: TypeScript and JavaScript, and the languages with an adapter. */
+export const isSourcePath = (path: string) => sourceExtensions.some((extension) => path.endsWith(extension)) || adapterConfigured(path) !== undefined;
 
 /** Lists every blob path of a commit straight from Git objects. */
 export async function listRevisionFiles(repository: string, commit: string): Promise<string[]> {

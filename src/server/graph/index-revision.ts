@@ -4,6 +4,7 @@ import { runGit } from '../git/run-git.ts';
 import { inspectLandedChanges } from '../git/landed-changes.ts';
 import { defaultCatalog, type RepositoryRecord } from '../merges/catalog.ts';
 import { buildGraph } from './build-graph.ts';
+import { loadAdapters } from './languages/index.ts';
 import type { GraphStore, PublishInput, SnapshotRecord } from './graph-store.ts';
 import { defaultFileBudget, isSourcePath, listRevisionFiles, readRevisionBlobs, selectScope } from './revision-files.ts';
 import { indexerVersion, type CoverageGap, type CoverageSummary } from './types.ts';
@@ -73,10 +74,14 @@ export async function buildRevisionSnapshot(
   const blobs = (await readRevisionBlobs(repositoryPath, commit, sourcePaths)).map((blob) =>
     blob.skipped === 'missing' && overLimit.has(blob.path) ? { path: blob.path, skipped: 'fetch-limit' as const } : blob,
   );
+  const grammarFailures = await loadAdapters(sourcePaths);
   const facts = buildGraph(
     [...blobs, ...scope.files.filter((path) => !isSourcePath(path)).map((path) => ({ path }))],
     revisionPaths,
   );
+  for (const failure of grammarFailures) {
+    facts.gaps.push({ kind: 'unreadable-file', path: '', detail: `${failure.language} support could not be loaded: ${failure.reason}` });
+  }
   if (scope.omitted > 0) {
     facts.gaps.push({
       kind: 'budget',

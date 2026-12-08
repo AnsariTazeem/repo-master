@@ -36,8 +36,8 @@ test('Rocket.Chat #40991 answers the embedded-room question with cited source li
   ok(embedded.impact?.dependent, 'the embedded opener lies on an impact path');
 });
 
-test('GitHub CLI #15238 states that the Go caller inventory is unverified', async (context) => {
-  const answer = await ask(context, 'cli/cli', 15238, 'Which Go callers use the changed upload code?');
-  ok(answer.unverified.some((note) => note.includes('The Go caller inventory is unverified')), answer.unverified.join('|'));
+test('GitHub CLI #15238 no longer reports the Go caller inventory as unverified', async (context) => {
+  const answer = await ask(context, 'cli/cli', 15238, 'Which Go callers use the changed review code?');
+  ok(!answer.unverified.some((note) => note.includes('The Go caller inventory is unverified')), answer.unverified.join('|'));
   ok(answer.sentences.every((sentence) => sentence.citations.length > 0));
 });

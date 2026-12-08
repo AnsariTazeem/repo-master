@@ -4,6 +4,7 @@ import { inspectLandedChanges, type ChangedPath } from '../git/landed-changes.ts
 import { fileNodeId } from '../graph/parse-file.ts';
 import type { GraphStore, SnapshotKey, SnapshotRecord } from '../graph/graph-store.ts';
 import { indexRevision } from '../graph/index-revision.ts';
+import { adapterConfigured } from '../graph/languages/index.ts';
 import { isSourcePath } from '../graph/revision-files.ts';
 import type { GraphEdge, GraphNode, SourceSpan } from '../graph/types.ts';
 import { repositoryId, type MergeRecord, type RepositoryRecord } from '../merges/catalog.ts';
@@ -24,7 +25,7 @@ export interface ImpactNodeRef {
   name: string;
   kind: GraphNode['kind'];
   path: string;
-  /** `typescript` for indexed sources, otherwise the file extension. */
+  /** `typescript` for TypeScript and JavaScript, the language id for other indexed languages, otherwise the file extension. */
   language: string;
 }
 
@@ -118,6 +119,9 @@ const fileRef = (path: string, language: string): ImpactNodeRef => ({
   id: fileNodeId(path), name: posix.basename(path), kind: 'file', path, language,
 });
 
+/** Language id stored on indexed nodes of a path. */
+const indexedLanguage = (path: string) => adapterConfigured(path)?.id ?? 'typescript';
+
 const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
 const unindexedDetail = (language: string) =>
@@ -197,7 +201,7 @@ export async function buildImpactReport(
       continue;
     }
     if (!snapshots || !options.graph) {
-      findings.push(unavailableFinding(file, 'typescript', 'No graph index is available, so this change stays file-level.'));
+      findings.push(unavailableFinding(file, indexedLanguage(file.path), 'No graph index is available, so this change stays file-level.'));
       continue;
     }
     const graph = options.graph;
@@ -207,7 +211,7 @@ export async function buildImpactReport(
     const before = file.status === 'A' ? [] : nodesAt(beforeKey);
     if (!after.length && !before.length) {
       addLimit('scope', { kind: 'out-of-scope', detail: 'Changed files outside the indexed scope stay file-level.' }, file.path);
-      findings.push(unavailableFinding(file, 'typescript', 'This file is outside the indexed scope, so it stays file-level.'));
+      findings.push(unavailableFinding(file, indexedLanguage(file.path), 'This file is outside the indexed scope, so it stays file-level.'));
       continue;
     }
 

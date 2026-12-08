@@ -13,7 +13,7 @@ const util = 'export function loadRoom() {\n  return 1;\n}\n\nexport function ot
 const files: Record<string, string> = {
   'lib/util.ts': util,
   'ui/RoomView.tsx': "import { loadRoom } from '../lib/util';\nexport function RoomView() {\n  return loadRoom();\n}\n",
-  'cmd/main.go': 'package main\n\nfunc Run() int {\n  return 1\n}\n',
+  'cmd/Main.kt': 'fun run(): Int {\n  return 1\n}\n',
 };
 const saved = process.env.SIE_API_KEY;
 beforeEach(() => delete process.env.SIE_API_KEY);
@@ -40,7 +40,7 @@ async function setup(context: TestContext) {
     return git('rev-parse', 'HEAD');
   };
   const before = commit(files);
-  const landed = commit({ 'lib/util.ts': util.replace('return 1;', 'return 11;'), 'cmd/main.go': files['cmd/main.go'].replace('return 1', 'return 2') });
+  const landed = commit({ 'lib/util.ts': util.replace('return 1;', 'return 11;'), 'cmd/Main.kt': files['cmd/Main.kt'].replace('return 1', 'return 2') });
   // A later commit moves the same lines, so a citation must keep pointing at the pinned revision.
   const later = commit({ 'lib/util.ts': `// header\n// header\n${util}` });
   const store = openStore(':memory:', []);
@@ -74,7 +74,7 @@ test('every sentence carries citations that resolve to the pinned revision', asy
   const view = answer.citations.find((citation) => citation.symbol === 'RoomView')!;
   deepStrictEqual(loadRoom.impact, { endpoint: 'symbol:lib/util.ts#loadRoom' });
   deepStrictEqual(view.impact, { endpoint: 'symbol:lib/util.ts#loadRoom', dependent: 'symbol:ui/RoomView.tsx#RoomView' });
-  ok(answer.sentences.every((sentence) => /[\w/]+\.(?:tsx?|go)/.test(sentence.text)));
+  ok(answer.sentences.every((sentence) => /[\w/]+\.(?:tsx?|kt)/.test(sentence.text)));
 });
 
 test('citations stay on the pinned revision after later commits move the lines', async (context) => {
@@ -87,9 +87,9 @@ test('citations stay on the pinned revision after later commits move the lines',
 
 test('an unindexed language is reported as unverified instead of claimed', async (context) => {
   const { ask } = await setup(context);
-  const answer = await ask('Which callers use Run in main.go?');
-  ok(answer.unverified.some((note) => note.startsWith('The Go caller inventory is unverified')), answer.unverified.join('|'));
-  ok(answer.citations.some((citation) => citation.path === 'cmd/main.go'));
+  const answer = await ask('Which callers use run in Main.kt?');
+  ok(answer.unverified.some((note) => note.startsWith('The Kotlin caller inventory is unverified')), answer.unverified.join('|'));
+  ok(answer.citations.some((citation) => citation.path === 'cmd/Main.kt'));
   ok(answer.sentences.some((sentence) => sentence.text.includes('symbol-level analysis is unavailable')));
 });
 
