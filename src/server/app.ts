@@ -13,6 +13,7 @@ import type { ImportService } from './imports/service.ts';
 import { RequestError } from './imports/repository-url.ts';
 import { readFilePatch } from './git/file-patch.ts';
 import { isTreePath, maxSourceLines, parseRange, readSourceRange } from './git/source-range.ts';
+import { isPaged, pageMerges, PageError, type PageQuery } from './merges/page.ts';
 import { readMergeInventory } from './merges/inventory.ts';
 import { prepareMergeBlobs } from './merges/merge-blobs.ts';
 import { isUsable, localGitPath, resolveMerge } from './merges/resolve.ts';
@@ -89,25 +90,48 @@ export function createApp({
     }
   });
 
-  app.get<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges', (request, reply) => {
+  app.get<{ Params: RepositoryParams; Querystring: PageQuery }>('/api/repositories/:owner/:name/merges', (request, reply) => {
     const repository = lookup(request.params);
     if (!repository) return reply.code(404).send({ error: 'Unknown repository' });
 
+    // Without paging parameters the whole list is returned, oldest number first.
+    const paged = isPaged(request.query);
+    let page;
+    try {
+      page = paged ? pageMerges(repository.merges, request.query) : { merges: repository.merges, nextCursor: null };
+    } catch (error) {
+      if (error instanceof PageError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
     return {
       repository: repositoryId(repository),
       defaultBranch: repository.defaultBranch,
       status: summarize(repository).status,
-      merges: repository.merges.map(({ number, url, before, landed, basis, status, reason, label }) => ({
+      merges: page.merges.map(({ number, url, before, landed, basis, mergedAt, title, author, status, reason, label }) => ({
         number,
         url,
         before,
         landed,
         ...(basis ? { basis } : {}),
+        ...(paged && mergedAt ? { mergedAt } : {}),
+        ...(paged && title ? { title } : {}),
+        ...(paged && author ? { author } : {}),
         status: status ?? 'ready',
         ...(reason ? { reason } : {}),
         ...(label ? { label } : {}),
       })),
+      ...(paged ? { nextCursor: page.nextCursor, olderAvailable: repository.olderAvailable === true } : {}),
     };
+  });
+
+  app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', async (request, reply) => {
+    if (!imports) return reply.code(501).send({ error: 'Importing repositories is not enabled' });
+    try {
+      return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
+    } catch (error) {
+      if (error instanceof RequestError) return reply.code(error.status).send({ error: error.message });
+      throw error;
+    }
   });
 
   app.get<{ Params: RepositoryParams & { number: string } }>(

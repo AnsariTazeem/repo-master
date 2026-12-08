@@ -1,7 +1,7 @@
 import { prepareRepository } from '../git/fetch.ts';
 import { localRepositoryPath } from '../merges/inventory.ts';
 import type { ImportStatus } from '../merges/catalog.ts';
-import type { ImportJob, Store } from '../store/store.ts';
+import type { ImportCursor, ImportJob, Store } from '../store/store.ts';
 import { GithubError, type GithubClient } from './github.ts';
 import { ImportFailure, resolveLanding } from './landing.ts';
 
@@ -38,6 +38,34 @@ function resetMs(resetAt: number | undefined): number | undefined {
   return resetAt !== undefined && Number.isFinite(resetAt) && resetAt > 0 ? resetAt * 1000 : undefined;
 }
 
+/** Number of newer merges one refresh may list. */
+const refreshLimit = 100;
+
+const details = (pull: { title?: string; author?: string }) => ({
+  ...(pull.title ? { title: pull.title } : {}),
+  ...(pull.author ? { author: pull.author } : {}),
+});
+
+type MergePoint = { mergedAt: string; number: number };
+const later = (a: MergePoint, b: MergePoint) => (a.mergedAt.localeCompare(b.mergedAt) || a.number - b.number) >= 0;
+
+/** Widens the imported window by the pulls just listed; a short page means no older merge is left. */
+function advanceCursor(
+  cursor: ImportCursor | undefined,
+  pulls: readonly MergePoint[],
+  mode: 'older' | 'refresh',
+  limit: number,
+): ImportCursor {
+  let { oldest, newest } = cursor ?? {};
+  for (const pull of pulls) {
+    const point = { mergedAt: pull.mergedAt, number: pull.number };
+    if (!newest || later(point, newest)) newest = point;
+    if (!oldest || !later(point, oldest)) oldest = point;
+  }
+  const exhausted = cursor ? cursor.exhausted || (mode === 'older' && pulls.length < limit) : pulls.length < limit;
+  return { ...(oldest ? { oldest } : {}), ...(newest ? { newest } : {}), exhausted };
+}
+
 const resetTime = (resetAtMs: number) => new Date(resetAtMs).toISOString();
 
 export function createImporter({
@@ -57,7 +85,13 @@ export function createImporter({
     const remote = remoteUrl(owner, name);
     await prepareRepository(gitPath, remote);
 
-    const pulls = await github.mergedPulls(owner, name, job.branch, job.limit);
+    const cursor = store.importCursor(repositoryId, job.branch);
+    const older = job.mode === 'older' && cursor?.oldest !== undefined && !cursor.exhausted;
+    const refreshing = !older && cursor !== undefined;
+    const since = store.earliestUnfinished(repositoryId) ?? cursor?.newest?.mergedAt;
+    const window = older ? { olderThan: cursor.oldest } : refreshing && since ? { since } : undefined;
+    const listLimit = refreshing ? Math.max(job.limit, refreshLimit) : job.limit;
+    const pulls = await github.mergedPulls(owner, name, job.branch, listLimit, window);
     const known = store.mergeStatuses(repositoryId);
     const pending = pulls.filter((pull) => !done(known.get(pull.number) ?? 'queued'));
     for (const pull of pending) {
@@ -67,6 +101,7 @@ export function createImporter({
         before: '',
         landed: '',
         mergedAt: pull.mergedAt,
+        ...details(pull),
         status: 'queued',
       });
     }
@@ -75,11 +110,11 @@ export function createImporter({
     for (const [index, listed] of pending.entries()) {
       if (!store.extendLease(job, now(), leaseMs)) return 'lost';
       const { number } = listed;
-      const merge = { number, url: `https://github.com/${owner}/${name}/pull/${number}`, before: '', landed: '' };
+      const merge = { number, url: `https://github.com/${owner}/${name}/pull/${number}`, before: '', landed: '', mergedAt: listed.mergedAt, ...details(listed) };
       store.saveMerge(repositoryId, { ...merge, status: 'importing' });
       try {
         const landing = await resolveLanding({ github, owner, name, gitPath, remote }, listed);
-        store.saveMerge(repositoryId, { ...merge, mergedAt: listed.mergedAt, ...landing });
+        store.saveMerge(repositoryId, { ...merge, mergedAt: listed.mergedAt, ...details(listed), ...landing });
       } catch (error) {
         if (error instanceof GithubError && error.status === 429) {
           const retryAfterMs = resetMs(error.resetAt) ?? backoffAt(job);
@@ -91,6 +126,7 @@ export function createImporter({
               before: '',
               landed: '',
               mergedAt: waiting.mergedAt,
+              ...details(waiting),
               status: 'queued',
               reason,
             });
@@ -106,6 +142,7 @@ export function createImporter({
       }
     }
     if (retryable && job.attempt < job.maxAttempts) return 'retry';
+    store.saveImportCursor(repositoryId, job.branch, advanceCursor(cursor, pulls, older ? 'older' : 'refresh', job.limit));
     return 'finished';
   }
 
