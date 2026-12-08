@@ -1,3 +1,5 @@
+import { useState, type ReactNode } from 'react';
+import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import {
   type MergeInventory,
   type MergeRecord,
@@ -6,6 +8,8 @@ import {
 import { type Loadable } from '../hooks.ts';
 import { FileGraphView } from './diff.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
+import { RepositoryMap } from './repository-map.tsx';
+import { Tabs } from './tabs.tsx';
 
 export function LandedMap({
   repository,
@@ -13,6 +17,7 @@ export function LandedMap({
   inventory,
   selectedPath,
   onSelectPath,
+  onSelectRepositoryPath = onSelectPath,
   impact,
   onSelectEdge,
 }: {
@@ -21,6 +26,8 @@ export function LandedMap({
   inventory?: Loadable<MergeInventory>;
   selectedPath?: string;
   onSelectPath: (path: string) => void;
+  /** Called when a changed file is picked in the Repository view. */
+  onSelectRepositoryPath?: (path: string) => void;
   impact?: ImpactPathSelection;
   onSelectEdge: (index: number) => void;
 }) {
@@ -45,6 +52,19 @@ export function LandedMap({
         onSelectPath={onSelectPath}
       />
     );
+  if (!impact && repository && merge && inventory) {
+    body = (
+      <MapViews
+        key={`${repository.id}:${merge.number}`}
+        repository={repository}
+        merge={merge}
+        files={inventory.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : []}
+        selectedPath={selectedPath}
+        onSelectPath={onSelectRepositoryPath}
+        changes={body}
+      />
+    );
+  }
 
   return (
     <section className="panel map-area" aria-labelledby="map-heading">
@@ -52,5 +72,50 @@ export function LandedMap({
       <p>{merge ? `Merge scope: PR #${merge.number}` : 'No merge selected.'}</p>
       {body}
     </section>
+  );
+}
+
+function MapViews({
+  repository,
+  merge,
+  files,
+  selectedPath,
+  onSelectPath,
+  changes,
+}: {
+  repository: RepositorySummary;
+  merge: MergeRecord;
+  files: readonly ChangedPath[];
+  selectedPath?: string;
+  onSelectPath: (path: string) => void;
+  changes: ReactNode;
+}) {
+  const [view, setView] = useState('changes');
+  const [directory, setDirectory] = useState('');
+  return (
+    <Tabs
+      label="Map view"
+      idPrefix="map"
+      active={view}
+      onChange={setView}
+      tabs={[
+        { id: 'changes', label: 'Changed files', content: changes },
+        {
+          id: 'repository',
+          label: 'Repository',
+          content: (
+            <RepositoryMap
+              repository={repository}
+              merge={merge}
+              files={files}
+              directory={directory}
+              onOpenDirectory={setDirectory}
+              selectedPath={selectedPath}
+              onSelectPath={onSelectPath}
+            />
+          ),
+        },
+      ]}
+    />
   );
 }

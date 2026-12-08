@@ -4,6 +4,7 @@ import { scrollRowIntoView } from '../file-graph.ts';
 import { buildExplorerRows, filterExplorerRows } from '../workspace-panels.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
+import { FullTree } from './full-tree.tsx';
 
 export function Explorer({
   repository,
@@ -19,6 +20,7 @@ export function Explorer({
   onSelectPath: (path: string) => void;
 }) {
   const [query, setQuery] = useState('');
+  const [mode, setMode] = useState<'changed' | 'all'>('changed');
   const filterId = useId();
   const files = inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : undefined;
   const list = useRef<HTMLUListElement>(null);
@@ -32,8 +34,23 @@ export function Explorer({
   if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
 
   const rows = filterExplorerRows(buildExplorerRows(repository.name, files), query);
+  const modes = (
+    <div className="explorer-mode" role="group" aria-label="Files shown">
+      <button type="button" aria-pressed={mode === 'changed'} onClick={() => setMode('changed')}>Changed files</button>
+      <button type="button" aria-pressed={mode === 'all'} onClick={() => setMode('all')}>All files</button>
+    </div>
+  );
+  if (mode === 'all') {
+    return (
+      <div className="explorer">
+        {modes}
+        <FullTree key={merge.landed} repository={repository} merge={merge} files={files} selectedPath={selectedPath} onSelectPath={onSelectPath} />
+      </div>
+    );
+  }
   return (
     <div className="explorer">
+      {modes}
       <label className="filter" htmlFor={filterId}>
         Search files
       </label>

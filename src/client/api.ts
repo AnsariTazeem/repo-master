@@ -2,12 +2,14 @@ import type { MergeRecord } from '../server/merges/catalog.ts';
 import type { FilePatch, PatchHunk, PatchLine } from '../server/git/file-patch.ts';
 import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
+import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
 import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/overview/report.ts';
 
 export type { ImpactReport, ImpactResult, ImpactFinding, ImpactDependent, ImpactStep, ImpactNodeRef, CoverageLimit };
 import type { ChatAnswer, Citation } from '../server/chat/answer.ts';
 export type { ChatAnswer, Citation };
 export type { OverviewReport, OverviewResult, OverviewSymbol };
+export type { TreeEntry, TreeLevel };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
 
 export type FilePatchResponse = FilePatch & { path: string };
@@ -107,6 +109,12 @@ export const readSource = (
 ) =>
   getJson<SourceLines>(
     `${repositoryPath(repository)}/source?revision=${revision}&path=${encodeURIComponent(path)}&start=${range.start}&end=${range.end}`,
+    signal,
+  );
+
+export const readTree = (repository: RepositorySummary, revision: string, path: string, signal: AbortSignal) =>
+  getJson<TreeLevel & { repository: string }>(
+    `${repositoryPath(repository)}/tree?revision=${revision}${path ? `&path=${encodeURIComponent(path)}` : ''}`,
     signal,
   );
 
