@@ -7,7 +7,6 @@ import {
   changeDescription,
   changeMarker,
   countChanges,
-  formatBytes,
 } from '../repository-tree.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { Skeleton } from './states.tsx';
@@ -122,7 +121,7 @@ function TreeBlock({
       >
         <span className="tree-name">{entry.name}/</span>
         <span className="tree-meta">
-          {plural(entry.fileCount, 'file')} · {formatBytes(entry.size)}
+          {plural(entry.fileCount, 'file')}
         </span>
         {marker && <span className="tree-marker">{marker}</span>}
       </button>
@@ -134,7 +133,6 @@ function TreeBlock({
     return (
       <span className="tree-block tree-static" data-path={entry.path}>
         <span className="tree-name">{entry.name}</span>
-        <span className="tree-meta">{formatBytes(entry.size)}</span>
       </span>
     );
   }
@@ -149,7 +147,6 @@ function TreeBlock({
       aria-label={`${entry.name}, ${statusLabels[changed.status].toLowerCase()} file`}
     >
       <span className="tree-name">{entry.name}</span>
-      <span className="tree-meta">{formatBytes(entry.size)}</span>
       <span className={`status status-${changed.status}`}>{changed.status}</span>
     </button>
   );

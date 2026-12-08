@@ -11,8 +11,6 @@ export interface TreeEntry {
   kind: 'directory' | 'file' | 'symlink' | 'submodule';
   /** Files below a directory; 1 for a file, symlink or submodule. */
   fileCount: number;
-  /** Total bytes of the files below a directory, or the size of the file. */
-  size: number;
 }
 
 export interface TreeLevel {
@@ -31,7 +29,7 @@ export type TreeResult =
 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Reads one directory level of a pinned commit from its Git trees, with file counts and sizes per subtree. */
+/** Reads one directory level of a pinned commit from its Git trees, with a file count per subtree. */
 export async function readTreeLevel(repository: string, revision: string, path: string): Promise<TreeResult> {
   if (!commitPattern.test(revision)) {
     return { state: 'invalid', error: 'The revision must be a full lowercase commit ID' };
@@ -55,45 +53,69 @@ export async function readTreeLevel(repository: string, revision: string, path: 
 
   let listing: string;
   try {
-    listing = decode(await runGit(repository, ['ls-tree', '-r', '-l', '-z', object], { maxBuffer: maxListingBytes, timeout: 30_000 }));
+    listing = decode(await runGit(repository, ['ls-tree', '-z', object], { maxBuffer: maxListingBytes, timeout: 30_000 }));
   } catch {
     return { state: 'not-found', error: 'The directory could not be read from the local Git data' };
   }
 
-  const entries = new Map<string, TreeEntry>();
+  const entries: TreeEntry[] = [];
+  const treeIds = new Map<string, string>();
   for (const record of listing.split('\0')) {
     if (!record) continue;
     const tab = record.indexOf('\t');
-    const [mode, type, , sizeText] = record.slice(0, tab).split(/ +/);
-    const relative = record.slice(tab + 1);
-    const slash = relative.indexOf('/');
-    const name = slash < 0 ? relative : relative.slice(0, slash);
-    const size = Number(sizeText) || 0;
-    const existing = entries.get(name);
-    if (slash >= 0) {
-      if (existing) {
-        existing.fileCount += 1;
-        existing.size += size;
-      } else {
-        entries.set(name, { name, path: path ? `${path}/${name}` : name, kind: 'directory', fileCount: 1, size });
-      }
-      continue;
+    const [mode, type, id] = record.slice(0, tab).split(' ');
+    const name = record.slice(tab + 1);
+    const entryPath = path ? `${path}/${name}` : name;
+    if (type === 'tree') {
+      treeIds.set(entryPath, id);
+      entries.push({ name, path: entryPath, kind: 'directory', fileCount: 0 });
+    } else {
+      const kind = type === 'commit' ? 'submodule' : mode === '120000' ? 'symlink' : 'file';
+      entries.push({ name, path: entryPath, kind, fileCount: 1 });
     }
-    const kind = type === 'commit' ? 'submodule' : mode === '120000' ? 'symlink' : 'file';
-    entries.set(name, { name, path: path ? `${path}/${name}` : name, kind, fileCount: 1, size });
   }
 
-  const sorted = [...entries.values()].sort(
+  const sorted = entries.sort(
     (a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || byName(a.name, b.name),
   );
+  const shown = sorted.slice(0, maxTreeEntries);
+  try {
+    const directories = shown.filter((entry) => entry.kind === 'directory');
+    for (let start = 0; start < directories.length; start += countConcurrency) {
+      await Promise.all(
+        directories.slice(start, start + countConcurrency).map(async (entry) => {
+          entry.fileCount = await countFiles(repository, treeIds.get(entry.path)!);
+        }),
+      );
+    }
+  } catch {
+    return { state: 'not-found', error: 'The directory could not be read from the local Git data' };
+  }
   return {
     state: 'ok',
     tree: {
       revision,
       path,
-      entries: sorted.slice(0, maxTreeEntries),
+      entries: shown,
       total: sorted.length,
       omitted: Math.max(0, sorted.length - maxTreeEntries),
     },
   };
+}
+
+const countConcurrency = 8;
+const maxCachedCounts = 20_000;
+const countCache = new Map<string, number>();
+
+/** Files below one tree, from names only so blobs that were never downloaded are not needed. Cached by tree ID. */
+async function countFiles(repository: string, treeId: string): Promise<number> {
+  const key = `${repository}\0${treeId}`;
+  const known = countCache.get(key);
+  if (known !== undefined) return known;
+  const output = await runGit(repository, ['ls-tree', '-r', '--name-only', '-z', treeId], { maxBuffer: maxListingBytes, timeout: 30_000 });
+  let count = 0;
+  for (const byte of output) if (byte === 0) count += 1;
+  if (countCache.size >= maxCachedCounts) countCache.delete(countCache.keys().next().value!);
+  countCache.set(key, count);
+  return count;
 }
