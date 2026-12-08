@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { listMergePage, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { isPending, shortRevision } from '../format.ts';
+import { mergeProgress } from '../state-view.ts';
+import { ProgressBar, Skeleton } from './states.tsx';
 import { mergeRowHeight, mergeRows, scrollTopForRow, visibleRange } from '../merge-list.ts';
 
 const unready = (merge: MergeRecord) => merge.status === 'queued' || merge.status === 'importing' || merge.status === 'failed';
@@ -55,11 +57,12 @@ export function MergedPrs({
   const [loaded, setLoaded] = useState<Loaded>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const filterId = useId();
   const list = useRef<HTMLDivElement>(null);
   const [focusRow, setFocusRow] = useState<{ index: number }>();
-  const key = `${repository?.id}:${term}`;
+  const key = `${repository?.id}:${term}:${attempt}`;
   const pending = isPending(repository?.status);
   const current = loaded?.key === key ? loaded : undefined;
 
@@ -102,8 +105,20 @@ export function MergedPrs({
     if (focusRow) list.current?.querySelector<HTMLElement>(`[data-index="${focusRow.index}"] button`)?.focus();
   }, [focusRow]);
 
-  if (!repository || (!current && !failed)) return <div className="merged-prs"><p role="status">Loading merged PRs…</p></div>;
-  if (!current) return <div className="merged-prs"><p role="status">Merged PRs are unavailable.</p></div>;
+  if (!repository || (!current && !failed)) return <div className="merged-prs"><Skeleton label="Loading merged PRs…" rows={6} /></div>;
+  if (!current) {
+    return (
+      <div className="merged-prs">
+        <div className="unavailable" role="alert">
+          <strong>Merged PRs are unavailable</strong>
+          <p>The list could not be loaded.</p>
+          <button type="button" onClick={() => setAttempt((value) => value + 1)}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const { rows, nextCursor, olderAvailable } = current;
   const canLoadOlder = !nextCursor && olderAvailable && !term && !pending;
@@ -156,12 +171,13 @@ export function MergedPrs({
     move(index, Math.min(Math.max(target, 0), rows.length));
   };
 
+  const indexing = mergeProgress(rows);
   const { start, end } = visibleRange(scrollTop, viewportHeight, rows.length);
   const noRows = pending ? 'Looking for merged PRs…' : term ? 'No merged PRs match this search.' : 'No merged PRs are recorded for this repository.';
 
   return (
     <div className="merged-prs">
-      {pending && rows.length > 0 && <p role="status">Importing merged PRs…</p>}
+      {pending && rows.length > 0 && <ProgressBar {...indexing} label="Indexing merged PRs" />}
       <label className="filter" htmlFor={filterId}>
         Search merged PRs
       </label>

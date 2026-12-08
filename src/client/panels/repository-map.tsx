@@ -10,6 +10,7 @@ import {
   formatBytes,
 } from '../repository-tree.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
+import { Skeleton } from './states.tsx';
 
 /** The whole repository at the landed revision: folders as blocks sized by file count, with changed areas marked. */
 export function RepositoryMap({
@@ -36,7 +37,7 @@ export function RepositoryMap({
   const crumbs = breadcrumbs(repository.name, directory);
 
   let body;
-  if (!tree || tree.state === 'loading') body = <p role="status">Reading the repository tree…</p>;
+  if (!tree || tree.state === 'loading') body = <Skeleton label="Reading the repository tree…" rows={5} />;
   else if (tree.state === 'error') {
     body = (
       <div className="unavailable" role="status">

@@ -6,6 +6,7 @@ import {
 import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-view.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
+import { Skeleton } from './states.tsx';
 
 function OverviewGroups({
   report,
@@ -100,7 +101,7 @@ export function OverviewPanel({
   onSelectPath: (path: string) => void;
 }) {
   if (!overview) return <p>Select a merged PR to see what landed.</p>;
-  if (overview.state === 'loading') return <p role="status">Reading the overview…</p>;
+  if (overview.state === 'loading') return <Skeleton label="Reading the overview…" rows={4} />;
   if (overview.state === 'error') {
     return (
       <div className="unavailable" role="status">
