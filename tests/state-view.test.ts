@@ -9,6 +9,7 @@ import {
   mergeView,
   rankerNote,
   rateLimitReset,
+  waitingForGithub,
 } from '../src/client/state-view.ts';
 
 test('shows the import stage while queued or importing', () => {
@@ -98,4 +99,12 @@ test('coverage bullets group unsupported languages once and never join sentences
   deepStrictEqual(coverageBullets([{ kind: 'unindexed-language', language: 'Unrecognized files', detail: 'Symbol traversal is unavailable for files without a recognized language; these changes stay file-level.' }]), [
     'Symbol traversal is unavailable for files without a recognized language; these changes stay file-level.',
   ]);
+});
+
+test('says when a rate-limited import is waiting for GitHub', () => {
+  const reason = 'The GitHub API rate limit was reached. Retrying after 2026-12-08T12:30:00.000Z.';
+  strictEqual(waitingForGithub(reason), 'Waiting for GitHub until 12:30 UTC');
+  strictEqual(waitingForGithub('The GitHub API rate limit was reached.'), 'Waiting for GitHub to reset its limit');
+  strictEqual(waitingForGithub('Some commits could not be fetched.'), undefined);
+  strictEqual(waitingForGithub(undefined), undefined);
 });

@@ -3,7 +3,7 @@ import {
   addRepository,
   type RepositorySummary,
 } from '../api.ts';
-import { formatResetTime, importView } from '../state-view.ts';
+import { importView, waitingForGithub } from '../state-view.ts';
 
 export async function checkHealth(signal: AbortSignal) {
   const response = await fetch('/api/health', { signal });
@@ -51,11 +51,10 @@ export function AddRepository({
       </div>
     );
   } else if (view?.kind === 'rate-limited') {
-    const reset = view.resetAt ? formatResetTime(view.resetAt) : undefined;
     state = (
       <div className="add-repository-limited" role="status">
-        <strong>Import paused by the GitHub rate limit</strong>
-        <p>{reset ? `It resumes automatically at ${reset}.` : 'It resumes automatically when the limit resets.'}</p>
+        <strong>{waitingForGithub(view.reason)}</strong>
+        <p>The import resumes automatically when GitHub allows requests again.</p>
       </div>
     );
   } else if (attempt?.phase === 'sent' && (!view || view.kind === 'pending')) {

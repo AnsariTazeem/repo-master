@@ -12,6 +12,7 @@ import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection, type ImpactSelection } from './impact-graph.ts';
 import { useSelection, useLoad, usePolled } from './hooks.ts';
 import { isPending } from './format.ts';
+import { waitingForGithub } from './state-view.ts';
 import { isIndexingState, isIndexPending } from './indexing.ts';
 import { createRoot } from 'react-dom/client';
 import { checkHealth, AddRepository } from './panels/repository.tsx';
@@ -121,7 +122,7 @@ function Workspace() {
             {repositoryList.map((candidate) => (
               <option key={candidate.id} value={candidate.id}>
                 {candidate.id} · {candidate.defaultBranch}
-                {candidate.status === 'ready' ? '' : ` · ${candidate.status}`}
+                {candidate.status === 'ready' ? '' : ` · ${(candidate.status === 'queued' && waitingForGithub(candidate.failureReason)) || candidate.status}`}
               </option>
             ))}
           </select>
