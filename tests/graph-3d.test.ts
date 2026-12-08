@@ -1,0 +1,125 @@
+import { deepStrictEqual, equal, ok } from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ChangedPath } from '../src/server/git/landed-changes.ts';
+import {
+  bfsDistances,
+  buildGraph3d,
+  clusterColor,
+  directoryId,
+  fileId,
+  focusNeighbourhood,
+  graph3dLimits,
+  nodeSize,
+  statusColors,
+  visibleEdges,
+  visibleNodeIds,
+} from '../src/client/graph-3d.ts';
+
+const files: ChangedPath[] = [
+  { status: 'M', path: 'apps/meteor/client/room.ts' },
+  { status: 'A', path: 'apps/meteor/client/hooks/useRoom.ts' },
+  { status: 'D', path: 'packages/core/old.ts' },
+  { status: 'M', path: 'packages/core/index.ts' },
+  { status: 'A', path: '.changeset/notes.md' },
+  { status: 'A', path: 'README.md' },
+];
+const impacted = ['packages/ui/panel.tsx', 'packages/core/index.ts'];
+const impactEdges = [
+  { from: 'packages/core/index.ts', to: 'packages/ui/panel.tsx' },
+  { from: 'packages/core/index.ts', to: 'packages/ui/panel.tsx' },
+  { from: 'packages/core/index.ts', to: 'missing.ts' },
+];
+
+test('the same input gives the same positions', () => {
+  const first = buildGraph3d({ files, impacted, impactEdges });
+  const second = buildGraph3d({ files: [...files].reverse(), impacted, impactEdges });
+  deepStrictEqual(first.nodes.map((node) => [node.id, node.position]), second.nodes.map((node) => [node.id, node.position]));
+  deepStrictEqual(first.clusters, second.clusters);
+});
+
+test('every node lies inside the bounds and has finite coordinates', () => {
+  const many = Array.from({ length: 400 }, (_, index): ChangedPath => ({ status: 'M', path: `pkg${index % 7}/dir${index % 11}/file${index}.ts` }));
+  for (const graph of [buildGraph3d({ files }), buildGraph3d({ files: many })]) {
+    for (const node of graph.nodes) {
+      ok(node.position.every(Number.isFinite), node.id);
+      ok(Math.hypot(...node.position) <= graph3dLimits.radius, node.id);
+    }
+  }
+});
+
+test('the graph stays within the node limits', () => {
+  const many = Array.from({ length: 900 }, (_, index): ChangedPath => ({ status: 'A', path: `a${index % 40}/b${index % 13}/c${index}.ts` }));
+  const graph = buildGraph3d({ files: many, impacted: many.map((file) => `x/${file.path}`) });
+  ok(graph.nodes.length <= graph3dLimits.nodes);
+  ok(graph.nodes.filter((node) => node.kind === 'file' && node.status !== 'impacted').length <= graph3dLimits.files);
+  ok(graph.omittedFiles >= 700);
+});
+
+test('files group into clusters by top-level directory', () => {
+  const graph = buildGraph3d({ files, impacted });
+  deepStrictEqual(graph.clusters.map((cluster) => cluster.name), ['', '.changeset', 'apps', 'packages']);
+  const cluster = (path: string) => graph.clusters[graph.nodes.find((node) => node.id === fileId(path))!.cluster].name;
+  equal(cluster('apps/meteor/client/room.ts'), 'apps');
+  equal(cluster('packages/ui/panel.tsx'), 'packages');
+  equal(cluster('README.md'), '');
+  equal(new Set(graph.clusters.map((entry) => entry.color)).size, graph.clusters.length);
+});
+
+test('node status comes from the inventory and impact data', () => {
+  const graph = buildGraph3d({ files, impacted });
+  const status = (path: string) => graph.nodes.find((node) => node.id === fileId(path))!.status;
+  equal(status('apps/meteor/client/room.ts'), 'changed');
+  equal(status('apps/meteor/client/hooks/useRoom.ts'), 'added');
+  equal(status('packages/core/old.ts'), 'deleted');
+  equal(status('packages/ui/panel.tsx'), 'impacted');
+  equal(status('packages/core/index.ts'), 'changed');
+  equal(graph.nodes.find((node) => node.id === directoryId('apps'))!.status, 'other');
+  deepStrictEqual(statusColors, { changed: '#ef4444', added: '#22c55e', impacted: '#f59e0b', deleted: '#6b7280' });
+  ok(/^#[0-9a-f]{6}$/.test(clusterColor(5)));
+});
+
+test('edges link directories to their children and impact edges need both ends', () => {
+  const graph = buildGraph3d({ files, impacted, impactEdges });
+  const parents = graph.edges.filter((edge) => edge.kind === 'parent');
+  ok(parents.some((edge) => edge.from === directoryId('apps/meteor/client') && edge.to === fileId('apps/meteor/client/room.ts')));
+  ok(parents.some((edge) => edge.from === directoryId('apps') && edge.to === directoryId('apps/meteor')));
+  deepStrictEqual(graph.edges.filter((edge) => edge.kind === 'impact'), [
+    { from: fileId('packages/core/index.ts'), to: fileId('packages/ui/panel.tsx'), kind: 'impact' },
+  ]);
+});
+
+test('status filters hide nodes and the edges that touch them', () => {
+  const graph = buildGraph3d({ files, impacted, impactEdges });
+  const visible = visibleNodeIds(graph, new Set(['deleted', 'impacted']));
+  ok(!visible.has(fileId('packages/core/old.ts')));
+  ok(!visible.has(fileId('packages/ui/panel.tsx')));
+  ok(visible.has(fileId('README.md')));
+  ok(visible.has(directoryId('apps')));
+  equal(visibleEdges(graph, visible, { impact: true }).filter((edge) => edge.kind === 'impact').length, 0);
+  const all = visibleNodeIds(graph, new Set());
+  equal(visibleEdges(graph, all, { impact: true }).filter((edge) => edge.kind === 'impact').length, 1);
+  equal(visibleEdges(graph, all, { impact: false }).filter((edge) => edge.kind === 'impact').length, 0);
+});
+
+test('breadth-first distances count edges from the focused node', () => {
+  const graph = buildGraph3d({ files, impacted, impactEdges });
+  const distances = bfsDistances(graph.edges, fileId('packages/core/index.ts'));
+  equal(distances.get(fileId('packages/core/index.ts')), 0);
+  equal(distances.get(directoryId('packages/core')), 1);
+  equal(distances.get(fileId('packages/ui/panel.tsx')), 1);
+  equal(distances.get(fileId('packages/core/old.ts')), 2);
+  equal(distances.get(fileId('README.md')), undefined);
+  deepStrictEqual(
+    [...focusNeighbourhood(graph.edges, fileId('packages/core/index.ts'))].sort(),
+    [directoryId('packages/core'), fileId('packages/core/index.ts'), fileId('packages/ui/panel.tsx')].sort(),
+  );
+  equal(focusNeighbourhood(graph.edges, undefined).size, 0);
+});
+
+test('node size grows with lines changed and is clamped', () => {
+  equal(nodeSize(undefined), 0.6);
+  ok(nodeSize(10) < nodeSize(1000));
+  equal(nodeSize(10_000_000), 1.6);
+  const graph = buildGraph3d({ files, lines: new Map([['README.md', 500]]) });
+  equal(graph.nodes.find((node) => node.id === fileId('README.md'))!.size, nodeSize(500));
+});
