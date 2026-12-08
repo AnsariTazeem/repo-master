@@ -963,3 +963,60 @@ code {
   color: var(--text-muted);
   font-size: 0.8125rem;
 }
+
+.merge-scroll {
+  overflow-y: auto;
+  margin-top: 0.5rem;
+}
+
+.merge-scroll .merge-list {
+  position: relative;
+}
+
+.merge-scroll .merge-list li {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.merge-scroll .merge-list button {
+  height: 100%;
+  overflow: hidden;
+  justify-content: center;
+}
+
+.merge-title,
+.merge-meta,
+.merge-scroll .merge-range {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.merge-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.merge-more {
+  margin-top: 0.5rem;
+  font: inherit;
+  color: inherit;
+  background: #26334f;
+  border: 1px solid #3d5a99;
+  border-radius: 4px;
+  padding: 0.25rem 0.75rem;
+  cursor: pointer;
+}
+
+.merge-more:focus-visible {
+  outline: 2px solid #8fb2ff;
+  outline-offset: 2px;
+}
+
+.merge-count {
+  margin: 0.5rem 0 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}

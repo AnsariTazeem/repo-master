@@ -33,8 +33,32 @@ const repositoryPath = (repository: RepositorySummary) =>
 export const listRepositories = (signal: AbortSignal) =>
   getJson<{ repositories: RepositorySummary[] }>('/api/repositories', signal).then((body) => body.repositories);
 
-export const listMerges = (repository: RepositorySummary, signal: AbortSignal) =>
-  getJson<{ merges: MergeRecord[] }>(`${repositoryPath(repository)}/merges`, signal).then((body) => body.merges);
+export interface MergePage {
+  merges: MergeRecord[];
+  nextCursor: string | null;
+  olderAvailable: boolean;
+}
+
+export const listMergePage = (
+  repository: RepositorySummary,
+  signal: AbortSignal,
+  { cursor, limit, q }: { cursor?: string | null; limit?: number; q?: string } = {},
+) => {
+  const params = new URLSearchParams();
+  params.set('limit', String(limit ?? 50));
+  if (cursor) params.set('cursor', cursor);
+  if (q?.trim()) params.set('q', q.trim());
+  return getJson<MergePage>(`${repositoryPath(repository)}/merges?${params}`, signal);
+};
+
+/** The recorded merge with exactly this PR number, if any. */
+export const findMerge = (repository: RepositorySummary, number: number, signal: AbortSignal) =>
+  listMergePage(repository, signal, { q: `#${number}`, limit: 1 }).then((page) => page.merges.find((merge) => merge.number === number));
+
+export const requestOlderMerges = async (repository: RepositorySummary) => {
+  const response = await fetch(`${repositoryPath(repository)}/merges/older`, { method: 'POST' });
+  if (!response.ok) throw new Error(`Request failed with ${response.status}`);
+};
 
 export const readInventory = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
   getJson<MergeInventory>(`${repositoryPath(repository)}/merges/${merge}/inventory`, signal);

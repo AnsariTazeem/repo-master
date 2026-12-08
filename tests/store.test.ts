@@ -18,11 +18,11 @@ test('runs migrations once and seeds the default catalog without duplicates', (c
   const first = openStore(path);
   const snapshot = first.repositories();
   first.close();
-  strictEqual(schemaVersion(path), 3);
+  strictEqual(schemaVersion(path), 4);
 
   const second = openStore(path);
   context.after(() => second.close());
-  strictEqual(schemaVersion(path), 3);
+  strictEqual(schemaVersion(path), 4);
   deepStrictEqual(second.repositories(), snapshot);
   strictEqual(snapshot.length, defaultCatalog.length);
   strictEqual(snapshot[0].merges.length, defaultCatalog[0].merges.length);

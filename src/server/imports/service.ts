@@ -7,6 +7,8 @@ import { parseBranch, parseRepositoryUrl, RequestError } from './repository-url.
 export interface ImportService {
   /** Validates the request, resolves the repository on GitHub, queues the import and returns promptly. */
   submit(input: { url?: unknown; branch?: unknown }): Promise<{ id: string; owner: string; name: string; defaultBranch: string; branch: string; status: string }>;
+  /** Queues the next page of older merged pull requests for a repository that was imported before. */
+  loadOlder(owner: string, name: string): { id: string; owner: string; name: string; defaultBranch: string; branch: string; status: string };
 }
 
 export function createImportService({
@@ -27,7 +29,29 @@ export function createImportService({
     throw error;
   };
 
+  const summarize = (repository: NonNullable<ReturnType<typeof findRepository>>) => ({
+    id: repositoryId(repository),
+    owner: repository.owner,
+    name: repository.name,
+    defaultBranch: repository.defaultBranch,
+    branch: repository.branch ?? repository.defaultBranch,
+    status: repository.status === 'active' ? 'ready' : (repository.status ?? 'queued'),
+  });
+
   return {
+    loadOlder(owner, name) {
+      const repository = findRepository(store, owner, name);
+      if (!repository) throw new RequestError('Unknown repository', 404);
+      if (repository.olderAvailable) {
+        store.enqueueImport(
+          { owner, name, defaultBranch: repository.defaultBranch, branch: repository.branch ?? repository.defaultBranch, mode: 'older' },
+          now(),
+        );
+        importer.kick();
+      }
+      return summarize(findRepository(store, owner, name)!);
+    },
+
     async submit({ url, branch: requested }) {
       const ref = parseRepositoryUrl(url);
       const branch = parseBranch(requested);
@@ -37,14 +61,7 @@ export function createImportService({
       }
       store.enqueueImport({ ...identity, branch }, now());
       const repository = findRepository(store, identity.owner, identity.name)!;
-      const summary = {
-        id: repositoryId(repository),
-        owner: repository.owner,
-        name: repository.name,
-        defaultBranch: repository.defaultBranch,
-        branch: repository.branch ?? repository.defaultBranch,
-        status: repository.status === 'active' ? 'ready' : (repository.status ?? 'queued'),
-      };
+      const summary = summarize(repository);
       importer.kick();
       return summary;
     },
