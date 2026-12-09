@@ -46,6 +46,8 @@ export interface Graph3dInput {
   impactEdges?: readonly { from: string; to: string }[];
   /** Lines changed per path, when known. */
   lines?: ReadonlyMap<string, number>;
+  /** Files of the whole repository; shown as `other` unless they also changed or are impacted. */
+  repositoryFiles?: readonly string[];
 }
 
 export const graph3dLimits = { files: 200, impacted: 100, nodes: 500, radius: 60 } as const;
@@ -57,6 +59,7 @@ export const statusColors: Record<Exclude<NodeStatus, 'other'>, string> = {
   deleted: '#6b7280',
 };
 export const otherColor = '#94a3b8';
+export const otherName = 'Other';
 export const statusOrder: StatusFilter[] = ['changed', 'added', 'deleted', 'impacted'];
 export const statusNames: Record<StatusFilter, string> = {
   changed: 'Changed',
@@ -110,7 +113,7 @@ const topLevel = (path: string) => (path.includes('/') ? path.slice(0, path.inde
 
 /** Builds the bounded graph and lays it out. The same input always gives the same positions. */
 export function buildGraph3d(input: Graph3dInput): Graph3d {
-  const { files, impacted = [], impactEdges = [], lines } = input;
+  const { files, impacted = [], impactEdges = [], lines, repositoryFiles = [] } = input;
   const changed = new Map<string, ChangedPath>();
   for (const file of files) changed.set(file.path, file);
   const changedPaths = [...changed.keys()].sort(byName);
@@ -121,6 +124,10 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
     entries.push({ path, status: statusOf(changed.get(path)!.status) });
   }
   for (const path of impactedOnly.slice(0, graph3dLimits.impacted)) entries.push({ path, status: 'impacted' });
+  const listed = new Set(entries.map((entry) => entry.path));
+  for (const path of [...new Set(repositoryFiles)].sort(byName)) {
+    if (!listed.has(path)) entries.push({ path, status: 'other' });
+  }
 
   const directories = new Set<string>();
   const included: typeof entries = [];
@@ -136,7 +143,9 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
     for (const path of needed) directories.add(path);
     included.push(entry);
   }
-  const shownChangedCount = included.filter((entry) => entry.status !== 'impacted').length;
+  const shownChangedCount = included.filter((entry) => entry.status !== 'impacted' && entry.status !== 'other').length;
+  // Placement follows the path order, so the same file keeps its place whichever files are highlighted.
+  included.sort((left, right) => byName(left.path, right.path));
 
   const clusterNames = [...new Set([...directories, ...included.map((entry) => entry.path)].map(topLevel))].sort(byName);
   const clusterRadius = Math.min(graph3dLimits.radius * 0.55, 12 + 5 * Math.sqrt(clusterNames.length));
@@ -261,6 +270,43 @@ function layout(nodes: Graph3dNode[], edges: readonly Graph3dEdge[], clusters: r
     if (length > limit) [x, y, z] = [(x / length) * limit, (y / length) * limit, (z / length) * limit];
     node.position = [round(x), round(y), round(z)];
   });
+}
+
+export interface NodeFilters {
+  statuses?: ReadonlySet<NodeStatus>;
+  languages?: ReadonlySet<string>;
+  folders?: ReadonlySet<string>;
+}
+
+/** Language label of a file, taken from its extension; empty for files without one. */
+export function languageOf(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+}
+
+/** Ids of nodes that pass every filter; each set lists the values that are switched off. Directories follow the folder filter only. */
+export function filterNodeIds(graph: Graph3d, hidden: NodeFilters): Set<string> {
+  return new Set(
+    graph.nodes
+      .filter((node) => {
+        if (hidden.folders?.has(graph.clusters[node.cluster].name)) return false;
+        if (node.kind === 'directory') return true;
+        return !hidden.statuses?.has(node.status) && !hidden.languages?.has(languageOf(node.path));
+      })
+      .map((node) => node.id),
+  );
+}
+
+/** Statuses that occur among the nodes, in legend order. */
+export function presentStatuses(graph: Graph3d): NodeStatus[] {
+  const found = new Set(graph.nodes.filter((node) => node.kind === 'file').map((node) => node.status));
+  return ([...statusOrder, 'other'] as NodeStatus[]).filter((status) => found.has(status));
+}
+
+/** Ids of the files that carry a change or an impact. */
+export function highlightedIds(graph: Graph3d): Set<string> {
+  return new Set(graph.nodes.filter((node) => node.kind === 'file' && node.status !== 'other').map((node) => node.id));
 }
 
 /** Ids of nodes that stay drawn: everything except nodes whose status filter is switched off. */

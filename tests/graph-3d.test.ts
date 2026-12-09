@@ -145,3 +145,50 @@ test('WebGL is reported unavailable outside a browser', () => {
   equal(webglAvailable(), false);
   equal(prefersReducedMotion(), false);
 });
+
+import { filterNodeIds, highlightedIds, languageOf, presentStatuses } from '../src/client/graph-3d.ts';
+import { collectRepositoryFiles } from '../src/client/repository-graph.ts';
+
+const repoFiles = ['README.md', 'apps/meteor/client/room.ts', 'apps/meteor/server/boot.ts', 'packages/core/index.ts', 'packages/ui/panel.tsx', 'packages/ui/theme.css'];
+
+test('repository files show as other and keep their place when a pull request highlights some of them', () => {
+  const whole = buildGraph3d({ files: [], repositoryFiles: repoFiles });
+  ok(whole.nodes.filter((node) => node.kind === 'file').every((node) => node.status === 'other'));
+  const landed = buildGraph3d({ files: [{ status: 'M', path: 'packages/core/index.ts' }], impacted: ['packages/ui/panel.tsx'], repositoryFiles: repoFiles });
+  const status = (id: string) => landed.nodes.find((node) => node.id === id)?.status;
+  equal(status(fileId('packages/core/index.ts')), 'changed');
+  equal(status(fileId('packages/ui/panel.tsx')), 'impacted');
+  equal(status(fileId('README.md')), 'other');
+  deepStrictEqual(
+    whole.nodes.map((node) => [node.id, node.position]),
+    landed.nodes.map((node) => [node.id, node.position]),
+  );
+  deepStrictEqual([...highlightedIds(landed)].sort(), [fileId('packages/core/index.ts'), fileId('packages/ui/panel.tsx')]);
+  deepStrictEqual(presentStatuses(whole), ['other']);
+  deepStrictEqual(presentStatuses(landed), ['changed', 'impacted', 'other']);
+});
+
+test('filters hide nodes by status, language and folder', () => {
+  const graph = buildGraph3d({ files: [{ status: 'M', path: 'packages/core/index.ts' }], repositoryFiles: repoFiles });
+  const ids = (filters: Parameters<typeof filterNodeIds>[1]) => filterNodeIds(graph, filters);
+  ok(!ids({ statuses: new Set(['changed']) }).has(fileId('packages/core/index.ts')));
+  ok(ids({ statuses: new Set(['changed']) }).has(fileId('README.md')));
+  ok(!ids({ languages: new Set(['css']) }).has(fileId('packages/ui/theme.css')));
+  ok(!ids({ folders: new Set(['apps']) }).has(fileId('apps/meteor/client/room.ts')));
+  ok(!ids({ folders: new Set(['apps']) }).has(directoryId('apps/meteor')));
+  equal(ids({}).size, graph.nodes.length);
+  equal(languageOf('a/b/Makefile'), '');
+  equal(languageOf('a/b/x.TS'), 'ts');
+});
+
+test('the repository crawl reads folders breadth first within its limits', async () => {
+  const tree: Record<string, { path: string; kind: 'directory' | 'file' }[]> = {
+    '': [{ path: 'a', kind: 'directory' }, { path: 'z.md', kind: 'file' }],
+    a: [{ path: 'a/b', kind: 'directory' }, { path: 'a/one.ts', kind: 'file' }],
+    'a/b': [{ path: 'a/b/two.ts', kind: 'file' }],
+  };
+  const read = async (directory: string) => tree[directory];
+  deepStrictEqual(await collectRepositoryFiles(read), ['a/b/two.ts', 'a/one.ts', 'z.md']);
+  deepStrictEqual(await collectRepositoryFiles(read, { requests: 2, files: 10, parallel: 1 }), ['a/one.ts', 'z.md']);
+  deepStrictEqual(await collectRepositoryFiles(read, { requests: 9, files: 1, parallel: 1 }), ['z.md']);
+});
