@@ -71,7 +71,7 @@ export function LandedMap({
   return (
     <section className="panel map-area" aria-labelledby="map-heading">
       <h1 id="map-heading">Map</h1>
-      <p>{merge ? `Merge scope: PR #${merge.number}` : 'No merge selected.'}</p>
+      <p>{merge ? `Merge scope: PR #${merge.number}` : 'Select a merged PR in the Merged PRs tab to map the files it landed.'}</p>
       {merge && <MergeBanner merge={merge} />}
       {body}
     </section>
