@@ -11,7 +11,7 @@ export interface StartedServer {
   stop: () => Promise<void>;
 }
 
-/** Starts the server process and waits for its listening line, reporting stderr if it never appears. */
+/** Starts the server process and waits for its listening and token notice lines, reporting stderr if it never appears. */
 export async function startServer(env: Record<string, string> = {}, budget = serverStartBudget): Promise<StartedServer> {
   const directory = mkdtempSync(join(tmpdir(), 'repo-master-start-'));
   const child = spawn(process.execPath, ['src/server/main.ts'], {
@@ -42,7 +42,7 @@ export async function startServer(env: Record<string, string> = {}, budget = ser
     });
     child.stdout.on('data', (chunk) => {
       stdout += chunk;
-      if (stdout.includes('listening at')) {
+      if (stdout.includes('listening at') && /token configured[^\n]*\n/.test(stdout)) {
         clearTimeout(timer);
         resolve();
       }
