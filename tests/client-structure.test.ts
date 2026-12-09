@@ -26,3 +26,10 @@ test("the merged PR list shows no revision range", () => {
   assert.doesNotMatch(list, /shortRevision/);
   assert.doesNotMatch(list, /merge\.(before|landed)/);
 });
+
+test("the Diff comparison shows short revisions only", () => {
+  const diff = read("panels/diff.tsx");
+  assert.match(diff, /shortHead\(merge\.before\)/);
+  assert.match(diff, /shortHead\(merge\.landed\)/);
+  assert.doesNotMatch(diff, /\{merge\.(before|landed)\}/);
+});
