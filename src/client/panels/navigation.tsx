@@ -5,6 +5,7 @@ import { scrollRowIntoView } from '../file-graph.ts';
 import { buildExplorerRows, filterExplorerRows } from '../workspace-panels.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
+import { explorerHeading } from '../explorer-source.ts';
 import { FullTree } from './full-tree.tsx';
 import { Skeleton } from './states.tsx';
 import { useWorkspace, workspaceStore } from '../store.ts';
@@ -13,12 +14,15 @@ export function Explorer({
   repository,
   merge,
   inventory,
+  head,
   selectedPath,
   onSelectPath,
 }: {
   repository?: RepositorySummary;
   merge?: MergeRecord;
   inventory?: Loadable<MergeInventory>;
+  /** Default branch head, read while no PR is selected. */
+  head?: Loadable<string | undefined>;
   selectedPath?: string;
   onSelectPath: (path: string) => void;
 }) {
@@ -32,23 +36,46 @@ export function Explorer({
     scrollRowIntoView(list.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [], selectedPath);
   }, [selectedPath]);
 
-  if (!repository || !merge) return <p>Select a merged PR to browse its landed files.</p>;
+  if (!repository) return <p role="status">Choose a repository from the start page to browse its files.</p>;
+  if (!merge) {
+    if (!head || head.state === 'loading') return <Skeleton label="Reading the repository tree…" rows={6} />;
+    if (head.state === 'error' || !head.value) {
+      return (
+        <p role="status">
+          The repository tree is not available yet. It appears once the import has recorded merged pull requests; wait for the import to
+          finish or choose another repository.
+        </p>
+      );
+    }
+    const heading = explorerHeading({ branch: repository.defaultBranch, head: head.value });
+    return (
+      <div className="explorer">
+        <h3 className="explorer-heading">{heading}</h3>
+        <FullTree key={head.value} repository={repository} revision={head.value} label={`Files at ${heading}`} files={[]} onSelectPath={onSelectPath} />
+        <p className="explorer-hint">Select a merged PR in the Merged PRs tab to see the files it landed.</p>
+      </div>
+    );
+  }
   if (!inventory || inventory.state === 'loading') return <Skeleton label="Reading the changed paths…" rows={6} />;
   if (!files) return <p role="status">The file tree is unavailable because the comparison for this merge is unavailable.</p>;
   if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
 
   const rows = filterExplorerRows(buildExplorerRows(repository.name, files), query);
+  const heading = explorerHeading({ merge: merge.number, branch: repository.defaultBranch });
   const modes = (
+    <>
+    <h3 className="explorer-heading">{heading}</h3>
     <div className="explorer-mode" role="group" aria-label="Files shown">
       <button type="button" aria-pressed={mode === 'changed'} onClick={() => setMode('changed')}>Changed files</button>
       <button type="button" aria-pressed={mode === 'all'} onClick={() => setMode('all')}>All files</button>
     </div>
+    </>
   );
   if (mode === 'all') {
     return (
       <div className="explorer">
         {modes}
-        <FullTree key={merge.landed} repository={repository} merge={merge} files={files} selectedPath={selectedPath} onSelectPath={onSelectPath} />
+        <FullTree key={merge.landed} repository={repository} revision={merge.landed} label={`All files at PR #${merge.number}`} files={files} selectedPath={selectedPath} onSelectPath={onSelectPath} />
       </div>
     );
   }
