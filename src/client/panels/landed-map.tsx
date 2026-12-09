@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { useWorkspace, workspaceStore } from '../store.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import {
   type MergeInventory,
@@ -92,14 +93,15 @@ function MapViews({
   onSelectPath: (path: string) => void;
   changes: ReactNode;
 }) {
-  const [view, setView] = useState('changes');
-  const [directory, setDirectory] = useState('');
+  const view = useWorkspace((state) => state.mapView);
+  const directory = useWorkspace((state) => state.mapDirectory);
+  const { setMapView, setMapDirectory: setDirectory } = workspaceStore().getState();
   return (
     <Tabs
       label="Map view"
       idPrefix="map"
       active={view}
-      onChange={setView}
+      onChange={(id) => setMapView(id as 'changes' | 'repository')}
       tabs={[
         { id: 'changes', label: 'Changed files', content: changes },
         {

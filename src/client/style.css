@@ -374,8 +374,66 @@ textarea:hover {
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: clamp(360px, 28vw, 450px) minmax(0, 1fr) clamp(360px, 28vw, 450px);
+  --left-column: clamp(360px, 28vw, 450px);
+  --right-column: clamp(360px, 28vw, 450px);
+  grid-template-columns: var(--left-column) minmax(0, 1fr) var(--right-column);
   min-height: 0;
+}
+
+.workspace[data-left='closed'] {
+  --left-column: 0px;
+}
+
+.workspace[data-right='closed'] {
+  --right-column: 0px;
+}
+
+.workspace > .left-panel {
+  grid-column: 1;
+}
+
+.workspace > .center {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.workspace > .chat {
+  grid-column: 3;
+}
+
+.workspace[data-left='closed'] > .left-panel,
+.workspace[data-right='closed'] > .chat {
+  display: none;
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.chat > h2 {
+  justify-content: space-between;
+}
+
+.show-report {
+  flex: none;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+.dock-close {
+  position: absolute;
+  top: 0.5rem;
+  right: 2.5rem;
+  z-index: 1;
+}
+
+.dock:not(.is-open) .dock-close {
+  top: 0.375rem;
 }
 
 .left-panel,
@@ -539,7 +597,7 @@ textarea:hover {
 
 .dock [role='tablist'] {
   flex: none;
-  width: calc(100% - 2.25rem);
+  width: calc(100% - 4.5rem);
   margin-top: 0.25rem;
 }
 
@@ -614,6 +672,11 @@ textarea:hover {
 
   .workspace[data-pane='explorer'] .left-panel {
     display: block;
+  }
+
+  .pane-toggle,
+  .pane-header {
+    display: none;
   }
 
   .pane-selector {

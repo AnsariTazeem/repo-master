@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { File, Folder } from 'lucide-react';
 import { type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { scrollRowIntoView } from '../file-graph.ts';
@@ -7,6 +7,7 @@ import { type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
 import { FullTree } from './full-tree.tsx';
 import { Skeleton } from './states.tsx';
+import { useWorkspace, workspaceStore } from '../store.ts';
 
 export function Explorer({
   repository,
@@ -21,8 +22,9 @@ export function Explorer({
   selectedPath?: string;
   onSelectPath: (path: string) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [mode, setMode] = useState<'changed' | 'all'>('changed');
+  const query = useWorkspace((state) => state.explorerQuery);
+  const mode = useWorkspace((state) => state.explorerMode);
+  const { setExplorerQuery: setQuery, setExplorerMode: setMode } = workspaceStore().getState();
   const filterId = useId();
   const files = inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : undefined;
   const list = useRef<HTMLUListElement>(null);
