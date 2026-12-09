@@ -22,6 +22,7 @@ const app = createApp({
   graph: store.graph,
   backgroundIndexing: true,
   limits: config.limits,
+  visitors: store,
 });
 
 app.addHook('onClose', async () => {

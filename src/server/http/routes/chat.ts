@@ -23,7 +23,7 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
     }
     if (mergeNumber !== undefined && !isMergeNumber(mergeNumber)) throw new AppError('invalid', 'The merge must be a positive PR number');
     if (body.revision !== undefined && !isRevision(body.revision)) throw new AppError('invalid', 'The revision must be a commit ID');
-    const repository = find(parsed.owner, parsed.name);
+    const repository = find(request, parsed.owner, parsed.name);
     if (!repository) throw new AppError('not-found', 'Unknown repository');
     const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
     if (mergeNumber !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
