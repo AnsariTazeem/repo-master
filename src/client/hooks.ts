@@ -1,51 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { backoffDelay } from './indexing.ts';
 
-export interface Selection {
-  repository?: string;
-  merge?: number;
-  /** Selected landed file, kept in the address so a reload or shared link reopens it. */
-  path?: string;
-}
-
 export type Loadable<T> = { state: 'loading' } | { state: 'error'; message?: string } | { state: 'ready'; value: T };
-
-const statusLabels = { A: 'Added', D: 'Deleted', M: 'Modified', T: 'Type changed' } as const;
-
-function readSelection(): Selection {
-  const params = new URLSearchParams(window.location.search);
-  const merge = params.get('merge');
-  return {
-    repository: params.get('repository') ?? undefined,
-    merge: merge && /^[1-9]\d*$/.test(merge) ? Number(merge) : undefined,
-    path: params.get('path') || undefined,
-  };
-}
-
-function writeSelection(selection: Selection) {
-  const params = new URLSearchParams();
-  if (selection.repository) params.set('repository', selection.repository);
-  if (selection.merge) params.set('merge', String(selection.merge));
-  if (selection.merge && selection.path) params.set('path', selection.path);
-  const query = params.toString();
-  window.history.pushState(null, '', query ? `?${query}` : window.location.pathname);
-}
-
-export function useSelection() {
-  const [selection, setSelection] = useState(readSelection);
-
-  useEffect(() => {
-    const onPopState = () => setSelection(readSelection());
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  const select = (next: Selection) => {
-    writeSelection(next);
-    setSelection(next);
-  };
-  return [selection, select] as const;
-}
 
 export function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | undefined, key: string): Loadable<T> | undefined {
   const [result, setResult] = useState<{ key: string; value: Loadable<T> }>();

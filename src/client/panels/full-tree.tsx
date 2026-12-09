@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, File, Folder } from 'lucide-react';
-import { readTree, type MergeRecord, type RepositorySummary } from '../api.ts';
+import { readTree, type RepositorySummary } from '../api.ts';
 import { useLoad } from '../hooks.ts';
 import { plural, statusLabels } from '../format.ts';
 import { changeDescription, changeMarker, countChanges } from '../repository-tree.ts';
@@ -9,13 +9,16 @@ import type { ChangedPath } from '../../server/git/landed-changes.ts';
 /** Every folder of the landed revision; a folder's entries are read only when it is opened. */
 export function FullTree({
   repository,
-  merge,
+  revision,
+  label,
   files,
   selectedPath,
   onSelectPath,
 }: {
   repository: RepositorySummary;
-  merge: MergeRecord;
+  revision: string;
+  /** Accessible name of the tree. */
+  label: string;
   files: readonly ChangedPath[];
   selectedPath?: string;
   onSelectPath: (path: string) => void;
@@ -28,10 +31,10 @@ export function FullTree({
       return next;
     });
   return (
-    <ul className="explorer-tree" aria-label={`All files at PR #${merge.number}`}>
+    <ul className="explorer-tree" aria-label={label}>
       <Level
         repository={repository}
-        merge={merge}
+        revision={revision}
         files={files}
         directory=""
         depth={0}
@@ -46,7 +49,7 @@ export function FullTree({
 
 function Level({
   repository,
-  merge,
+  revision,
   files,
   directory,
   depth,
@@ -56,7 +59,7 @@ function Level({
   onSelectPath,
 }: {
   repository: RepositorySummary;
-  merge: MergeRecord;
+  revision: string;
   files: readonly ChangedPath[];
   directory: string;
   depth: number;
@@ -66,8 +69,8 @@ function Level({
   onSelectPath: (path: string) => void;
 }) {
   const tree = useLoad(
-    (signal) => readTree(repository, merge.landed, directory, signal),
-    `explorer-tree:${repository.id}:${merge.landed}:${directory}`,
+    (signal) => readTree(repository, revision, directory, signal),
+    `explorer-tree:${repository.id}:${revision}:${directory}`,
   );
   const indent = { paddingLeft: `${depth * 0.875}rem` };
   if (!tree || tree.state === 'loading') {
@@ -101,7 +104,7 @@ function Level({
                 <ul className="explorer-children">
                   <Level
                     repository={repository}
-                    merge={merge}
+                    revision={revision}
                     files={files}
                     directory={entry.path}
                     depth={depth + 1}

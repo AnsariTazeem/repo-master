@@ -2,6 +2,7 @@ import type { MergeRecord } from '../server/repositories/catalog.ts';
 import type { FilePatch, PatchHunk, PatchLine } from '../server/merges/file-patch.ts';
 import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/analysis/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
+import { headRevision } from './explorer-source.ts';
 import { failureMessage, RequestFailure } from './limits.ts';
 import { isIndexingState, type IndexingState } from './indexing.ts';
 import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
@@ -59,6 +60,10 @@ export const listMergePage = (
 /** The recorded merge with exactly this PR number, if any. */
 export const findMerge = (repository: RepositorySummary, number: number, signal: AbortSignal) =>
   listMergePage(repository, signal, { q: `#${number}`, limit: 1 }).then((page) => page.merges.find((merge) => merge.number === number));
+
+/** The default branch head the import knows: the landed commit of the newest recorded merge. */
+export const readHeadRevision = (repository: RepositorySummary, signal: AbortSignal) =>
+  listMergePage(repository, signal, { limit: 5 }).then((page) => headRevision(page.merges));
 
 export const requestOlderMerges = async (repository: RepositorySummary) => {
   const response = await fetch(`${repositoryPath(repository)}/merges/older`, { method: 'POST' });
