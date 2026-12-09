@@ -226,6 +226,7 @@ function Workspace() {
                     content: (
                       <OverviewPanel
                         overview={repository && merge ? overview : undefined}
+                        title={merge?.title}
                         onOpenDiff={() => actions.setReportTab('diff')}
                         onSelectPath={actions.openFile}
                       />

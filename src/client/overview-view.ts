@@ -56,3 +56,30 @@ export function overviewStats(report: {
   if (report.languages.length) stats.push({ label: 'Languages', value: report.languages.join(', ') });
   return stats;
 }
+
+const plain = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+const list = (items: readonly string[]) =>
+  items.length < 3 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+/** One plain-language paragraph about what landed, built only from the report's own numbers. */
+export function overviewSummary(report: {
+  changedFiles: number;
+  additions?: number;
+  deletions?: number;
+  languages: readonly string[];
+  groups: readonly { label: string; count: number }[];
+  symbols: readonly { symbols: readonly unknown[] }[];
+}): string {
+  if (report.changedFiles === 0) return 'This merge changed no files.';
+  const kinds = report.groups.filter((group) => group.count > 0).map((group) => `${group.count} ${group.label.toLowerCase()}`);
+  const first = `This merge changed ${plain(report.changedFiles, 'file')}${kinds.length > 1 ? `: ${list(kinds)}` : ''}.`;
+  const sentences = [first];
+  if (report.additions !== undefined && report.deletions !== undefined) {
+    sentences.push(`It adds ${plain(report.additions, 'line')} and removes ${plain(report.deletions, 'line')}.`);
+  }
+  if (report.languages.length) sentences.push(`Languages touched: ${list(report.languages)}.`);
+  const symbols = report.symbols.reduce((total, entry) => total + entry.symbols.length, 0);
+  if (symbols > 0) sentences.push(`${plain(symbols, 'symbol')} changed in the indexed source.`);
+  return sentences.join(' ');
+}
