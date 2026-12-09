@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Filter, Info, List, X } from 'lucide-react';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { readFilePatch, type ImpactReport, type MergeRecord, type RepositorySummary } from '../api.ts';
@@ -21,6 +21,7 @@ import {
   type NodeStatus,
   type StatusFilter,
 } from '../graph-3d.ts';
+import { useWorkspace } from '../store.ts';
 import { shortHead } from '../explorer-source.ts';
 import { prefersReducedMotion, webglAvailable } from '../webgl.ts';
 import { Skeleton } from './states.tsx';
@@ -102,6 +103,11 @@ export function Map3dView({
   const [legendOpen, setLegendOpen] = useState(false);
   const [picked, setPicked] = useState<{ path?: string; base?: string }>();
   const supported = webglAvailable() && !failed;
+  const mapFocus = useWorkspace((state) => state.mapFocus);
+  // A file chosen from the Impact report is focused on the map without opening its Diff.
+  useEffect(() => {
+    if (mapFocus) setPicked({ path: mapFocus.path, base: selectedPath });
+  }, [mapFocus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const extra = useMemo(() => impactGraphInput(impact), [impact]);
   const graph = useMemo(() => buildGraph3d({ files, repositoryFiles, ...extra }), [files, repositoryFiles, extra]);

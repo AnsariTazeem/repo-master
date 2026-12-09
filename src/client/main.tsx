@@ -243,6 +243,7 @@ function Workspace() {
                         resolved={resolvedImpact}
                         onSelect={actions.setImpactSelection}
                         onExpand={(endpoint) => actions.setImpactExpansion({ endpoint, depth: 5 })}
+                        onFocus={actions.focusOnMap}
                       />
                     ),
                   },

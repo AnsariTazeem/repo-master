@@ -2424,3 +2424,67 @@ textarea:disabled {
   font-size: 0.8125rem;
   line-height: 1.5;
 }
+
+.impact-risk {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.impact-risk h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.impact-risk ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.8125rem;
+}
+
+.impact-risk.risk-high .impact-risk-level {
+  color: var(--changed-text);
+}
+
+.impact-risk.risk-medium .impact-risk-level {
+  color: var(--ripple-text);
+}
+
+.impact-risk.risk-low .impact-risk-level {
+  color: var(--added-text);
+}
+
+.impact-group {
+  margin: 0 0 0.75rem;
+}
+
+.impact-group h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.impact-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.impact-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.impact-focus {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
