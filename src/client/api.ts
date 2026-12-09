@@ -91,6 +91,14 @@ export async function addRepository(url: string, branch: string): Promise<Reposi
   return body.repository;
 }
 
+/** Removes a repository from this visitor's collection; the imported data stays on the server. */
+export async function removeRepository(repository: Pick<RepositorySummary, 'owner' | 'name'>): Promise<void> {
+  const response = await fetch(`/api/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok && response.status !== 404) throw new Error(`The repository could not be removed (${response.status}).`);
+}
+
 export const readFilePatch = (repository: RepositorySummary, merge: number, path: string, signal: AbortSignal) =>
   getJson<FilePatchResponse>(
     `${repositoryPath(repository)}/merges/${merge}/files?path=${encodeURIComponent(path)}`,

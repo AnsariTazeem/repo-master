@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { addRepository, type RepositorySummary } from '../api.ts';
+import { addRepository, removeRepository, type RepositorySummary } from '../api.ts';
 import { parseRepositoryInput } from '../repository-input.ts';
 import { importView, waitingForGithub } from '../state-view.ts';
 import { useWorkspace, workspaceStore } from '../store.ts';
@@ -24,7 +24,7 @@ export function StartPage({
 }: {
   repositories: RepositorySummary[];
   loaded?: 'loading' | 'error' | 'ready';
-  /** Called after a repository was submitted, so the list can be reloaded. */
+  /** Called after a repository was submitted or removed, so the list can be reloaded. */
   onAdded: () => void;
   onOpen: (id: string) => void;
 }) {
@@ -32,6 +32,7 @@ export function StartPage({
   const branchId = useId();
   const [value, setValue] = useState('');
   const [attempt, setAttempt] = useState<Attempt>();
+  const [removeError, setRemoveError] = useState<string>();
   const branch = useWorkspace((state) => state.branch);
   const parsed = value.trim() ? parseRepositoryInput(value) : undefined;
   const known = parsed?.ok ? repositories.find((candidate) => candidate.id.toLowerCase() === parsed.id.toLowerCase()) : undefined;
@@ -55,6 +56,16 @@ export function StartPage({
       onAdded();
     } catch (error) {
       setAttempt({ phase: 'error', error: error instanceof Error ? error.message : 'The repository could not be added.' });
+    }
+  };
+
+  const remove = async (repository: RepositorySummary) => {
+    setRemoveError(undefined);
+    try {
+      await removeRepository(repository);
+      onAdded();
+    } catch (error) {
+      setRemoveError(error instanceof Error ? error.message : 'The repository could not be removed.');
     }
   };
 
@@ -127,13 +138,13 @@ export function StartPage({
         {state}
       </section>
       <section className="start-list" aria-labelledby="start-added">
-        <h2 id="start-added">Added repositories</h2>
+        <h2 id="start-added">Your repositories</h2>
         {loaded === 'error' ? (
           <p role="status">The repository list could not be loaded. Check that the API is running, then reload the page.</p>
         ) : loaded !== 'ready' ? (
           <p role="status">Loading repositories…</p>
         ) : !repositories.length ? (
-          <p role="status">No repositories added yet. Enter one above to get started.</p>
+          <p role="status">You have not added a repository yet. Enter an owner/name above to add your first one.</p>
         ) : (
           <ul>
             {repositories.map((repository) => (
@@ -143,9 +154,17 @@ export function StartPage({
                   <span className="repository-card-meta">Default branch: {repository.defaultBranch}</span>
                   <span className={`repository-card-status status-${repository.status}`}>{repositoryStatusLabel(repository)}</span>
                 </button>
+                <button type="button" className="repository-remove" aria-label={`Remove ${repository.id}`} onClick={() => remove(repository)}>
+                  Remove
+                </button>
               </li>
             ))}
           </ul>
+        )}
+        {removeError && (
+          <p className="start-error" role="alert">
+            {removeError}
+          </p>
         )}
       </section>
     </main>
