@@ -1,44 +1,63 @@
 import { useEffect, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { ChevronDown, ChevronUp, FileText, MessageSquare, Moon, Network, Sun } from 'lucide-react';
-import type { RepositorySummary } from '../api.ts';
+import { ChevronDown, ChevronUp, FileText, MessageSquare, Moon, Network, PanelLeft, PanelRight, Sun, X } from 'lucide-react';
+import type { MergeRecord, RepositorySummary } from '../api.ts';
+import { shortRevision } from '../format.ts';
 import { waitingForGithub } from '../state-view.ts';
-import { AddRepository } from './repository.tsx';
+import { useWorkspace, workspaceStore } from '../store.ts';
 import {
-  chooseTheme,
   clampDockHeight,
   dockHeightForKey,
   dockLimits,
   panes,
-  themeStorageKey,
   toggleTheme,
   type Pane,
   type Theme,
 } from '../workspace-layout.ts';
 
-function storedTheme(): string | null {
-  try {
-    return window.localStorage.getItem(themeStorageKey);
-  } catch {
-    return null;
-  }
-}
-
-/** Current theme, applied to the document and saved when the reader changes it. */
-export function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(() => chooseTheme(storedTheme(), window.matchMedia('(prefers-color-scheme: light)').matches));
+/** Applies the stored theme to the document. */
+export function useThemeEffect(): Theme {
+  const theme = useWorkspace((state) => state.theme);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-  const toggle = () => {
-    const next = toggleTheme(theme);
-    setTheme(next);
-    try {
-      window.localStorage.setItem(themeStorageKey, next);
-    } catch {
-      // Storage can be blocked; the choice then lasts for this visit only.
-    }
-  };
-  return [theme, toggle];
+  return theme;
+}
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+
+/** `[` toggles the left pane and `]` the right pane, except while typing. */
+export function usePaneShortcuts() {
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      const { toggleLeft, toggleRight } = workspaceStore().getState();
+      if (event.key === '[') toggleLeft();
+      else if (event.key === ']') toggleRight();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+}
+
+/** Icon button that collapses or expands one side pane. */
+export function PaneToggle({ side, open, controls, onToggle }: { side: 'left' | 'right'; open: boolean; controls: string; onToggle: () => void }) {
+  const Icon = side === 'left' ? PanelLeft : PanelRight;
+  const name = side === 'left' ? 'navigation' : 'chat';
+  return (
+    <button
+      type="button"
+      className="icon-button pane-toggle"
+      aria-expanded={open}
+      aria-controls={controls}
+      aria-keyshortcuts={side === 'left' ? '[' : ']'}
+      aria-label={`${open ? 'Collapse' : 'Expand'} ${name} pane`}
+      title={`${open ? 'Collapse' : 'Expand'} ${name} pane (${side === 'left' ? '[' : ']'})`}
+      onClick={onToggle}
+    >
+      <Icon size={16} aria-hidden="true" />
+    </button>
+  );
 }
 
 export function useViewportWidth(): number {
@@ -137,6 +156,14 @@ export function DockResizer({
   );
 }
 
+export function DockClose({ onClose }: { onClose: () => void }) {
+  return (
+    <button type="button" className="dock-close icon-button" aria-label="Close report" onClick={onClose}>
+      <X size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
 export function DockToggle({ open, controls, onToggle }: { open: boolean; controls: string; onToggle: () => void }) {
   const Icon = open ? ChevronDown : ChevronUp;
   return (
@@ -153,6 +180,8 @@ export function DockToggle({ open, controls, onToggle }: { open: boolean; contro
   );
 }
 
+const addValue = '__add__';
+
 export function WorkspaceHeader({
   repositories,
   loaded,
@@ -161,7 +190,12 @@ export function WorkspaceHeader({
   theme,
   onTheme,
   onSelect,
-  onAdded,
+  adding,
+  onAdd,
+  leftOpen,
+  rightOpen,
+  onToggleLeft,
+  onToggleRight,
 }: {
   repositories: RepositorySummary[];
   loaded?: 'loading' | 'error' | 'ready';
@@ -170,30 +204,80 @@ export function WorkspaceHeader({
   theme: Theme;
   onTheme: () => void;
   onSelect: (id: string) => void;
-  onAdded: (id: string) => void;
+  adding: boolean;
+  onAdd: () => void;
+  leftOpen: boolean;
+  rightOpen: boolean;
+  onToggleLeft: () => void;
+  onToggleRight: () => void;
 }) {
   return (
     <header>
+      <PaneToggle side="left" open={leftOpen} controls="left-pane" onToggle={onToggleLeft} />
       <span className="brand">Repo Master</span>
       <span className="header-separator" aria-hidden="true">
         /
       </span>
       <label className="repository-picker">
         <span className="sr-only">Repository</span>
-        <select value={repository?.id ?? ''} disabled={!repositories.length} onChange={(event) => onSelect(event.target.value)}>
-          {!repositories.length && <option value="">{loaded === 'error' ? 'Unavailable' : 'Loading…'}</option>}
+        <select
+          value={adding ? addValue : (repository?.id ?? '')}
+          disabled={loaded !== 'ready'}
+          onChange={(event) => (event.target.value === addValue ? onAdd() : onSelect(event.target.value))}
+        >
+          {!repository && !adding && <option value="">{loaded === 'error' ? 'Unavailable' : loaded === 'ready' ? 'No repository' : 'Loading…'}</option>}
           {repositories.map((candidate) => (
             <option key={candidate.id} value={candidate.id}>
               {candidate.id} · {candidate.defaultBranch}
               {candidate.status === 'ready' ? '' : ` · ${(candidate.status === 'queued' && waitingForGithub(candidate.failureReason)) || candidate.status}`}
             </option>
           ))}
+          <option value={addValue}>Add repository…</option>
         </select>
       </label>
-      <AddRepository repositories={repositories} onAdded={onAdded} />
       <span className="header-spacer" />
       <ApiStatus state={health} />
       <ThemeToggle theme={theme} onToggle={onTheme} />
+      <PaneToggle side="right" open={rightOpen} controls="right-pane" onToggle={onToggleRight} />
     </header>
+  );
+}
+
+/** Strip above the map naming the repository and the selected PR. */
+export function MapBar({
+  repository,
+  merge,
+  reportClosed,
+  onShowReport,
+}: {
+  repository?: RepositorySummary;
+  merge?: MergeRecord;
+  reportClosed: boolean;
+  onShowReport: () => void;
+}) {
+  return (
+    <div className="map-bar">
+      {repository ? (
+        <>
+          <span className="map-bar-repo">{repository.id}</span>
+          {merge && (
+            <>
+              <span className="map-bar-pr">#{merge.number}</span>
+              {merge.title && <span className="map-bar-title">{merge.title}</span>}
+              <code className="map-bar-range">
+                {shortRevision(merge.before)}..{shortRevision(merge.landed)}
+              </code>
+              {reportClosed && (
+                <button type="button" className="show-report" onClick={onShowReport}>
+                  Show report
+                </button>
+              )}
+            </>
+          )}
+        </>
+      ) : (
+        <span className="map-bar-repo">No repository</span>
+      )}
+    </div>
   );
 }
