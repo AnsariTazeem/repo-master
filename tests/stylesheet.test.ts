@@ -52,3 +52,25 @@ test("the stylesheet has thin scrollbars, a glass surface and no motion under re
   assert.match(reduced, /animation:\s*none/);
   for (const name of ["fade-in", "slide-in", "blur-in"]) assert.ok(css.includes(`@keyframes ${name}`), `${name} keyframes missing`);
 });
+
+test("the visual system uses one sans stack, one mono stack, the type scale and three radii", () => {
+  const css = stylesheet();
+  assert.match(css, /--font-sans:\s*ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;/);
+  assert.match(css, /--font-mono:\s*ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;/);
+  for (const size of css.matchAll(/font-size:\s*([0-9.]+)px/g)) assert.ok([12, 13, 14, 16, 20, 24].includes(Number(size[1])), `font size ${size[1]}px is off the scale`);
+  for (const weight of css.matchAll(/font-weight:\s*(\d+)/g)) assert.ok(["400", "500", "600"].includes(weight[1]), `font weight ${weight[1]} is not allowed`);
+  assert.match(css, /--radius-control:\s*6px/);
+  assert.match(css, /--radius-card:\s*10px/);
+  assert.match(css, /--radius-dialog:\s*14px/);
+  for (const radius of css.matchAll(/border-radius:\s*([^;]+);/g)) {
+    assert.match(radius[1], /^(var\(--radius-(control|card|dialog)\)|50%|2px|var\(--radius-card\) var\(--radius-card\) var\(--radius-control\) var\(--radius-card\))$/, `unexpected radius ${radius[1]}`);
+  }
+});
+
+test("the history graph draws its main line, branches and nodes in the stylesheet", () => {
+  const css = stylesheet();
+  for (const selector of [".merge-graph-main", ".merge-graph-branch", ".merge-graph-node", ".merge-graph-column.is-selected"]) {
+    assert.ok(css.includes(selector), `${selector} is not styled`);
+  }
+  assert.match(css, /\.merge-list button:hover:not\(:disabled\)\s*\{[^}]*translateY\(-2px\)/);
+});

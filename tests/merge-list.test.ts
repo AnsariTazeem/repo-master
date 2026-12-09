@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeRows, mergeRowHeight, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../src/client/merge-list.ts';
+import { graphGeometry, graphRow, mergeRows, mergeRowHeight, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../src/client/merge-list.ts';
 
 const merge = (number: number, mergedAt?: string) => ({ number, url: '', before: '', landed: '', ...(mergedAt ? { mergedAt } : {}) });
 
@@ -31,4 +31,23 @@ test('lists visible ready merges whose file count is unknown', () => {
   const rows = [merge(5), { ...merge(4), status: 'queued' as const }, merge(3), merge(2), { ...merge(1), status: 'partial' as const }];
   deepStrictEqual(mergesNeedingCounts(rows, 0, 4, new Map([[3, 7]])), [5, 2]);
   deepStrictEqual(mergesNeedingCounts(rows, 4, 10, new Map()), [1]);
+});
+
+test('draws one branch per merge that leaves and rejoins the main line', () => {
+  const first = graphRow(0, 3, false);
+  const middle = graphRow(1, 3, false);
+  const last = graphRow(2, 3, false);
+  strictEqual(first.nodeX, graphGeometry.nodeX);
+  strictEqual(first.nodeY, middle.nodeY);
+  strictEqual(first.mainFrom > 0, true);
+  strictEqual(middle.mainFrom, 0);
+  strictEqual(middle.mainTo, mergeRowHeight);
+  strictEqual(last.mainTo < mergeRowHeight, true);
+  strictEqual(first.branch.startsWith(`M ${graphGeometry.mainX} `), true);
+  strictEqual(first.branch.endsWith(`${graphGeometry.mainX} ${first.nodeY + graphGeometry.reach}`), true);
+});
+
+test('keeps the main line running below the last row while older merges can load', () => {
+  strictEqual(graphRow(2, 3, true).mainTo, mergeRowHeight);
+  strictEqual(graphRow(0, 1, false).mainTo < mergeRowHeight, true);
 });

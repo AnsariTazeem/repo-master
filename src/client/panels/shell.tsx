@@ -73,7 +73,7 @@ export function useViewportWidth(): number {
 export function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
   const Icon = theme === 'dark' ? Sun : Moon;
   return (
-    <button type="button" className="icon-button" onClick={onToggle} aria-label={`Switch to ${toggleTheme(theme)} theme`}>
+    <button type="button" className="icon-button" onClick={onToggle} aria-label={`Switch to ${toggleTheme(theme)} theme`} title={`Switch to ${toggleTheme(theme)} theme`}>
       <Icon size={16} aria-hidden="true" />
     </button>
   );
@@ -158,7 +158,7 @@ export function DockResizer({
 
 export function DockClose({ onClose }: { onClose: () => void }) {
   return (
-    <button type="button" className="dock-close icon-button" aria-label="Close report" onClick={onClose}>
+    <button type="button" className="dock-close icon-button" aria-label="Close report" title="Close report" onClick={onClose}>
       <X size={16} aria-hidden="true" />
     </button>
   );
@@ -173,6 +173,7 @@ export function DockToggle({ open, controls, onToggle }: { open: boolean; contro
       aria-expanded={open}
       aria-controls={controls}
       aria-label={open ? 'Collapse report' : 'Expand report'}
+      title={open ? 'Collapse report' : 'Expand report'}
       onClick={onToggle}
     >
       <Icon size={16} aria-hidden="true" />
