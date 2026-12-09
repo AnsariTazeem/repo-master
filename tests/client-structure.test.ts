@@ -20,3 +20,9 @@ test("panel modules do not import the client entry", () => {
     assert.doesNotMatch(read(`panels/${name}`), /from '\.\.\/main\.tsx'/, name);
   }
 });
+
+test("the merged PR list shows no revision range", () => {
+  const list = read("panels/merged-prs.tsx");
+  assert.doesNotMatch(list, /shortRevision/);
+  assert.doesNotMatch(list, /merge\.(before|landed)/);
+});

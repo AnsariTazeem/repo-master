@@ -952,8 +952,7 @@ textarea:hover {
 }
 
 .merge-title,
-.merge-meta,
-.merge-range {
+.merge-meta {
   display: block;
   overflow: hidden;
   white-space: nowrap;
@@ -970,12 +969,6 @@ textarea:hover {
 .merge-note,
 .merge-reason,
 .merge-count {
-  font-size: 0.75rem;
-  color: var(--muted-foreground);
-}
-
-.merge-range {
-  font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--muted-foreground);
 }
