@@ -20,6 +20,10 @@ export interface Map3dCanvasProps {
   graph: Graph3d;
   visible: ReadonlySet<string>;
   edges: readonly Graph3dEdge[];
+  /** Files that carry a change or an impact; everything else dims while any exist. */
+  highlighted: ReadonlySet<string>;
+  /** Changes when the highlighted set changes, so the camera frames it again. */
+  frameKey: string;
   selectedId?: string;
   lines: ReadonlyMap<string, number>;
   showLabels: boolean;
@@ -30,7 +34,6 @@ export interface Map3dCanvasProps {
   onReady: () => void;
 }
 
-let generations = 0;
 const easeSpeed = 4;
 const growSeconds = 0.5;
 const growStagger = 0.12;
@@ -46,8 +49,6 @@ const edgeKey = (edge: Graph3dEdge) => `${edge.from}>${edge.to}`;
 export default function Map3dCanvas(props: Map3dCanvasProps) {
   const radius = useMemo(() => boundingRadius(props.graph.nodes.map((node) => node.position)), [props.graph]);
   const position = useMemo(() => initialCameraPosition(radius), [radius]);
-  // A new graph starts a fresh scene so the animation buffers match its node count.
-  const generation = useMemo(() => ++generations, [props.graph]);
   const labelLayer = useRef<HTMLDivElement>(null as unknown as HTMLDivElement);
   return (
     <>
@@ -62,14 +63,14 @@ export default function Map3dCanvas(props: Map3dCanvasProps) {
     >
       <ambientLight intensity={1.2} />
       <directionalLight position={[20, 30, 20]} intensity={2} />
-      <Scene key={generation} {...props} labelLayer={labelLayer} />
+      <Scene {...props} labelLayer={labelLayer} />
       <OrbitControls makeDefault enableDamping dampingFactor={0.1} maxDistance={400} />
     </Canvas>
     </>
   );
 }
 
-function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabels, showEdges, showClusters, reducedMotion, onSelect }: Map3dCanvasProps & { labelLayer: RefObject<HTMLElement> }) {
+function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selectedId, lines, showLabels, showEdges, showClusters, reducedMotion, onSelect }: Map3dCanvasProps & { labelLayer: RefObject<HTMLElement> }) {
   const { invalidate, camera, gl, controls } = useThree();
   const mesh = useRef<InstancedMesh>(null);
   const [hovered, setHovered] = useState<number>();
@@ -86,16 +87,17 @@ function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabel
     graph.nodes.forEach((node, index) => {
       position.set(node.position, index * 3);
       const size = node.kind === 'file' && lines.has(node.path) ? nodeSize(lines.get(node.path)) : node.size;
-      const dimmed = focus.size > 0 && !focus.has(node.id);
+      const dimmed = (focus.size > 0 && !focus.has(node.id)) || (highlighted.size > 0 && !highlighted.has(node.id));
       scale[index] = visible.has(node.id) ? size * (node.id === selectedId ? 1.5 : dimmed ? 0.8 : 1) : 0;
       paint.set(node.kind === 'directory' ? graph.clusters[node.cluster].color : statusColor(node.status));
       if (dimmed) paint.multiplyScalar(dimFactor);
       color.set([paint.r, paint.g, paint.b], index * 3);
     });
     return { position, scale, color };
-  }, [graph, visible, focus, selectedId, lines, count]);
+  }, [graph, visible, focus, highlighted, selectedId, lines, count]);
 
   const live = useRef({
+    ids: [] as string[],
     position: new Float32Array(count * 3),
     scale: new Float32Array(count),
     color: new Float32Array(count * 3),
@@ -104,6 +106,29 @@ function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabel
     fly: undefined as undefined | { start: number; fromCamera: Vector3; toCamera: Vector3; fromTarget: Vector3; toTarget: Vector3 },
   });
   const lineRefs = useRef(new Map<string, { geometry: { setPositions: (positions: number[]) => void } } | null>());
+  // A new graph keeps the animated state of nodes it shares with the old one, so the scene changes in place.
+  useMemo(() => {
+    const state = live.current;
+    const before = new Map(state.ids.map((id, index) => [id, index]));
+    const position = new Float32Array(count * 3);
+    const scale = new Float32Array(count);
+    const color = new Float32Array(count * 3);
+    graph.nodes.forEach((node, index) => {
+      const old = before.get(node.id);
+      if (old === undefined) {
+        position.set(node.position, index * 3);
+        color.set(targets.color.subarray(index * 3, index * 3 + 3), index * 3);
+      } else {
+        position.set(state.position.subarray(old * 3, old * 3 + 3), index * 3);
+        color.set(state.color.subarray(old * 3, old * 3 + 3), index * 3);
+        scale[index] = state.scale[old];
+      }
+    });
+    state.ids = graph.nodes.map((node) => node.id);
+    state.position = position;
+    state.scale = scale;
+    state.color = color;
+  }, [graph]); // eslint-disable-line react-hooks/exhaustive-deps
   const dummy = useMemo(() => new Object3D(), []);
   const paint = useMemo(() => new Color(), []);
 
@@ -131,11 +156,16 @@ function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabel
     invalidate();
   }, [edges, selectedId, graph, invalidate]);
 
-  // The camera flies to frame the selected node and its neighbours.
+  // The camera flies to frame the selected node and its neighbours, or the highlighted files, or the whole graph.
+  const framed = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!selectedId) return;
+    const key = `${frameKey}|${selectedId ?? ''}`;
+    const first = framed.current === undefined;
+    framed.current = key;
+    if (first && !selectedId) return;
     const orbit = controls as unknown as OrbitControlsImpl | null;
-    const members = [...focus].map((id) => graph.nodes[indexOf.get(id) ?? -1]).filter((node) => node && visible.has(node.id));
+    const ids = selectedId ? focus : highlighted.size ? highlighted : new Set(graph.nodes.map((node) => node.id));
+    const members = [...ids].map((id) => graph.nodes[indexOf.get(id) ?? -1]).filter((node) => node && visible.has(node.id));
     if (!orbit || !members.length) return;
     const { center, distance } = frameDistance(members.map((node) => node.position));
     const offset = camera.position.clone().sub(orbit.target);
@@ -156,9 +186,9 @@ function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabel
       };
     }
     invalidate();
-    // The camera only moves when the selection changes.
+    // The camera only moves when the selection or the highlighted set changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
+  }, [selectedId, frameKey]);
 
   useFrame((_, delta) => {
     const instances = mesh.current;
@@ -262,6 +292,7 @@ function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabel
     <>
       <instancedMesh
         ref={mesh}
+        key={count}
         args={[undefined, undefined, count]}
         onPointerMove={(event) => {
           const index = hit(event);
@@ -285,7 +316,9 @@ function Scene({ labelLayer, graph, visible, edges, selectedId, lines, showLabel
           {edges.map((edge) => {
             const from = graph.nodes[indexOf.get(edge.from)!];
             const to = graph.nodes[indexOf.get(edge.to)!];
-            const near = focus.size === 0 || (focus.has(edge.from) && focus.has(edge.to));
+            const near =
+              (focus.size === 0 || (focus.has(edge.from) && focus.has(edge.to))) &&
+              (highlighted.size === 0 || highlighted.has(edge.from) || highlighted.has(edge.to));
             return (
               <Line
                 key={edgeKey(edge)}
