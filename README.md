@@ -86,21 +86,6 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - `POST /api/chat` answers a question with cited evidence.
 - `GET /api/chat/:id/log` returns the action log of an answer.
 
-## Hosting the web client on Vercel
-
-Import the repository on Vercel. `vercel.json` builds only the client with `npx vite build` and serves `dist/client` over HTTPS. Routing middleware in `proxy.ts` forwards `/api/*` to the backend server, streaming the response back unchanged, and lets every other path fall through to the static files and `index.html`. Set two environment variables in the Vercel project: `ORIGIN_SECRET` and `BACKEND_ORIGIN`, the backend address as `http` or `https` with no path and no trailing slash (for example `BACKEND_ORIGIN=https://backend.example.com`). Use an `https` backend so the secret is not sent in clear text between Vercel and the server. The middleware sends its value in the `x-origin-secret` header on every forwarded request and passes the visitor address in `x-real-ip`. The middleware asks the backend for an uncompressed body and removes `content-encoding`, `content-length` and hop-by-hop headers from the response. It answers `503` when `ORIGIN_SECRET` or `BACKEND_ORIGIN` is missing or invalid, `502` when the backend is unreachable, and `504` when a call exceeds 120 seconds.
-
-On the server, reject requests whose `x-origin-secret` header does not match, and pass the visitor address through. With nginx:
-
-```nginx
-location /api/ {
-    if ($http_x_origin_secret != "<your origin secret>") { return 403; }
-    proxy_set_header X-Real-IP $http_x_real_ip;
-    proxy_pass http://127.0.0.1:3001;
-}
-```
-
-Start the server with `REPO_MASTER_TRUST_PROXY=x-real-ip` so rate limits apply per visitor.
 
 ## Known limits
 
