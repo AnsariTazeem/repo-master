@@ -8,6 +8,7 @@ import {
   fileId,
   filterNodeIds,
   highlightedIds,
+  highlightKey,
   languageOf,
   otherColor,
   otherName,
@@ -181,7 +182,7 @@ export function Map3dView({
               visible={visible}
               edges={edges}
               highlighted={highlighted}
-              frameKey={merge ? String(merge.number) : ''}
+              frameKey={highlightKey(merge?.number, highlighted)}
               selectedId={selected?.id}
               lines={lines}
               showLabels={showLabels}

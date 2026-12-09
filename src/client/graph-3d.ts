@@ -309,6 +309,12 @@ export function highlightedIds(graph: Graph3d): Set<string> {
   return new Set(graph.nodes.filter((node) => node.kind === 'file' && node.status !== 'other').map((node) => node.id));
 }
 
+/** Changes whenever the highlighted set changes, so the camera frames the set once it is known. */
+export function highlightKey(merge: number | undefined, highlighted: ReadonlySet<string>): string {
+  if (merge === undefined) return '';
+  return `${merge}:${[...highlighted].sort().join('|')}`;
+}
+
 /** Ids of nodes that stay drawn: everything except nodes whose status filter is switched off. */
 export function visibleNodeIds(graph: Graph3d, hidden: ReadonlySet<NodeStatus>): Set<string> {
   return new Set(graph.nodes.filter((node) => !hidden.has(node.status)).map((node) => node.id));

@@ -1894,7 +1894,7 @@ textarea:disabled {
   position: relative;
   flex: 1 1 auto;
   height: auto;
-  min-height: 300px;
+  min-height: 160px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);

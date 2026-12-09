@@ -88,7 +88,7 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
       position.set(node.position, index * 3);
       const size = node.kind === 'file' && lines.has(node.path) ? nodeSize(lines.get(node.path)) : node.size;
       const dimmed = (focus.size > 0 && !focus.has(node.id)) || (highlighted.size > 0 && !highlighted.has(node.id));
-      scale[index] = visible.has(node.id) ? size * (node.id === selectedId ? 1.5 : dimmed ? 0.8 : 1) : 0;
+      scale[index] = visible.has(node.id) ? size * (node.id === selectedId ? 1.5 : dimmed ? 0.6 : highlighted.has(node.id) ? 1.6 : 1) : 0;
       paint.set(node.kind === 'directory' ? graph.clusters[node.cluster].color : statusColor(node.status));
       if (dimmed) paint.multiplyScalar(dimFactor);
       color.set([paint.r, paint.g, paint.b], index * 3);
@@ -159,14 +159,16 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
   // The camera flies to frame the selected node and its neighbours, or the highlighted files, or the whole graph.
   const framed = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const orbit = controls as unknown as OrbitControlsImpl | null;
+    if (!orbit) return;
     const key = `${frameKey}|${selectedId ?? ''}`;
+    if (framed.current === key) return;
     const first = framed.current === undefined;
     framed.current = key;
-    if (first && !selectedId) return;
-    const orbit = controls as unknown as OrbitControlsImpl | null;
+    if (first && !selectedId && !frameKey) return;
     const ids = selectedId ? focus : highlighted.size ? highlighted : new Set(graph.nodes.map((node) => node.id));
     const members = [...ids].map((id) => graph.nodes[indexOf.get(id) ?? -1]).filter((node) => node && visible.has(node.id));
-    if (!orbit || !members.length) return;
+    if (!members.length) return;
     const { center, distance } = frameDistance(members.map((node) => node.position));
     const offset = camera.position.clone().sub(orbit.target);
     if (offset.lengthSq() < 1e-6) offset.set(0.35, 0.25, 0.9);
@@ -188,7 +190,7 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
     invalidate();
     // The camera only moves when the selection or the highlighted set changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, frameKey]);
+  }, [selectedId, frameKey, controls]);
 
   useFrame((_, delta) => {
     const instances = mesh.current;

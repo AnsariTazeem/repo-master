@@ -192,3 +192,12 @@ test('the repository crawl reads folders breadth first within its limits', async
   deepStrictEqual(await collectRepositoryFiles(read, { requests: 2, files: 10, parallel: 1 }), ['a/one.ts', 'z.md']);
   deepStrictEqual(await collectRepositoryFiles(read, { requests: 9, files: 1, parallel: 1 }), ['z.md']);
 });
+
+test('the frame key changes once the highlighted files are known', async () => {
+  const { highlightKey } = await import('../src/client/graph-3d.ts');
+  equal(highlightKey(undefined, new Set(['a'])), '');
+  const before = highlightKey(7, new Set());
+  const after = highlightKey(7, new Set(['file:a', 'file:b']));
+  ok(before !== after);
+  equal(after, highlightKey(7, new Set(['file:b', 'file:a'])));
+});
