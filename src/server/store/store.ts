@@ -95,6 +95,7 @@ export const migrations = [
      PRIMARY KEY (visitor_id, repository_id)
    );
    CREATE INDEX collection_entries_repository ON collection_entries (repository_id);`,
+  `ALTER TABLE visitors ADD COLUMN active_at INTEGER;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -162,6 +163,8 @@ export interface JobState {
 }
 
 export interface Store extends CatalogSource, VisitorCollections {
+  /** Number of stored visitors. */
+  visitorCount(): number;
   /** Revision-pinned source graph snapshots. */
   graph: GraphStore;
   close(): void;
@@ -301,11 +304,15 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     },
     close: () => db.close(),
 
-    isIssued: (visitorId) => db.prepare('SELECT 1 AS found FROM visitors WHERE id = ?').get(visitorId) !== undefined,
+    pruneVisitors: (now, maxAgeMs) =>
+      db
+        .prepare(
+          `DELETE FROM visitors WHERE COALESCE(active_at, created_at) <= ?
+           AND NOT EXISTS (SELECT 1 FROM collection_entries e WHERE e.visitor_id = visitors.id)`,
+        )
+        .run(now - maxAgeMs).changes as number,
 
-    issue: (visitorId, now) => {
-      db.prepare('INSERT OR IGNORE INTO visitors (id, created_at) VALUES (?, ?)').run(visitorId, now);
-    },
+    visitorCount: () => Number(db.prepare('SELECT COUNT(*) AS total FROM visitors').get()?.total ?? 0),
 
     members: (visitorId) =>
       new Set(
@@ -318,26 +325,28 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       ),
 
     add: (visitorId, owner, name) =>
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO collection_entries (visitor_id, repository_id, added_at)
-           SELECT ?, id, ? FROM repositories WHERE owner = ? AND name = ?`,
-        )
-        .run(visitorId, Date.now(), owner, name).changes > 0 ||
-      db
-        .prepare(
-          `SELECT 1 AS found FROM collection_entries e JOIN repositories r ON r.id = e.repository_id
-           WHERE e.visitor_id = ? AND r.owner = ? AND r.name = ?`,
-        )
-        .get(visitorId, owner, name) !== undefined,
+      transaction(() => {
+        const now = Date.now();
+        const repository = db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ?').get(owner, name);
+        if (!repository) return false;
+        db.prepare('INSERT OR IGNORE INTO visitors (id, created_at, active_at) VALUES (?, ?, ?)').run(visitorId, now, now);
+        db.prepare('UPDATE visitors SET active_at = ? WHERE id = ?').run(now, visitorId);
+        db.prepare('INSERT OR IGNORE INTO collection_entries (visitor_id, repository_id, added_at) VALUES (?, ?, ?)').run(visitorId, repository.id, now);
+        return true;
+      }),
 
     remove: (visitorId, owner, name) =>
-      db
-        .prepare(
-          `DELETE FROM collection_entries WHERE visitor_id = ?
-           AND repository_id = (SELECT id FROM repositories WHERE owner = ? AND name = ?)`,
-        )
-        .run(visitorId, owner, name).changes > 0,
+      transaction(() => {
+        const removed =
+          db
+            .prepare(
+              `DELETE FROM collection_entries WHERE visitor_id = ?
+               AND repository_id = (SELECT id FROM repositories WHERE owner = ? AND name = ?)`,
+            )
+            .run(visitorId, owner, name).changes > 0;
+        if (removed) db.prepare('UPDATE visitors SET active_at = ? WHERE id = ?').run(Date.now(), visitorId);
+        return removed;
+      }),
 
     enqueueImport: (request, now) =>
       transaction(() => {

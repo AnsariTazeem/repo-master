@@ -5,6 +5,7 @@ import { loadConfig } from './config/index.ts';
 import { createGithubClient, tokenNotice } from './repositories/index.ts';
 import { createImportService, createImporter, createIndexWorker } from './jobs/index.ts';
 import { openStore } from './store/index.ts';
+import { emptyVisitorRetentionMs } from './visitors/index.ts';
 
 const config = loadConfig();
 const clientRoot = resolve(import.meta.dirname, '../client');
@@ -25,7 +26,13 @@ const app = createApp({
   visitors: store,
 });
 
+const pruneVisitors = () => store.pruneVisitors(Date.now(), emptyVisitorRetentionMs);
+pruneVisitors();
+const pruning = setInterval(pruneVisitors, 24 * 60 * 60 * 1000);
+pruning.unref();
+
 app.addHook('onClose', async () => {
+  clearInterval(pruning);
   importer.stop();
   indexWorker?.stop();
   await importer.idle();

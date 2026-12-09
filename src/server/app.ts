@@ -51,7 +51,7 @@ export function createApp({
   const app = fastify({ bodyLimit: maxBodyBytes });
   applySecurity(app);
   registerErrorHandler(app);
-  if (visitors) registerVisitors(app, visitors);
+  if (visitors) registerVisitors(app);
   const source: CatalogSource = store ?? { repositories: () => catalog };
 
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */

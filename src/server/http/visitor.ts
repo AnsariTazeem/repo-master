@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { type VisitorCollections, isVisitorId, newVisitorId, visitorCookie, visitorIdFromCookie } from '../visitors/index.ts';
+import { isVisitorId, newVisitorId, visitorCookie, visitorIdFromCookie } from '../visitors/index.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -11,21 +11,21 @@ declare module 'fastify' {
 const isSecure = (request: FastifyRequest) => request.protocol === 'https' || String(request.headers['x-forwarded-proto'] ?? '').split(',')[0].trim() === 'https';
 
 /**
- * Gives every API request a visitor id. A cookie is trusted only when it names a visitor this server
- * issued; a missing, malformed or unknown value is replaced by a new id.
+ * Gives every API request a visitor id. A well-formed cookie value is accepted as is, even when nothing is
+ * stored for it yet; a missing or malformed value is replaced by a new id. Nothing is written here: a visitor
+ * is stored when they add a repository.
  */
-export function registerVisitors(app: FastifyInstance, collections: VisitorCollections, now: () => number = Date.now) {
+export function registerVisitors(app: FastifyInstance) {
   app.decorateRequest('visitorId', undefined);
   app.addHook('onRequest', async (request, reply) => {
     if (!request.url.startsWith('/api/')) return;
     reply.header('vary', 'cookie');
     const presented = visitorIdFromCookie(request.headers.cookie);
-    if (presented && isVisitorId(presented) && collections.isIssued(presented)) {
+    if (presented && isVisitorId(presented)) {
       request.visitorId = presented;
       return;
     }
     const issued = newVisitorId();
-    collections.issue(issued, now());
     request.visitorId = issued;
     reply.header('set-cookie', visitorCookie(issued, isSecure(request)));
   });
