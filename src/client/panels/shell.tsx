@@ -1,7 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, FileText, MessageSquare, Moon, Network, PanelLeft, PanelRight, Sun, X } from 'lucide-react';
 import type { MergeRecord, RepositorySummary } from '../api.ts';
-import { shortRevision } from '../format.ts';
 import { waitingForGithub } from '../state-view.ts';
 import { useWorkspace, workspaceStore } from '../store.ts';
 import {
@@ -264,9 +263,6 @@ export function MapBar({
             <>
               <span className="map-bar-pr">#{merge.number}</span>
               {merge.title && <span className="map-bar-title">{merge.title}</span>}
-              <code className="map-bar-range">
-                {shortRevision(merge.before)}..{shortRevision(merge.landed)}
-              </code>
               {reportClosed && (
                 <button type="button" className="show-report" onClick={onShowReport}>
                   Show report
