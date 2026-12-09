@@ -100,7 +100,7 @@ function Workspace() {
 
   const showDock = !!selection.merge && !dockClosed;
   const head = useLoad(
-    repository && !selection.merge ? (signal) => readHeadRevision(repository, signal) : undefined,
+    repository ? (signal) => readHeadRevision(repository, signal) : undefined,
     `head:${repository?.id}:${repository?.status}`,
   );
   let report;
@@ -192,10 +192,11 @@ function Workspace() {
           <LandedMap
             repository={repository}
             merge={merge}
+            head={head}
             inventory={inventory}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
-            onSelectRepositoryPath={actions.openFile}
+            onClear={() => actions.selectPath(undefined)}
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
             impactReport={reportTab === 'impact' && impact?.state === 'ready' && impact.value.state === 'available' ? impact.value : undefined}
             onOpenDiff={actions.openFile}
@@ -208,7 +209,7 @@ function Workspace() {
             onSelectEdge={(edge) => impactSelection && actions.setImpactSelection({ ...impactSelection, edge })}
           />
           {showDock && (
-          <section className={`panel report dock glass${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
+          <section className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
             <DockResizer height={dockHeight} container={center} onChange={(height) => actions.setDockHeight(height, center.current?.clientHeight ?? 0)} />
             <DockToggle open={dockOpen} controls={`report-${reportTab}-panel`} onToggle={actions.toggleDock} />
             <DockClose onClose={actions.closeDock} />
