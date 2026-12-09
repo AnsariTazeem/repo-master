@@ -2488,3 +2488,24 @@ textarea:disabled {
   font-size: 0.75rem;
   cursor: pointer;
 }
+
+/* The map scene keeps the dark surfaces in both themes. */
+.map3d,
+[data-theme='light'] .map3d {
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --card: oklch(0.205 0 0);
+  --muted: oklch(0.269 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --border-strong: oklch(1 0 0 / 22%);
+  --foreground: oklch(0.985 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --link: #8ab4ff;
+  --changed-text: #f87171;
+  --added-text: #4ade80;
+  --ripple-text: #fbbf24;
+  --deleted-text: #9ca3af;
+  color: var(--foreground);
+}

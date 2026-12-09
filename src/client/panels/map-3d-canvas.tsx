@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, Line, OrbitControls } from '@react-three/drei';
-import { Color, Object3D, Sphere, Vector3, type InstancedMesh } from 'three';
+import { Color, Object3D, Sphere, Vector2, Vector3, type InstancedMesh } from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   bfsDistances,
   boundingRadius,
@@ -35,6 +39,7 @@ export interface Map3dCanvasProps {
 }
 
 const easeSpeed = 4;
+const easeSeconds = 2;
 const growSeconds = 0.5;
 const growStagger = 0.12;
 const flySeconds = 0.8;
@@ -44,6 +49,8 @@ interface OrbitControlsImpl {
   target: Vector3;
   update: () => void;
 }
+/** The scene is dark in both themes, so the glow stays visible. */
+const sceneBackground = '#0a0a0a';
 const edgeKey = (edge: Graph3dEdge) => `${edge.from}>${edge.to}`;
 
 export default function Map3dCanvas(props: Map3dCanvasProps) {
@@ -55,16 +62,18 @@ export default function Map3dCanvas(props: Map3dCanvasProps) {
     <div ref={labelLayer} className="map3d-labels" />
     <Canvas
       frameloop="demand"
-      dpr={[1, 2]}
+      dpr={[1, 1.5]}
       camera={{ position: [...position], fov: cameraFov, near: 0.1, far: 1000 }}
       gl={{ antialias: true, alpha: true }}
       aria-label="Landed files as a 3D graph"
       onCreated={props.onReady}
     >
+      <color attach="background" args={[sceneBackground]} />
       <ambientLight intensity={1.2} />
       <directionalLight position={[20, 30, 20]} intensity={2} />
       <Scene {...props} labelLayer={labelLayer} />
       <OrbitControls makeDefault enableDamping dampingFactor={0.1} maxDistance={400} />
+      <Bloom />
     </Canvas>
     </>
   );
@@ -103,6 +112,8 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
     color: new Float32Array(count * 3),
     edgeEpoch: 0,
     delays: new Map<string, number>(),
+    /** Time after which unfinished easing snaps to its targets, so slow frames cannot keep the loop running. */
+    deadline: 0,
     fly: undefined as undefined | { start: number; fromCamera: Vector3; toCamera: Vector3; fromTarget: Vector3; toTarget: Vector3 },
   });
   const lineRefs = useRef(new Map<string, { geometry: { setPositions: (positions: number[]) => void } } | null>());
@@ -140,6 +151,7 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
   }, [graph, invalidate]);
 
   useEffect(() => {
+    live.current.deadline = performance.now() / 1000 + easeSeconds;
     invalidate();
   }, [targets, reducedMotion, invalidate]);
 
@@ -197,7 +209,7 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
     if (!instances) return;
     const state = live.current;
     const now = performance.now() / 1000;
-    const mix = reducedMotion ? 1 : 1 - Math.exp(-easeSpeed * Math.min(delta, 0.1));
+    const mix = reducedMotion || now > state.deadline ? 1 : 1 - Math.exp(-easeSpeed * Math.min(delta, 0.25));
     let moving = false;
     const approach = (current: Float32Array, target: Float32Array, index: number) => {
       const next = current[index] + (target[index] - current[index]) * mix;
@@ -355,4 +367,28 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
       })}
     </>
   );
+}
+
+/** A soft glow on the brightest nodes. The composer draws only when a frame is requested, so an idle scene stays idle. */
+function Bloom() {
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
+  const size = useThree((state) => state.size);
+  const invalidate = useThree((state) => state.invalidate);
+  const composer = useMemo(() => {
+    const next = new EffectComposer(gl);
+    next.addPass(new RenderPass(scene, camera));
+    next.addPass(new UnrealBloomPass(new Vector2(256, 256), 0.5, 0.6, 0.8));
+    next.addPass(new OutputPass());
+    return next;
+  }, [gl, scene, camera]);
+  useEffect(() => {
+    composer.setPixelRatio(gl.getPixelRatio());
+    composer.setSize(size.width, size.height);
+    invalidate();
+  }, [composer, gl, size, invalidate]);
+  useEffect(() => () => composer.dispose(), [composer]);
+  useFrame(() => composer.render(), 1);
+  return null;
 }
