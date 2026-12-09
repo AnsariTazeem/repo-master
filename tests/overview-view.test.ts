@@ -29,3 +29,14 @@ test('limits listed items until expanded', () => {
   deepStrictEqual(visibleItems(items, 3, true), { shown: items, hidden: 0 });
   strictEqual(visibleItems(items, 5, false).hidden, 0);
 });
+
+test('stat row lists the values the report carries', async () => {
+  const { overviewStats } = await import('../src/client/overview-view.ts');
+  const stats = overviewStats({ author: 'ada', mergedAt: '2026-06-19T10:00:00Z', changedFiles: 3, additions: 12, deletions: 4, languages: ['TypeScript', 'Markdown'] });
+  deepStrictEqual(stats.map((stat) => `${stat.label}=${stat.value}`), ['Author=ada', 'Merged=Jun 19, 2026', 'Files=3', 'Additions=+12', 'Deletions=−4', 'Languages=TypeScript, Markdown']);
+});
+
+test('stat row leaves out values that are not recorded', async () => {
+  const { overviewStats } = await import('../src/client/overview-view.ts');
+  deepStrictEqual(overviewStats({ changedFiles: 1, languages: [] }).map((stat) => stat.label), ['Files']);
+});

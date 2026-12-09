@@ -53,6 +53,11 @@ test('overview groups files, lists changed symbols and states full coverage', as
   strictEqual(report.scope, `acme/app · PR #7 · ${merge.before.slice(0, 7)} → ${merge.landed.slice(0, 7)}`);
   deepStrictEqual(report.groups.map((group) => `${group.id}:${group.count}`), ['source:1', 'tests:1', 'docs:1', 'changesets:1']);
   deepStrictEqual(report.symbols, [{ path: 'lib/util.ts', symbols: [{ id: 'symbol:lib/util.ts#helper', name: 'helper', kind: 'function', side: 'landed' }] }]);
+  strictEqual(report.additions, 7);
+  strictEqual(report.deletions, 1);
+  deepStrictEqual(report.languages, ['Markdown', 'TypeScript']);
+  strictEqual(report.baseLabel, merge.before.slice(0, 7));
+  strictEqual(report.mergeLabel, merge.landed.slice(0, 7));
   strictEqual(report.coverage.state, 'full');
   ok(report.coverage.sentence.startsWith('Analyzed symbols in all 1 changed source file.'), report.coverage.sentence);
 });

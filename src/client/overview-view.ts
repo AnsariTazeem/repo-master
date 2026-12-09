@@ -25,3 +25,34 @@ export function initiallyOpenGroups(groups: readonly { id: string; count: number
   }
   return open;
 }
+
+export interface OverviewStat {
+  label: string;
+  value: string;
+  tone?: 'add' | 'remove';
+  /** The value opens the Diff tab. */
+  action?: boolean;
+}
+
+const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
+
+/** The compact stat row of the Overview: only values the report actually carries. */
+export function overviewStats(report: {
+  author?: string;
+  mergedAt?: string;
+  changedFiles: number;
+  additions?: number;
+  deletions?: number;
+  languages: readonly string[];
+}): OverviewStat[] {
+  const stats: OverviewStat[] = [];
+  if (report.author) stats.push({ label: 'Author', value: report.author });
+  if (report.mergedAt && !Number.isNaN(Date.parse(report.mergedAt))) {
+    stats.push({ label: 'Merged', value: dateFormat.format(new Date(report.mergedAt)) });
+  }
+  stats.push({ label: 'Files', value: String(report.changedFiles), action: true });
+  if (report.additions !== undefined) stats.push({ label: 'Additions', value: `+${report.additions}`, tone: 'add' });
+  if (report.deletions !== undefined) stats.push({ label: 'Deletions', value: `−${report.deletions}`, tone: 'remove' });
+  if (report.languages.length) stats.push({ label: 'Languages', value: report.languages.join(', ') });
+  return stats;
+}
