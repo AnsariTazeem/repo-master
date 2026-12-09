@@ -1,12 +1,9 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { createGithubClient, tokenNotice } from '../src/server/repositories/github.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
+import { startServer } from './support/start-server.ts';
 
 const secret = 'ghp_health_secret_456';
 
@@ -36,37 +33,10 @@ test('the startup line says whether a token is configured and never prints it', 
   strictEqual(tokenNotice(false).includes('60 API calls per hour'), true);
 });
 
-test('the server log never contains the configured token', async (context) => {
-  const directory = mkdtempSync(join(tmpdir(), 'repo-master-start-'));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
-  const child = spawn(process.execPath, ['src/server/main.ts'], {
-    env: {
-      ...process.env,
-      GITHUB_TOKEN: secret,
-      PORT: '0',
-      REPO_MASTER_DATA: join(directory, 'data.db'),
-      REPO_MASTER_GIT_ROOT: join(directory, 'git'),
-      REPO_MASTER_WORKERS: '0',
-    },
-  });
-  let output = '';
-  child.stdout.on('data', (chunk) => (output += chunk));
-  child.stderr.on('data', (chunk) => (output += chunk));
-  const started = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`server did not start: ${output}`)), 15_000);
-    child.stdout.on('data', () => {
-      if (output.includes('GitHub token configured')) {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-  });
-  try {
-    await started;
-  } finally {
-    child.kill();
-    await new Promise((resolve) => child.once('close', resolve));
-  }
+test('the server log never contains the configured token', async () => {
+  const server = await startServer({ GITHUB_TOKEN: secret });
+  await server.stop();
+  const output = server.output();
   strictEqual(output.includes(secret), false);
   strictEqual(output.includes('GitHub token configured'), true);
 });
