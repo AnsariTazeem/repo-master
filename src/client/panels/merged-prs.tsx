@@ -4,7 +4,7 @@ import { isPending, plural, shortRevision } from '../format.ts';
 import { indexNote } from '../indexing.ts';
 import { mergeProgress, waitingForGithub } from '../state-view.ts';
 import { ProgressBar, Skeleton } from './states.tsx';
-import { mergeRowHeight, mergeRows, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../merge-list.ts';
+import { graphGeometry, graphRow, mergeRowHeight, mergeRows, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../merge-list.ts';
 
 const unready = (merge: MergeRecord) => merge.status === 'queued' || merge.status === 'importing' || merge.status === 'failed';
 
@@ -232,9 +232,11 @@ export function MergedPrs({
           style={{ height: Math.min(viewportHeight, rows.length * mergeRowHeight) }}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
         >
-          <ul className="merge-list" aria-label="Merged PRs" style={{ height: rows.length * mergeRowHeight }}>
+          <ul className="merge-list merge-graph" aria-label="Merged PRs" style={{ height: rows.length * mergeRowHeight }}>
             {rows.slice(start, end).map((merge, offset) => {
               const index = start + offset;
+              const shape = graphRow(index, rows.length, canLoadMore);
+              const chosen = merge.number === selected;
               return (
                 <li
                   key={merge.number}
@@ -244,9 +246,21 @@ export function MergedPrs({
                   className="merge-card-item"
                   style={{ top: index * mergeRowHeight, height: mergeRowHeight, '--reveal': `${Math.min(offset, maxStaggered) * staggerMs}ms` } as CSSProperties}
                 >
+                  <svg
+                    className={`merge-graph-column${chosen ? ' is-selected' : ''}`}
+                    width={graphGeometry.width}
+                    height={mergeRowHeight}
+                    viewBox={`0 0 ${graphGeometry.width} ${mergeRowHeight}`}
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <line className="merge-graph-main" x1={graphGeometry.mainX} x2={graphGeometry.mainX} y1={shape.mainFrom} y2={shape.mainTo} />
+                    <path className="merge-graph-branch" d={shape.branch} />
+                    <circle className="merge-graph-node" cx={shape.nodeX} cy={shape.nodeY} r={graphGeometry.nodeRadius} />
+                  </svg>
                   <button
                     type="button"
-                    aria-pressed={merge.number === selected}
+                    aria-pressed={chosen}
                     disabled={unready(merge)}
                     onClick={() => onSelect(merge.number)}
                     onKeyDown={(event) => onKeyDown(event, index)}
@@ -255,16 +269,16 @@ export function MergedPrs({
                       <span className="merge-number">#{merge.number}</span> {merge.title ?? ''}
                     </span>
                     <span className="merge-meta">
-                      {[merge.author, merge.mergedAt?.slice(0, 10), fileCountFor(merge.number) !== undefined ? plural(fileCountFor(merge.number)!, 'file') : undefined].filter(Boolean).join(' · ')}
-                      {merge.status && (
+                      {merge.author && <span className="merge-author">{merge.author}</span>}
+                      {merge.mergedAt && <time dateTime={merge.mergedAt}>{merge.mergedAt.slice(0, 10)}</time>}
+                      {fileCountFor(merge.number) !== undefined && <span className="merge-files">{plural(fileCountFor(merge.number)!, 'file')}</span>}
+                      {merge.status && merge.status !== 'ready' && (
                         <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
-                          {' · '}
                           {(merge.status !== 'failed' && waitingForGithub(merge.reason)) || mergeNotes[merge.status]}
                         </span>
                       )}
                       {indexNote(merge.index) && (
                         <span className={`merge-note merge-index-${merge.index?.status}`} title={merge.index?.reason}>
-                          {' · '}
                           {indexNote(merge.index)}
                         </span>
                       )}

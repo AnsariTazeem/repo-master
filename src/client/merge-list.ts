@@ -1,6 +1,6 @@
 import type { MergeRecord } from './api.ts';
 
-export const mergeRowHeight = 76;
+export const mergeRowHeight = 88;
 
 /** Rows to render for a scrolled viewport, with a few extra rows on each side. */
 export function visibleRange(scrollTop: number, viewport: number, count: number, rowHeight = mergeRowHeight, overscan = 6) {
