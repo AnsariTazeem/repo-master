@@ -16,6 +16,7 @@ test('selecting a merge resets the path and the impact selection and opens the r
   getState().setImpactSelection({ endpoint: 'GET /a' });
   getState().setImpactExpansion({ endpoint: 'GET /a', depth: 5 });
   getState().setMapDirectory('src');
+  getState().setCompactPane('explorer');
   getState().selectMerge(2);
   const state = getState();
   strictEqual(state.merge, 2);
@@ -26,6 +27,7 @@ test('selecting a merge resets the path and the impact selection and opens the r
   strictEqual(state.reportTab, 'overview');
   strictEqual(state.dockOpen, true);
   strictEqual(state.dockClosed, false);
+  strictEqual(state.compactPane, 'map');
 });
 
 test('selecting the merge that is already selected keeps the file', () => {

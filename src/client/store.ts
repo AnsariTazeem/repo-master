@@ -155,11 +155,11 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
         set({
           merge: number,
           ...clearedForMerge,
-          ...(number ? { reportTab: 'overview', dockOpen: true, dockClosed: false } : {}),
+          ...(number ? { reportTab: 'overview', dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
         });
       },
       selectPath: (path) => set({ path }),
-      openFile: (path) => set({ path, reportTab: 'diff', dockOpen: true, dockClosed: false }),
+      openFile: (path) => set({ path, reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }),
       applySelection: (next) => {
         const current = get();
         const mergeChanged = next.merge !== current.merge;
