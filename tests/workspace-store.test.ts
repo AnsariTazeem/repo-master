@@ -128,3 +128,33 @@ test('the address round-trips the repository, merge and path', () => {
   deepStrictEqual(readSelection('?repository=acme/app&merge=0&path=a.ts'), { repository: 'acme/app', merge: undefined, path: undefined });
   strictEqual(sameSelection({ repository: 'a/b' }, { repository: 'a/b', path: 'x' }), true);
 });
+
+test('map scene state: view, filters, focus, hops and merge focus', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'acme/app' } });
+  const { getState } = store;
+  strictEqual(getState().sceneView, '3d');
+  strictEqual(getState().mapView, 'graph');
+  getState().setSceneView('2d');
+  strictEqual(getState().sceneView, '2d');
+  getState().toggleFilter('imports');
+  strictEqual(getState().filters.imports, false);
+  strictEqual(getState().filters.calls, true);
+  getState().setFocus('packages/session');
+  getState().setHops(4);
+  strictEqual(getState().hops, 4);
+  getState().setHops(9);
+  strictEqual(getState().hops, 2);
+  getState().setHops(3);
+  getState().setFocus('packages/transport');
+  strictEqual(getState().hops, 2);
+  getState().togglePackage('packages/session');
+  deepStrictEqual(getState().expandedPackages, ['packages/session']);
+  getState().togglePackage('packages/session');
+  deepStrictEqual(getState().expandedPackages, []);
+  getState().showMergesFor('packages/transport');
+  strictEqual(getState().leftTab, 'merges');
+  strictEqual(getState().mergeFocus, 'packages/transport');
+  getState().selectRepository('acme/other');
+  strictEqual(getState().focus, undefined);
+  strictEqual(getState().mergeFocus, undefined);
+});
