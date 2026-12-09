@@ -35,3 +35,33 @@ export function mergesNeedingCounts(rows: readonly MergeRecord[], start: number,
     .filter((merge) => countable(merge) && !known.has(merge.number))
     .map((merge) => merge.number);
 }
+
+/** Horizontal position of the main line and of the merge nodes, in px from the left of the graph column. */
+export const graphGeometry = { width: 40, mainX: 8, nodeX: 26, nodeRadius: 5, reach: 22 } as const;
+
+export interface GraphRow {
+  nodeX: number;
+  nodeY: number;
+  /** Where the main line starts and ends inside this row. */
+  mainFrom: number;
+  mainTo: number;
+  /** Curve that leaves the main line above the node, passes through it and rejoins below. */
+  branch: string;
+}
+
+/**
+ * Layout for one merge row of the history graph. The main line runs through every row and stops
+ * at the last loaded one unless more merges can still be loaded below it.
+ */
+export function graphRow(index: number, count: number, continues: boolean, rowHeight = mergeRowHeight): GraphRow {
+  const { mainX, nodeX, reach } = graphGeometry;
+  const nodeY = (rowHeight - 6) / 2;
+  const top = nodeY - reach;
+  const bottom = nodeY + reach;
+  const bend = reach / 2;
+  const branch =
+    `M ${mainX} ${top} C ${mainX} ${top + bend}, ${nodeX} ${nodeY - bend}, ${nodeX} ${nodeY} ` +
+    `C ${nodeX} ${nodeY + bend}, ${mainX} ${bottom - bend}, ${mainX} ${bottom}`;
+  const last = index >= count - 1 && !continues;
+  return { nodeX, nodeY, mainFrom: index === 0 ? top : 0, mainTo: last ? bottom : rowHeight, branch };
+}
