@@ -50,6 +50,7 @@ function setup(context: { after(fn: () => void): void }, { maxPerVisitor = 20, l
   return { app, store, browser };
 }
 
+
 test('a request without a cookie gets a new visitor id in a protected cookie', async (context) => {
   const { app } = setup(context);
   const first = await app.inject('/api/repositories');
@@ -67,22 +68,48 @@ test('a request without a cookie gets a new visitor id in a protected cookie', a
   ok(String((await app.inject({ url: '/api/repositories', headers: { 'x-forwarded-proto': 'https' } })).headers['set-cookie']).includes('; Secure'));
 });
 
+test('a cookie-less client never grows the visitor table through listing or health checks', async (context) => {
+  const { app, store } = setup(context);
+  for (let i = 0; i < 1000; i++) {
+    strictEqual((await app.inject('/api/repositories')).statusCode, 200);
+    strictEqual((await app.inject('/api/health')).statusCode, 200);
+  }
+  strictEqual(store.visitorCount(), 0);
+});
+
+test('a visitor who adds repositories is stored once', async (context) => {
+  const { browser, store } = setup(context);
+  const visitor = browser();
+  await visitor.list();
+  strictEqual((await visitor.add('one')).statusCode, 202);
+  strictEqual((await visitor.add('two')).statusCode, 202);
+  strictEqual((await visitor.add('one')).statusCode, 202);
+  strictEqual(store.visitorCount(), 1);
+});
+
+test('a well-formed unknown id keeps its cookie and sees an empty list', async (context) => {
+  const { app, store } = setup(context);
+  const id = 'A'.repeat(22);
+  const response = await app.inject({ url: '/api/repositories', headers: { cookie: `${visitorCookieName}=${id}` } });
+  strictEqual(response.headers['set-cookie'], undefined);
+  deepStrictEqual(response.json().repositories, []);
+  strictEqual(store.visitorCount(), 0);
+});
+
+test('a malformed cookie value is replaced', async (context) => {
+  const { app } = setup(context);
+  for (const value of ['short', `${'A'.repeat(21)}!`, '', 'A'.repeat(200)]) {
+    const response = await app.inject({ url: '/api/repositories', headers: { cookie: `${visitorCookieName}=${value}` } });
+    const issued = String(response.headers['set-cookie']).split(';')[0].split('=')[1];
+    ok(issued && issued !== value && Buffer.from(issued, 'base64url').length === 16, `replaced ${value}`);
+  }
+});
+
 test('a known cookie is kept and not reissued', async (context) => {
   const { browser } = setup(context);
   const visitor = browser();
   await visitor.list();
   strictEqual((await visitor.send('GET', '/api/repositories')).headers['set-cookie'], undefined);
-});
-
-test('a forged or malformed cookie value is replaced, not trusted', async (context) => {
-  const { app, store } = setup(context);
-  const forged = 'A'.repeat(22);
-  for (const value of [forged, 'short', `${'A'.repeat(21)}!`, '', 'A'.repeat(200)]) {
-    const response = await app.inject({ url: '/api/repositories', headers: { cookie: `${visitorCookieName}=${value}` } });
-    const issued = String(response.headers['set-cookie']).split(';')[0].split('=')[1];
-    ok(issued && issued !== value, `replaced ${value}`);
-  }
-  strictEqual(store.isIssued(forged), false);
 });
 
 test('two visitors see only their own lists and remove affects only the caller', async (context) => {

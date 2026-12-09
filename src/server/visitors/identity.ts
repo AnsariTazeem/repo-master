@@ -23,3 +23,6 @@ export function visitorIdFromCookie(header: string | undefined): string | undefi
 /** The `Set-Cookie` value that stores a visitor id for a year. */
 export const visitorCookie = (visitorId: string, secure: boolean) =>
   `${visitorCookieName}=${visitorId}; Max-Age=${visitorCookieMaxAge}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+
+/** How long a stored visitor may keep an empty collection before it is removed. */
+export const emptyVisitorRetentionMs = 30 * 24 * 60 * 60 * 1000;
