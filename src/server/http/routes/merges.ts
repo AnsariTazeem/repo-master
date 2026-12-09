@@ -9,14 +9,14 @@ const unknownMerge = () => new AppError('not-found', 'Unknown merged pull reques
 
 export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph, patchLimit, awaitingIndex }: RouteContext) {
   app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/inventory', async (request) => {
-    const resolved = resolveMerge(find, request.params);
+    const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();
     if (resolved.state === 'unavailable') return resolved.body;
     return readMergeInventory(gitRoot, resolved.repository, resolved.merge);
   });
 
   app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/status', async (request) => {
-    const resolved = resolveMerge(find, request.params);
+    const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();
     if (resolved.state === 'unavailable') {
       const { repository, merge } = resolved;
@@ -29,7 +29,7 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
   });
 
   app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/overview', async (request) => {
-    const resolved = resolveMerge(find, request.params);
+    const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();
     if (resolved.state === 'unavailable') return resolved.body;
     const { repository, merge } = resolved;
@@ -39,7 +39,7 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
   app.get<{ Params: MergeParams; Querystring: { depth?: string; endpoint?: string } }>(
     '/api/repositories/:owner/:name/merges/:number/impact',
     async (request) => {
-      const resolved = resolveMerge(find, request.params);
+      const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
       if (resolved.state === 'not-found') throw unknownMerge();
       const { depth, endpoint } = request.query;
       if (depth !== undefined && (!/^[1-9]$/.test(depth) || Number(depth) > impactDefaults.maxDepth)) {
@@ -58,7 +58,7 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
   );
 
   app.get<{ Params: MergeParams; Querystring: { path?: string } }>('/api/repositories/:owner/:name/merges/:number/files', async (request) => {
-    const resolved = resolveMerge(find, request.params);
+    const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();
     const { repository, merge } = resolved;
     const { path } = request.query;

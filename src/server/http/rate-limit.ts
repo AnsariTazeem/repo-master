@@ -59,7 +59,9 @@ export function createRateLimiter(settings: RateLimitSettings = {}) {
 
   /** A route hook that answers 429 with Retry-After once the client is over the limit. */
   const guard = (kind: LimitKind) => async (request: FastifyRequest, reply: FastifyReply) => {
-    const wait = take(kind, clientAddress(request, settings.trustProxy));
+    const waits = [take(kind, clientAddress(request, settings.trustProxy))];
+    if (request.visitorId) waits.push(take(kind, `visitor:${request.visitorId}`));
+    const wait = waits.reduce<number | undefined>((longest, next) => (next === undefined ? longest : Math.max(longest ?? 0, next)), undefined);
     if (wait === undefined) return;
     return reply.code(429).header('retry-after', String(wait)).send({ error: messages[kind], retryAfterSeconds: wait });
   };

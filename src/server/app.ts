@@ -5,8 +5,9 @@ import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
 import { createChatLogs } from './chat/index.ts';
+import type { VisitorCollections } from './visitors/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
-import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes } from './http/index.ts';
+import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
   /** Directory holding read-only local Git data; missing data is reported as unavailable. */
@@ -29,6 +30,8 @@ export interface AppOptions {
   rerank?: RankOptions;
   /** Per-client request limits for a public deployment; without them requests are not limited. */
   limits?: RateLimitSettings;
+  /** Gives each visitor a private collection of repositories; without it every request sees every repository. */
+  visitors?: VisitorCollections;
 }
 
 export function createApp({
@@ -43,10 +46,12 @@ export function createApp({
   patchLimit,
   rerank,
   limits,
+  visitors,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
   applySecurity(app);
   registerErrorHandler(app);
+  if (visitors) registerVisitors(app, visitors);
   const source: CatalogSource = store ?? { repositories: () => catalog };
 
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
@@ -68,7 +73,11 @@ export function createApp({
     rerank,
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
-    find: (owner, name) => useRepository(source, owner, name),
+    visitors,
+    find: (request, owner, name) => {
+      if (visitors && !(request.visitorId && visitors.members(request.visitorId).has(`${owner}/${name}`))) return undefined;
+      return useRepository(source, owner, name);
+    },
     awaitingIndex,
   });
 

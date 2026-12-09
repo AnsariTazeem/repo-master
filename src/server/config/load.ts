@@ -6,6 +6,7 @@ export const defaultDatabasePath = '.cache/data/repo-master.db';
 export const defaultGitRoot = '.cache/git';
 export const defaultWorkerCount = 1;
 export const maxWorkerCount = 8;
+export const defaultCollectionLimit = 20;
 export const defaultFetchLimits = { maxBytes: 64 * 1024 * 1024, maxFiles: 4000 };
 export const defaultSieModel = 'Qwen/Qwen3-Reranker-0.6B';
 export const defaultSieUrl = 'https://api.superlinked.com';
@@ -62,7 +63,7 @@ export interface Config {
   indexBudget?: number;
   fetch: { maxBytes: number; maxFiles: number };
   github: { token?: string };
-  imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[] };
+  imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number };
   limits: { importPerHour: number; chatPerMinute: number; trustProxy?: string };
   sie: { apiKey?: string; model: string; baseUrl: string };
 }
@@ -87,6 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxGitBytes: parseLimit(env.REPO_MASTER_MAX_GIT_BYTES) ?? 20 * 1024 ** 3,
       maxRepositories: parseLimit(env.REPO_MASTER_MAX_REPOS) ?? 50,
       allowedOwners: parseAllowedOwners(env.REPO_MASTER_ALLOWED_OWNERS),
+      maxPerVisitor: parseLimit(env.REPO_MASTER_COLLECTION_LIMIT) ?? defaultCollectionLimit,
     },
     limits: {
       importPerHour: parseLimit(env.REPO_MASTER_IMPORT_LIMIT) ?? 20,

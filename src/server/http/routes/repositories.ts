@@ -13,7 +13,7 @@ const summarize = (repository: RepositoryRecord) => ({
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors }: RouteContext) {
   app.get('/api/health', () => {
     const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
     return {
@@ -22,16 +22,26 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
     };
   });
 
-  app.get('/api/repositories', () => ({ repositories: listRepositories(source).map(summarize) }));
+  app.get('/api/repositories', (request) => {
+    const members = visitors && request.visitorId ? visitors.members(request.visitorId) : undefined;
+    return { repositories: listRepositories(source).filter((repository) => !members || members.has(repositoryId(repository))).map(summarize) };
+  });
+
+  app.delete<{ Params: RepositoryParams }>('/api/repositories/:owner/:name', (request) => {
+    const { owner, name } = request.params;
+    if (!visitors || !request.visitorId) throw new AppError('not-implemented', 'Collections are not enabled.');
+    if (!visitors.remove(request.visitorId, owner, name)) throw new AppError('not-found', 'Unknown repository');
+    return { removed: `${owner}/${name}` };
+  });
 
   app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled.');
     const body = request.body && typeof request.body === 'object' ? request.body : {};
-    return reply.code(202).send({ repository: await imports.submit(body) });
+    return reply.code(202).send({ repository: await imports.submit(body, request.visitorId) });
   });
 
   app.get<{ Params: RepositoryParams; Querystring: PageQuery }>('/api/repositories/:owner/:name/merges', (request) => {
-    const repository = find(request.params.owner, request.params.name);
+    const repository = find(request, request.params.owner, request.params.name);
     if (!repository) throw new AppError('not-found', 'Unknown repository');
 
     // Without paging parameters the whole list is returned, oldest number first.
@@ -61,6 +71,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
 
   app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled');
+    if (!find(request, request.params.owner, request.params.name)) throw new AppError('not-found', 'Unknown repository');
     return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
   });
 }

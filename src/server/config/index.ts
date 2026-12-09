@@ -1,6 +1,7 @@
 // Public entry of the config module.
 export {
   ConfigError,
+  defaultCollectionLimit,
   defaultDatabasePath,
   defaultFetchLimits,
   defaultGitRoot,
