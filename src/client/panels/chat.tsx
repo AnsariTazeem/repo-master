@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FileCode, SendHorizontal, Sparkles } from 'lucide-react';
+import { FileCode, SendHorizontal } from 'lucide-react';
 import {
   askQuestion,
   readSource,
@@ -135,7 +135,6 @@ export function ChatPanel({
       <div className="chat-scroll" ref={scroller}>
       {!turns.length && (
         <div className="chat-welcome">
-          <Sparkles size={20} aria-hidden="true" />
           <h3>Ask about this code</h3>
           <p>Questions are answered from the source at the pinned revisions, and every sentence cites the lines it relies on.</p>
         </div>
@@ -181,7 +180,7 @@ export function ChatPanel({
                           title={`Open ${citation.symbol} at ${citation.shortRevision}`}
                           onClick={() => openCitation(index, citation)}
                         >
-                          <FileCode size={12} aria-hidden="true" />
+                          <FileCode size={14} aria-hidden="true" />
                           <code>{citationLabel(citation)}</code>
                         </button>
                       );
@@ -232,7 +231,7 @@ export function ChatPanel({
             }
           }}
         />
-        <button type="submit" className="send-button" aria-label={sending ? 'Sending…' : 'Ask'} disabled={!canSend(!!repository, draft, sending)}>
+        <button type="submit" className="send-button" aria-label={sending ? 'Sending…' : 'Ask'} title={sending ? 'Sending…' : 'Ask'} disabled={!canSend(!!repository, draft, sending)}>
           <SendHorizontal size={16} aria-hidden="true" />
         </button>
         </div>
