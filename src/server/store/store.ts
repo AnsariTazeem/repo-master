@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { defaultDatabasePath } from '../config/index.ts';
 import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
+import type { VisitorCollections } from '../visitors/index.ts';
 import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
@@ -83,6 +84,17 @@ export const migrations = [
    ALTER TABLE import_jobs ADD COLUMN progress_total INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX import_jobs_merge ON import_jobs (repository_id, kind, merge_number);`,
   `ALTER TABLE repositories ADD COLUMN last_used_at INTEGER;`,
+  `CREATE TABLE visitors (
+     id TEXT PRIMARY KEY,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TABLE collection_entries (
+     visitor_id TEXT NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
+     repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+     added_at INTEGER NOT NULL,
+     PRIMARY KEY (visitor_id, repository_id)
+   );
+   CREATE INDEX collection_entries_repository ON collection_entries (repository_id);`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -149,7 +161,7 @@ export interface JobState {
   failureReason?: string;
 }
 
-export interface Store extends CatalogSource {
+export interface Store extends CatalogSource, VisitorCollections {
   /** Revision-pinned source graph snapshots. */
   graph: GraphStore;
   close(): void;
@@ -288,6 +300,44 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       }));
     },
     close: () => db.close(),
+
+    isIssued: (visitorId) => db.prepare('SELECT 1 AS found FROM visitors WHERE id = ?').get(visitorId) !== undefined,
+
+    issue: (visitorId, now) => {
+      db.prepare('INSERT OR IGNORE INTO visitors (id, created_at) VALUES (?, ?)').run(visitorId, now);
+    },
+
+    members: (visitorId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT r.owner, r.name FROM collection_entries e JOIN repositories r ON r.id = e.repository_id WHERE e.visitor_id = ?`,
+          )
+          .all(visitorId)
+          .map((row) => `${row.owner}/${row.name}`),
+      ),
+
+    add: (visitorId, owner, name) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO collection_entries (visitor_id, repository_id, added_at)
+           SELECT ?, id, ? FROM repositories WHERE owner = ? AND name = ?`,
+        )
+        .run(visitorId, Date.now(), owner, name).changes > 0 ||
+      db
+        .prepare(
+          `SELECT 1 AS found FROM collection_entries e JOIN repositories r ON r.id = e.repository_id
+           WHERE e.visitor_id = ? AND r.owner = ? AND r.name = ?`,
+        )
+        .get(visitorId, owner, name) !== undefined,
+
+    remove: (visitorId, owner, name) =>
+      db
+        .prepare(
+          `DELETE FROM collection_entries WHERE visitor_id = ?
+           AND repository_id = (SELECT id FROM repositories WHERE owner = ? AND name = ?)`,
+        )
+        .run(visitorId, owner, name).changes > 0,
 
     enqueueImport: (request, now) =>
       transaction(() => {
