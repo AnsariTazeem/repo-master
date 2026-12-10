@@ -13,6 +13,8 @@ export interface Graph3dNode {
   /** Index into `Graph3d.clusters`. */
   cluster: number;
   position: Vec3;
+  /** Where the same node sits in the flat layout: on the plane z = 0. */
+  flat: Vec3;
   size: number;
 }
 
@@ -30,6 +32,8 @@ export interface Graph3dCluster {
   /** Lighter tint of `color` for the cluster name, readable on the dark scene. */
   labelColor: string;
   center: Vec3;
+  /** Circle around the cluster's nodes in the flat layout. */
+  ring: { center: Vec3; radius: number };
 }
 
 export interface Graph3d {
@@ -52,7 +56,7 @@ export interface Graph3dInput {
   repositoryFiles?: readonly string[];
 }
 
-export const graph3dLimits = { files: 200, impacted: 100, nodes: 500, radius: 60 } as const;
+export const graph3dLimits = { files: 200, impacted: 100, nodes: 1000, radius: 60, flatRadius: 110, edges: 4000 } as const;
 
 export const statusColors: Record<Exclude<NodeStatus, 'other'>, string> = {
   changed: '#ef4444',
@@ -111,6 +115,13 @@ function spherePoint(index: number, count: number): [number, number, number] {
   return [Math.cos(angle) * ring, y, Math.sin(angle) * ring];
 }
 
+/** Point `index` of `count` on a unit disc, spread by the golden angle. */
+function discPoint(index: number, count: number): [number, number, number] {
+  const radius = Math.sqrt((index + 0.5) / count);
+  const angle = index * goldenAngle;
+  return [Math.cos(angle) * radius, Math.sin(angle) * radius, 0];
+}
+
 const topLevel = (path: string) => (path.includes('/') ? path.slice(0, path.indexOf('/')) : '');
 
 /** Builds the bounded graph and lays it out. The same input always gives the same positions. */
@@ -159,6 +170,7 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
       color: clusterColor(index),
       labelColor: clusterColor(index, 0.78),
       center: [round(x * clusterRadius), round(y * clusterRadius), round(z * clusterRadius)],
+      ring: { center: [0, 0, 0], radius: 0 },
     };
   });
   const clusterIndex = new Map(clusterNames.map((name, index) => [name, index]));
@@ -172,6 +184,7 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
       status: 'other' as const,
       cluster: clusterIndex.get(topLevel(path))!,
       position: [0, 0, 0] as Vec3,
+      flat: [0, 0, 0] as Vec3,
       size: 0.45,
     })),
     ...included.map((entry) => ({
@@ -182,6 +195,7 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
       status: entry.status,
       cluster: clusterIndex.get(topLevel(entry.path))!,
       position: [0, 0, 0] as Vec3,
+      flat: [0, 0, 0] as Vec3,
       size: entry.status === 'impacted' ? 0.7 : nodeSize(lines?.get(entry.path)),
     })),
   ];
@@ -202,22 +216,28 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
     edges.push({ from, to, kind: 'impact' });
   }
 
-  layout(nodes, edges, clusters);
+  layout(nodes, edges, clusters, false);
+  layout(nodes, edges, clusters, true);
+  ringClusters(nodes, clusters);
   return { nodes, edges, clusters, omittedFiles: changedPaths.length - shownChangedCount };
 }
 
 const iterations = 30;
 
-/** Places nodes around their cluster centre, then relaxes them with repulsion and edge attraction. */
-function layout(nodes: Graph3dNode[], edges: readonly Graph3dEdge[], clusters: readonly Graph3dCluster[]) {
+/** Places nodes around their cluster centre, then relaxes them with repulsion and edge attraction. The flat layout keeps every node on the plane z = 0. */
+function layout(nodes: Graph3dNode[], edges: readonly Graph3dEdge[], clusters: readonly Graph3dCluster[], flat: boolean) {
+  const axes = flat ? 2 : 3;
   const position = new Float64Array(nodes.length * 3);
   const members = clusters.map(() => [] as number[]);
   nodes.forEach((node, index) => members[node.cluster].push(index));
+  // Flat clusters sit on a disc; each keeps room for its own members.
+  const flatCenters = flat ? flatClusterCenters(clusters.length, members) : [];
+  const centerOf = (cluster: number): Vec3 => (flat ? flatCenters[cluster] : clusters[cluster].center);
   members.forEach((group, clusterIndex) => {
-    const center = clusters[clusterIndex].center;
-    const spread = 2 + 1.1 * Math.sqrt(group.length);
+    const center = centerOf(clusterIndex);
+    const spread = (flat ? 1.3 : 1.1) * Math.sqrt(group.length) + 2;
     group.forEach((nodeIndex, slot) => {
-      const [x, y, z] = spherePoint(slot, group.length);
+      const [x, y, z] = flat ? discPoint(slot, group.length) : spherePoint(slot, group.length);
       position[nodeIndex * 3] = center[0] + x * spread;
       position[nodeIndex * 3 + 1] = center[1] + y * spread;
       position[nodeIndex * 3 + 2] = center[2] + z * spread;
@@ -225,7 +245,7 @@ function layout(nodes: Graph3dNode[], edges: readonly Graph3dEdge[], clusters: r
   });
 
   const indexOf = new Map(nodes.map((node, index) => [node.id, index]));
-  const links = edges.flatMap((edge) => [[indexOf.get(edge.from)!, indexOf.get(edge.to)!] as const]);
+  const links = edges.map((edge) => [indexOf.get(edge.from)!, indexOf.get(edge.to)!] as const);
   const force = new Float64Array(nodes.length * 3);
   for (let step = 0; step < iterations; step += 1) {
     force.fill(0);
@@ -233,45 +253,69 @@ function layout(nodes: Graph3dNode[], edges: readonly Graph3dEdge[], clusters: r
       for (let b = a + 1; b < nodes.length; b += 1) {
         let dx = position[a * 3] - position[b * 3];
         let dy = position[a * 3 + 1] - position[b * 3 + 1];
-        let dz = position[a * 3 + 2] - position[b * 3 + 2];
+        let dz = flat ? 0 : position[a * 3 + 2] - position[b * 3 + 2];
         let distance = Math.hypot(dx, dy, dz);
         if (distance < 0.01) {
           dx = ((a + 1) % 3) - 1 + 0.1;
           dy = ((b + 2) % 3) - 1;
-          dz = 0.5;
+          dz = flat ? 0 : 0.5;
           distance = Math.hypot(dx, dy, dz);
         }
-        const push = 6 / (distance * distance + 1);
-        for (const [axis, delta] of [dx, dy, dz].entries()) {
-          force[a * 3 + axis] += (delta / distance) * push;
-          force[b * 3 + axis] -= (delta / distance) * push;
-        }
+        const push = 6 / (distance * distance + 1) / distance;
+        force[a * 3] += dx * push;
+        force[b * 3] -= dx * push;
+        force[a * 3 + 1] += dy * push;
+        force[b * 3 + 1] -= dy * push;
+        force[a * 3 + 2] += dz * push;
+        force[b * 3 + 2] -= dz * push;
       }
     }
     for (const [from, to] of links) {
-      const delta = [0, 1, 2].map((axis) => position[to * 3 + axis] - position[from * 3 + axis]);
+      const delta = [0, 1, 2].map((axis) => (axis < axes ? position[to * 3 + axis] - position[from * 3 + axis] : 0));
       const distance = Math.hypot(...delta) || 0.01;
       const pull = 0.08 * (distance - 3);
-      for (const axis of [0, 1, 2]) {
+      for (let axis = 0; axis < axes; axis += 1) {
         force[from * 3 + axis] += (delta[axis] / distance) * pull;
         force[to * 3 + axis] -= (delta[axis] / distance) * pull;
       }
     }
     nodes.forEach((node, index) => {
-      const center = clusters[node.cluster].center;
-      for (const axis of [0, 1, 2]) force[index * 3 + axis] += 0.04 * (center[axis] - position[index * 3 + axis]);
+      const center = centerOf(node.cluster);
+      for (let axis = 0; axis < axes; axis += 1) force[index * 3 + axis] += 0.04 * (center[axis] - position[index * 3 + axis]);
       const length = Math.hypot(force[index * 3], force[index * 3 + 1], force[index * 3 + 2]);
       const scale = length > 1.5 ? 1.5 / length : 1;
-      for (const axis of [0, 1, 2]) position[index * 3 + axis] += force[index * 3 + axis] * scale;
+      for (let axis = 0; axis < axes; axis += 1) position[index * 3 + axis] += force[index * 3 + axis] * scale;
     });
   }
 
   nodes.forEach((node, index) => {
-    let [x, y, z] = [position[index * 3], position[index * 3 + 1], position[index * 3 + 2]];
+    let [x, y, z] = [position[index * 3], position[index * 3 + 1], flat ? 0 : position[index * 3 + 2]];
     const length = Math.hypot(x, y, z);
-    const limit = graph3dLimits.radius - node.size;
+    const limit = (flat ? graph3dLimits.flatRadius : graph3dLimits.radius) - node.size;
     if (length > limit) [x, y, z] = [(x / length) * limit, (y / length) * limit, (z / length) * limit];
-    node.position = [round(x), round(y), round(z)];
+    if (flat) node.flat = [round(x), round(y), 0];
+    else node.position = [round(x), round(y), round(z)];
+  });
+}
+
+/** Cluster centres on a disc, with more room for clusters that hold more nodes. */
+function flatClusterCenters(count: number, members: readonly number[][]): Vec3[] {
+  const reach = Math.min(graph3dLimits.flatRadius * 0.62, 14 + 7 * Math.sqrt(count));
+  return members.map((_, index) => {
+    const [x, y] = discPoint(index, count);
+    return [round(x * reach), round(y * reach), 0] as Vec3;
+  });
+}
+
+/** Rings around each cluster in the flat layout, from where its nodes ended up. */
+function ringClusters(nodes: readonly Graph3dNode[], clusters: Graph3dCluster[]) {
+  clusters.forEach((cluster, clusterIndex) => {
+    const group = nodes.filter((node) => node.cluster === clusterIndex);
+    if (!group.length) return;
+    const cx = group.reduce((total, node) => total + node.flat[0], 0) / group.length;
+    const cy = group.reduce((total, node) => total + node.flat[1], 0) / group.length;
+    const radius = group.reduce((largest, node) => Math.max(largest, Math.hypot(node.flat[0] - cx, node.flat[1] - cy) + node.size), 0);
+    cluster.ring = { center: [round(cx), round(cy), 0], radius: round(radius + 2) };
   });
 }
 
