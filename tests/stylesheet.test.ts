@@ -52,3 +52,15 @@ test("the stylesheet has thin scrollbars, a glass surface and no motion under re
   assert.match(reduced, /animation:\s*none/);
   for (const name of ["fade-in", "slide-in", "blur-in"]) assert.ok(css.includes(`@keyframes ${name}`), `${name} keyframes missing`);
 });
+
+test("repository rows set their own background and text colour so dark theme stays readable", () => {
+  const css = stylesheet();
+  const rule = css.match(/\.repository-card\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(rule, /background:\s*transparent/);
+  assert.match(rule, /color:\s*var\(--foreground\)/);
+});
+
+test("the start page shows while the repository list is loading and nothing is selected", () => {
+  const main = readFileSync(new URL("../src/client/main.tsx", import.meta.url), "utf8");
+  assert.match(main, /!selection\.repository \|\|/);
+});

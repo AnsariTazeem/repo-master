@@ -49,7 +49,7 @@ function Workspace() {
   const anyPending = repositoryList.some((candidate) => isPending(candidate.status));
   if (anyPending !== pendingList) setPendingList(anyPending);
   const repository: RepositorySummary | undefined = repositoryList.find((candidate) => candidate.id === selection.repository);
-  const showStart = selection.adding || (!repository && repositories?.state !== 'loading' && repositories !== undefined);
+  const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
   const [selectedMerge] = usePolled(
     repository && selection.merge ? (signal) => findMerge(repository, selection.merge!, signal) : undefined,

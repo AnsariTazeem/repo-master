@@ -2240,6 +2240,9 @@ textarea:disabled {
 }
 
 .repository-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
   display: inline-grid;
   flex: none;
   place-items: center;
@@ -2249,6 +2252,9 @@ textarea:disabled {
 
 .repository-card {
   display: flex;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
   flex: 1;
   flex-wrap: wrap;
   align-items: center;
