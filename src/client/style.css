@@ -2938,5 +2938,5 @@ textarea:disabled {
 }
 
 .inventory .line-counts { white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
-.inventory .count-add { color: #22c55e; }
-.inventory .count-remove { color: #ef4444; }
+.inventory .count-add { color: var(--added-text); }
+.inventory .count-remove { color: var(--changed-text); }
