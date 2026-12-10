@@ -25,6 +25,7 @@ import { useWorkspace } from '../store.ts';
 import { shortHead } from '../explorer-source.ts';
 import { prefersReducedMotion, webglAvailable } from '../webgl.ts';
 import { Skeleton } from './states.tsx';
+import { BackToRepository } from './navigation.tsx';
 
 const Map3dCanvas = lazy(() => import('./map-3d-canvas.tsx'));
 
@@ -221,6 +222,7 @@ export function Map3dView({
             <span className="map3d-banner-title">
               <strong>#{merge.number}</strong> {merge.title}
             </span>
+            <BackToRepository className="map3d-back" />
             <span className="map3d-banner-meta">
               {[merge.author, merge.mergedAt && dateFormat.format(new Date(merge.mergedAt))].filter(Boolean).join(' · ')}
             </span>

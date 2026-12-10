@@ -1890,6 +1890,29 @@ textarea:disabled {
   }
 }
 
+.explorer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  margin: 0 0 0.5rem;
+}
+
+.explorer-head .explorer-heading {
+  margin: 0;
+}
+
+.back-to-repository,
+.map3d-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
 .explorer-heading {
   margin: 0 0 0.5rem;
   font-size: 0.8125rem;

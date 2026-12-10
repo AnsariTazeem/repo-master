@@ -52,6 +52,8 @@ export interface WorkspaceState extends Selection {
 export interface WorkspaceActions {
   selectRepository(id: string | undefined): void;
   selectMerge(number: number | undefined): void;
+  /** Leaves the selected merged PR: clears the PR, its file and its report state, so the default branch head is shown. */
+  backToRepository(): void;
   selectPath(path: string | undefined): void;
   /** Opens a landed file in the Diff report. */
   openFile(path: string): void;
@@ -161,6 +163,10 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
           ...clearedForMerge,
           ...(number ? { reportTab: 'overview', dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
         });
+      },
+      backToRepository: () => {
+        if (get().merge === undefined) return;
+        set({ merge: undefined, ...clearedForMerge, reportTab: 'overview', explorerQuery: '' });
       },
       selectPath: (path) => set({ path }),
       openFile: (path) => set({ path, reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }),
