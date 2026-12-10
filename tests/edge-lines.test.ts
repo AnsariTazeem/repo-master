@@ -38,3 +38,15 @@ test('edge positions follow the nodes and grow with progress', () => {
   writeEdgePositions(target, [[0, 1]], positions, () => 1);
   deepStrictEqual([...target.slice(3, 6)], [10, 20, 30]);
 });
+
+test('three thousand edges are rewritten well within one frame', () => {
+  const nodes = 1000;
+  const positions = Float32Array.from({ length: nodes * 3 }, (_, index) => index % 97);
+  const ends = Array.from({ length: 3000 }, (_, index) => [index % nodes, (index * 7 + 1) % nodes] as const);
+  const target = new Float32Array(ends.length * 6);
+  writeEdgePositions(target, ends, positions, () => 1);
+  const started = performance.now();
+  for (let frame = 0; frame < 60; frame += 1) writeEdgePositions(target, ends, positions, () => 1);
+  const perFrame = (performance.now() - started) / 60;
+  ok(perFrame < 4, `${perFrame.toFixed(2)} ms per frame`);
+});
