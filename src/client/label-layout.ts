@@ -21,7 +21,7 @@ const charWidth = 7.4;
 const lineHeight = 15;
 const margin = 6;
 
-interface Box {
+export interface Box {
   left: number;
   right: number;
   top: number;
@@ -31,12 +31,12 @@ interface Box {
 const overlaps = (a: Box, b: Box) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
 /**
- * Places labels so each one stays fully inside the canvas and none covers another. A label tries below its node,
+ * Places labels so each one stays fully inside the canvas and none covers another. Areas in `reserved`, such as controls drawn over the canvas, stay clear. A label tries below its node,
  * above it, then further out; one that fits nowhere is left out, and the node keeps its accessible name.
  */
-export function placeLabels(requests: readonly LabelRequest[], width: number, height: number): Map<string, PlacedLabel> {
+export function placeLabels(requests: readonly LabelRequest[], width: number, height: number, reserved: readonly Box[] = []): Map<string, PlacedLabel> {
   const placed = new Map<string, PlacedLabel>();
-  const taken: Box[] = [];
+  const taken: Box[] = reserved.map((box) => ({ left: box.left - margin, right: box.right + margin, top: box.top - margin, bottom: box.bottom + margin }));
   const ordered = [...requests].sort((a, b) => b.priority - a.priority);
   for (const request of ordered) {
     const half = (request.text.length * charWidth) / 2 + 2;

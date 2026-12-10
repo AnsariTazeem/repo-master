@@ -27,3 +27,12 @@ test('labels on nearby nodes never overlap', () => {
 test('a label that fits nowhere is left out', () => {
   assert.equal(placeLabels([request('a', 10, 10)], 40, 600).has('a'), false);
 });
+
+test('a label stays clear of a reserved control area', () => {
+  const reserved = { left: 10, right: 200, top: 540, bottom: 580 };
+  const placed = placeLabels([request('a', 100, 560)], 800, 600, [reserved]);
+  const label = placed.get('a');
+  if (!label) return;
+  const baseline = 560 + label.dy;
+  assert.ok(baseline + 4 <= reserved.top || baseline - 12 >= reserved.bottom);
+});

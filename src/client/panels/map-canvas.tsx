@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { readTree, type ImpactFinding, type ImpactNodeRef, type ImpactStep, type RepositorySummary, type TreeEntry } from '../api.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
-import { placeLabels } from '../label-layout.ts';
+import { placeLabels, type Box } from '../label-layout.ts';
 import { useLoad } from '../hooks.ts';
 import type { ImpactSelection } from '../impact-graph.ts';
 import {
@@ -188,6 +188,8 @@ export function MapCanvas({
   const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(undefined);
   const toolbar = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
+  const legend = useRef<HTMLUListElement>(null);
+  const [legendBox, setLegendBox] = useState<Box | undefined>(undefined);
   const [size, setSize] = useState<{ width: number; height: number }>(sceneSize);
   useEffect(() => {
     const element = canvas.current;
@@ -370,6 +372,19 @@ export function MapCanvas({
     };
   };
 
+  useEffect(() => {
+    const list = legend.current;
+    const host = canvas.current;
+    if (!list || !host) {
+      setLegendBox(undefined);
+      return;
+    }
+    const a = list.getBoundingClientRect();
+    const b = host.getBoundingClientRect();
+    const next = { left: a.left - b.left, right: a.right - b.left, top: a.top - b.top, bottom: a.bottom - b.top };
+    setLegendBox((old) => (old && old.left === next.left && old.right === next.right && old.top === next.top && old.bottom === next.bottom ? old : next));
+  });
+
   const labels = placeLabels(
     nodes.flatMap((node) => {
       if (!node.label) return [];
@@ -381,6 +396,7 @@ export function MapCanvas({
     }),
     size.width,
     size.height,
+    legendBox ? [legendBox] : [],
   );
 
   const closePopover = () => {
@@ -695,7 +711,7 @@ export function MapCanvas({
           </div>
         )}
         {hasPr && ready && (
-          <ul className="canvas-legend" aria-label="Colours in use">
+          <ul ref={legend} className="canvas-legend" aria-label="Colours in use">
             {([
               ['edited', 'Edited'],
               ['added', 'Added'],
