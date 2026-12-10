@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { evaluateRanker, type EvalCase } from '../src/server/retrieval/evaluate.ts';
-import { compareLabeled, formatComparison } from '../src/server/retrieval/compare.ts';
+import { startFakeSie } from './support/fake-sie.ts';
+import { compareLabeled, formatComparison, formatRecallSummary, hybridFallsBehind } from '../src/server/retrieval/compare.ts';
 import { evaluateFixture } from '../scripts/eval-retrieval-fixture.ts';
 
 const cases = JSON.parse(readFileSync(resolve(import.meta.dirname, '../scripts/retrieval-eval-cases.json'), 'utf8')) as EvalCase[];
@@ -81,4 +82,35 @@ test('the labeled questions run over the same candidate pool for both rankers an
   deepStrictEqual(comparison.rows.map((row) => row.id), baseline.questions.map((item) => item.id));
   ok(comparison.rows.every((row) => row.samePool && row.sieStatus === 'ok'));
   ok(formatComparison(comparison).split('\n').length === comparison.rows.length + 2);
+});
+
+test('the recall summary lists lexical, rerank only and hybrid, and flags a hybrid result behind rerank only', () => {
+  const summary = { lexical: { found: 6, required: 13 }, rerank: { found: 9, required: 13 }, hybrid: { found: 10, required: 13 } };
+  const lines = formatRecallSummary(summary).split('\n');
+  deepStrictEqual(lines, [
+    'recall@3 over the labeled questions',
+    'lexical         6/13 = 0.462',
+    'rerank only     9/13 = 0.692',
+    'hybrid + rerank 10/13 = 0.769',
+  ]);
+  strictEqual(hybridFallsBehind(summary), false);
+  strictEqual(hybridFallsBehind({ ...summary, hybrid: { found: 8, required: 13 } }), true);
+  strictEqual(hybridFallsBehind({ lexical: summary.lexical }), false);
+  ok(formatRecallSummary({ lexical: summary.lexical }).includes('not measured'));
+});
+
+test('the hybrid ranker embeds each landed revision once and scores the labeled questions with semantic search', async () => {
+  process.env.SIE_API_KEY = 'test-secret-value';
+  const sie = await startFakeSie();
+  try {
+    const options = { baseUrl: sie.url, sleep: async () => {}, maxRetries: 0 };
+    const hybrid = await evaluateFixture({ ranker: 'hybrid', maxQuestions: 2, rerank: options, embed: options });
+    strictEqual(hybrid.ranker, 'hybrid');
+    strictEqual(hybrid.questions.length, 2);
+    ok(hybrid.questions.every((item) => item.hybrid === true && item.ranker.used === 'sie'));
+    ok(sie.calls.some((call) => call.operation === 'encode' && call.model === 'BAAI/bge-m3'));
+    ok(sie.calls.some((call) => call.operation === 'score'));
+  } finally {
+    await sie.close();
+  }
 });

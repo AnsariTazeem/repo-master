@@ -12,12 +12,16 @@ export interface LabeledQuestionResult {
   ranker: RankerReport;
   /** IDs of the candidates the ranker ordered, sorted so pools compare directly. */
   pool: string[];
+  /** True when semantic matches took part in this question's ordering. */
+  hybrid?: boolean;
+  /** Why the question was ordered lexically although semantic search was asked for. */
+  searchReason?: string;
   top3: string[];
   missed: string[];
 }
 
 export interface LabeledReport {
-  ranker: 'baseline' | 'sie';
+  ranker: 'baseline' | 'sie' | 'hybrid';
   macroRecallAt3: number;
   microRecallAt3: number;
   found: number;
@@ -84,3 +88,30 @@ export function formatComparison(comparison: Comparison): string {
   const widths = head.map((title, column) => Math.max(title.length, ...lines.map((line) => line[column].length)));
   return [head, ...lines].map((line) => line.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd()).join('\n');
 }
+
+type Recall = Pick<LabeledReport, 'found' | 'required'>;
+
+/** Recall@3 of the labeled questions for each way of searching; a missing entry was not measured. */
+export interface RecallSummary {
+  lexical?: Recall;
+  rerank?: Recall;
+  hybrid?: Recall;
+}
+
+const share = (recall: Recall) => `${recall.found}/${recall.required} = ${recall.required ? (recall.found / recall.required).toFixed(3) : '0.000'}`;
+
+/** Three lines, one per way of searching, with the reason for any that was not measured. */
+export function formatRecallSummary(summary: RecallSummary): string {
+  const rows: Array<[string, Recall | undefined]> = [
+    ['lexical', summary.lexical],
+    ['rerank only', summary.rerank],
+    ['hybrid + rerank', summary.hybrid],
+  ];
+  return [
+    'recall@3 over the labeled questions',
+    ...rows.map(([name, recall]) => `${name.padEnd(16)}${recall ? share(recall) : 'not measured (needs SIE_API_KEY)'}`),
+  ].join('\n');
+}
+
+/** True when hybrid search finds fewer required spans than reranking alone. */
+export const hybridFallsBehind = ({ rerank, hybrid }: RecallSummary) => !!rerank && !!hybrid && hybrid.found < rerank.found;
