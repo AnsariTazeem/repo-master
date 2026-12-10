@@ -31,6 +31,7 @@ import { ChatPanel } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
 import { Skeleton } from './panels/states.tsx';
+import { ImportLine } from './panels/import-line.tsx';
 import './style.css';
 
 function Workspace() {
@@ -129,14 +130,14 @@ function Workspace() {
   if (showStart) {
     return (
       <>
-        {header}
         <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={reloadRepositories} onOpen={actions.selectRepository} />
       </>
     );
   }
   return (
-    <>
+    <div className="workspace-enter">
       {header}
+      <ImportLine repository={repository} onChooseAnother={actions.startAdding} />
       <div
         className="workspace"
         data-pane={visiblePane(compactPane, width)}
@@ -193,6 +194,7 @@ function Workspace() {
             repository={repository}
             merge={merge}
             inventory={inventory}
+            head={head}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
             onSelectRepositoryPath={actions.openFile}
@@ -272,7 +274,7 @@ function Workspace() {
         </aside>
       </div>
       <PaneSelector active={compactPane} onChange={actions.setCompactPane} />
-    </>
+    </div>
   );
 }
 
