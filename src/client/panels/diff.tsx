@@ -8,6 +8,7 @@ import {
   type RepositorySummary,
 } from '../api.ts';
 import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth, isSelectKey, scrollRowIntoView } from '../file-graph.ts';
+import { frameOffsets } from '../map-camera.ts';
 import { stepHunk } from '../hunk-steps.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { shortRevision, statusLabels } from '../format.ts';
@@ -245,7 +246,13 @@ export function FileGraphView({
   selectedPath?: string;
   onSelectPath: (path: string) => void;
 }) {
-  const graph = buildFileGraph(repository.name, files);
+  const [dimension, setDimension] = useState<'2d' | '3d'>('2d');
+  const [hidden, setHidden] = useState<ReadonlySet<ChangedPath['status']>>(new Set());
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(true);
+  const [framed, setFramed] = useState(false);
+  const allStatuses = buildFileGraph(repository.name, files).counts;
+  const graph = buildFileGraph(repository.name, files.filter((file) => !hidden.has(file.status)));
   const canvas = useRef<HTMLDivElement>(null);
   useEffect(() => {
     scrollRowIntoView(canvas.current?.querySelectorAll<SVGGElement>('.graph-file') ?? [], selectedPath);
@@ -258,6 +265,22 @@ export function FileGraphView({
   const height = graph.rows * rowHeight + 2 * padding;
   const directories = graph.nodes.filter((node) => node.kind === 'directory').length;
   const folders = `${formatCount(directories)} ${directories === 1 ? 'folder' : 'folders'}`;
+  // Frame the highlighted files: centre them in the visible area whenever the set of files changes.
+  const framing = graph.nodes
+    .filter((node) => node.kind === 'file')
+    .map((node) => `${node.path}`)
+    .join('\n');
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const points = graph.nodes
+      .filter((node) => node.kind === 'file')
+      .map((node) => ({ x: fileGraphNodeX(node.column), y: padding + (node.row + 0.5) * rowHeight }));
+    const offsets = frameOffsets(points, { width, height }, { width: element.clientWidth, height: element.clientHeight });
+    element.scrollLeft = offsets.left;
+    element.scrollTop = offsets.top;
+    setFramed(points.length > 0);
+  }, [framing, dimension]);
   const preview = graph.shownFiles < graph.totalFiles;
   const summary = preview
     ? `Showing ${formatCount(graph.shownFiles)} of ${formatCount(graph.totalFiles)} landed files, grouped into ${folders}`
@@ -265,19 +288,57 @@ export function FileGraphView({
 
   return (
     <figure className="file-graph">
-      <ul className="graph-legend" aria-label="Highlighted statuses">
-        {(Object.keys(statusLabels) as ChangedPath['status'][])
-          .filter((status) => graph.counts[status])
-          .map((status) => (
-            <li key={status} className={`status-${status}`}>
-              <span className="legend-mark" aria-hidden="true">
-                {status}
-              </span>
-              {statusLabels[status]} {graph.counts[status]}
-            </li>
+      <div className="graph-toolbar">
+        <div role="group" aria-label="Map dimension">
+          {(['2d', '3d'] as const).map((value) => (
+            <button key={value} type="button" aria-pressed={dimension === value} onClick={() => setDimension(value)}>
+              {value === '2d' ? '2D' : '3D'}
+            </button>
           ))}
-      </ul>
-      <div className="graph-canvas" ref={canvas}>
+        </div>
+        <button type="button" aria-expanded={filtersOpen} aria-controls="graph-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+          Filters{hidden.size ? ` (${hidden.size} hidden)` : ''}
+        </button>
+        <button type="button" aria-expanded={legendOpen} aria-controls="graph-legend" onClick={() => setLegendOpen(!legendOpen)}>
+          Legend
+        </button>
+      </div>
+      {filtersOpen && (
+        <fieldset className="graph-filters" id="graph-filters">
+          <legend>Show statuses</legend>
+          {(Object.keys(statusLabels) as ChangedPath['status'][])
+            .filter((status) => allStatuses[status])
+            .map((status) => (
+              <label key={status}>
+                <input
+                  type="checkbox"
+                  checked={!hidden.has(status)}
+                  onChange={() => {
+                    const next = new Set(hidden);
+                    if (!next.delete(status)) next.add(status);
+                    setHidden(next);
+                  }}
+                />
+                {statusLabels[status]} {allStatuses[status]}
+              </label>
+            ))}
+        </fieldset>
+      )}
+      {legendOpen && (
+        <ul className="graph-legend" id="graph-legend" aria-label="Highlighted statuses">
+          {(Object.keys(statusLabels) as ChangedPath['status'][])
+            .filter((status) => allStatuses[status])
+            .map((status) => (
+              <li key={status} className={`status-${status}`}>
+                <span className="legend-mark" aria-hidden="true">
+                  {status}
+                </span>
+                {statusLabels[status]} {allStatuses[status]}
+              </li>
+            ))}
+        </ul>
+      )}
+      <div className={`graph-canvas graph-${dimension}`} ref={canvas} data-camera={framed ? 'framed' : undefined}>
         <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={summary}>
           <g className="graph-edges">
             {graph.edges.map((edge) => {

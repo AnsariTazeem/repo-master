@@ -2390,3 +2390,49 @@ textarea:disabled {
   color: var(--foreground);
   font-weight: 650;
 }
+
+.graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.graph-toolbar [role='group'] {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.graph-toolbar button[aria-pressed='true'] {
+  background: var(--muted);
+  border-color: var(--ring);
+}
+
+.graph-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1rem;
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.8125rem;
+}
+
+.graph-filters label {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.graph-3d svg {
+  transform: perspective(900px) rotateX(35deg) rotateZ(-8deg);
+  transform-origin: top left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .graph-canvas svg {
+    transition: transform 200ms ease;
+  }
+}
