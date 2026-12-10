@@ -9,6 +9,11 @@ export const maxWorkerCount = 8;
 export const defaultCollectionLimit = 20;
 export const defaultFetchLimits = { maxBytes: 64 * 1024 * 1024, maxFiles: 4000 };
 export const defaultSieModel = 'Qwen/Qwen3-Reranker-0.6B';
+export const defaultSieEmbedModel = 'BAAI/bge-m3';
+export const defaultChunkCap = 2000;
+export const defaultEmbedBatch = 16;
+export const defaultChatPerDay = 200;
+export const defaultOverviewPerDay = 40;
 export const defaultSieUrl = 'https://api.superlinked.com';
 
 export class ConfigError extends Error {}
@@ -64,8 +69,10 @@ export interface Config {
   fetch: { maxBytes: number; maxFiles: number };
   github: { token?: string };
   imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number };
-  limits: { importPerHour: number; chatPerMinute: number; trustProxy?: string };
-  sie: { apiKey?: string; model: string; baseUrl: string };
+  limits: { importPerHour: number; chatPerMinute: number; chatPerDay: number; overviewPerDay: number; trustProxy?: string };
+  sie: { apiKey?: string; model: string; embedModel: string; baseUrl: string };
+  /** Semantic index: most embedded chunks kept per repository and texts sent per embedding call. */
+  embeddings: { chunkCap: number; batchSize: number };
 }
 
 /** Builds the settings from an environment; defaults apply to unset values and invalid values are rejected where noted. */
@@ -93,12 +100,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     limits: {
       importPerHour: parseLimit(env.REPO_MASTER_IMPORT_LIMIT) ?? 20,
       chatPerMinute: parseLimit(env.REPO_MASTER_CHAT_LIMIT) ?? 30,
+      chatPerDay: parseLimit(env.REPO_MASTER_CHAT_DAILY_LIMIT) ?? defaultChatPerDay,
+      overviewPerDay: parseLimit(env.REPO_MASTER_OVERVIEW_DAILY_LIMIT) ?? defaultOverviewPerDay,
       trustProxy: parseTrustProxy(env.REPO_MASTER_TRUST_PROXY),
     },
     sie: {
       apiKey: env.SIE_API_KEY?.trim() || undefined,
       model: env.SIE_RERANK_MODEL?.trim() ?? defaultSieModel,
+      embedModel: env.SIE_EMBED_MODEL?.trim() || defaultSieEmbedModel,
       baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
+    },
+    embeddings: {
+      chunkCap: positiveInteger(env.REPO_MASTER_EMBED_CHUNK_CAP, defaultChunkCap),
+      batchSize: Math.min(positiveInteger(env.REPO_MASTER_EMBED_BATCH, defaultEmbedBatch), 128),
     },
   };
 }

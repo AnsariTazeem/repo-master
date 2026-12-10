@@ -17,7 +17,7 @@ export interface RankerReport {
   latencyMs?: number;
 }
 
-export type RankOptions = Pick<RerankOptions, 'fetch' | 'sleep' | 'timeoutMs' | 'maxRetries' | 'model' | 'baseUrl'>;
+export type RankOptions = Pick<RerankOptions, 'fetch' | 'sleep' | 'timeoutMs' | 'maxRetries' | 'model' | 'baseUrl' | 'usage'>;
 
 export interface RankedItems<T> {
   items: T[];
