@@ -167,10 +167,10 @@ function CallPathView({
   const line = source?.state === 'ready' ? source.value.lines.find((item) => item.number === chosen!.span.startLine)?.text.trim() : undefined;
   return (
     <section className="call-path" aria-label="Call path">
-      <header>
+      <div className="call-path-head">
         <h3>{callPathTitle(path)}</h3>
         <span className="impact-note">Caller → callee</span>
-      </header>
+      </div>
       <ol className="call-boxes">
         {path.boxes.map((box, index) => (
           <li key={`${box.id}:${index}`} className="call-box-item">

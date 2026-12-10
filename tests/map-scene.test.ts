@@ -44,7 +44,7 @@ test('a very large repository draws a bounded number of packages and counts the 
   assert.equal(statusLine({ shown: packages.length, omitted }), `${maxPackages} packages shown (15 more not drawn) · Expand a package to see its files`);
 });
 
-test('links join each group to its largest package and neighborhoods follow hops', () => {
+test('links form a tree per group and neighborhoods follow hops', () => {
   const { packages } = collectPackages(root, children);
   const links = packageLinks(packages);
   const reach = neighborhood(links, 'packages/session', 1);
@@ -95,4 +95,13 @@ test('paths resolve to the deepest package and symbols read as calls', () => {
   assert.equal(packageOf(packages, 'README.md'), undefined);
   assert.equal(callName('openSession', 'function'), 'openSession()');
   assert.equal(callName('connect.ts', 'file'), 'connect.ts');
+});
+
+test('a large group is a tree so that hops reach further packages step by step', () => {
+  const group = Array.from({ length: 13 }, (_, index) => ({ id: `p${index}`, name: `p${index}`, path: `p${index}`, group: '', fileCount: 100 - index }));
+  const links = packageLinks(group);
+  assert.equal(links.length, 12);
+  assert.equal(neighborhood(links, 'p0', 1).size, 4);
+  assert.equal(neighborhood(links, 'p0', 2).size, 13);
+  assert.ok(neighborhood(links, 'p12', 1).has('p3'));
 });

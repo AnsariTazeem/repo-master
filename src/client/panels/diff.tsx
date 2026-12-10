@@ -63,7 +63,8 @@ export function DiffWorkspace({
   if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
   const groups = groupChangedFiles(files, query, filters, expanded);
   const matching = groups.reduce((sum, group) => sum + group.count, 0);
-  const selected = files.find((file) => file.path === selectedPath);
+  const activePath = selectedPath ?? files[0].path;
+  const selected = files.find((file) => file.path === activePath);
   return (
     <div className="diff-workspace">
       <div className="diff-tree" ref={tree}>
@@ -83,8 +84,8 @@ export function DiffWorkspace({
             </h3>
             <ul>
               {group.shown.map((file) => (
-                <li key={file.path} data-path={file.path} className={file.path === selectedPath ? 'is-selected' : undefined}>
-                  <button type="button" className="path-button" aria-pressed={file.path === selectedPath} title={file.path} onClick={() => onSelectPath(file.path)}>
+                <li key={file.path} data-path={file.path} className={file.path === activePath ? 'is-selected' : undefined}>
+                  <button type="button" className="path-button" aria-pressed={file.path === activePath} title={file.path} onClick={() => onSelectPath(file.path)}>
                     <span className={`status status-${file.status}`} title={statusLabels[file.status]}>
                       {file.status}
                     </span>
@@ -103,11 +104,7 @@ export function DiffWorkspace({
         ))}
       </div>
       <div className="diff-patch">
-        {selectedPath ? (
-          <FileHunks repository={repository} merge={merge} path={selectedPath} status={selected?.status} />
-        ) : (
-          <p role="status">Select a changed file to see its patch.</p>
-        )}
+        <FileHunks repository={repository} merge={merge} path={activePath} status={selected?.status} />
       </div>
     </div>
   );
@@ -195,7 +192,7 @@ export function FileHunks({
 
   return (
     <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
-      <header className="hunks-header">
+      <div className="hunks-header">
         <h2 id="hunks-heading">
           {status && <span className={`status status-${status}`}>{statusLabels[status]}</span>} <code>{path}</code>
         </h2>
@@ -204,7 +201,7 @@ export function FileHunks({
             <span className="count-add">+{counts.added}</span> <span className="count-remove">−{counts.removed}</span>
           </span>
         )}
-      </header>
+      </div>
       {hunks.length > 0 && (
         <div className="hunk-nav">
           <span role="status">{hunkLabel(current, hunks.length)}</span>

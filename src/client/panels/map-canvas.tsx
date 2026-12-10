@@ -36,6 +36,8 @@ import { plural } from '../format.ts';
 
 const maxFileNodes = 24;
 const maxLabelled = 10;
+/** Packages named on the canvas; the rest show their name on hover and to assistive technology. */
+const maxPackageLabels = 12;
 
 /** Reads the top-level folders, and the folders inside container folders, of one revision. */
 async function loadPackages(repository: RepositorySummary, revision: string, signal: AbortSignal) {
@@ -244,12 +246,13 @@ export function MapCanvas({
       edges.push({ id: `link:${index}`, from, to, kind: 'link', dim: !!reach && !(reach.has(link.from) && reach.has(link.to)) });
     }
     const largest = Math.max(1, ...packages.map((pkg) => pkg.fileCount));
+    const named = new Set(packages.slice(0, maxPackageLabels).map((pkg) => pkg.id));
     for (const pkg of packages) {
       nodes.push({
         id: `package:${pkg.id}`,
         kind: 'package',
         name: pkg.name,
-        label: pkg.name,
+        label: named.has(pkg.id) || expanded.includes(pkg.path) || reach?.has(pkg.id) ? pkg.name : undefined,
         path: pkg.path,
         point: layout.get(pkg.id)!,
         radius: 7 + 7 * Math.sqrt(pkg.fileCount / largest),
@@ -715,7 +718,7 @@ function FilterGroup({ title, keys, filters, onToggle }: { title: string; keys: 
       <h4>{title}</h4>
       <div className="chip-row">
         {keys.map((key) => (
-          <button key={key} type="button" className="toggle-chip" aria-pressed={filters[key]} onClick={() => onToggle(key)}>
+          <button key={key} type="button" className="toggle-chip filter-chip" aria-pressed={filters[key]} onClick={() => onToggle(key)}>
             {filterLabels[key]}
           </button>
         ))}

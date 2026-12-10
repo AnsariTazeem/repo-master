@@ -119,17 +119,19 @@ export interface SceneLink {
   to: string;
 }
 
-/** Packages in one group link to the group's largest package; the group hubs link to the first hub. */
+/** Packages of one group form a tree in size order, three children per package; the group roots join the first root. */
 export function packageLinks(packages: readonly ScenePackage[]): SceneLink[] {
-  const hubs = new Map<string, ScenePackage>();
-  for (const pkg of packages) if (!hubs.has(pkg.group)) hubs.set(pkg.group, pkg);
+  const byGroup = new Map<string, ScenePackage[]>();
+  for (const pkg of packages) byGroup.set(pkg.group, [...(byGroup.get(pkg.group) ?? []), pkg]);
   const links: SceneLink[] = [];
-  for (const pkg of packages) {
-    const hub = hubs.get(pkg.group)!;
-    if (hub.id !== pkg.id) links.push({ from: hub.id, to: pkg.id });
+  const roots: ScenePackage[] = [];
+  for (const members of byGroup.values()) {
+    roots.push(members[0]);
+    members.forEach((pkg, index) => {
+      if (index > 0) links.push({ from: members[Math.floor((index - 1) / 3)].id, to: pkg.id });
+    });
   }
-  const hubList = [...hubs.values()];
-  for (const hub of hubList.slice(1)) links.push({ from: hubList[0].id, to: hub.id });
+  for (const root of roots.slice(1)) links.push({ from: roots[0].id, to: root.id });
   return links;
 }
 

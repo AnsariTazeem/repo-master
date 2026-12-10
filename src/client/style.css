@@ -745,7 +745,7 @@ textarea:hover {
   color: var(--muted-foreground);
 }
 
-.call-path header {
+.call-path-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -1309,7 +1309,7 @@ textarea:hover {
   font-family: var(--font-mono);
 }
 
-.toggle-chip[aria-pressed='false'] {
+.filter-chip[aria-pressed='false'] {
   color: var(--canvas-muted);
   text-decoration: line-through;
 }
@@ -2803,4 +2803,8 @@ textarea:disabled {
 
 .popover li .mark {
   margin-top: 0.25rem;
+}
+
+.map-views > [role='tablist'] [role='tab'] {
+  white-space: nowrap;
 }
