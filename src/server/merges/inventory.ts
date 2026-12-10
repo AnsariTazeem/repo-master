@@ -15,7 +15,7 @@ interface InventoryBase {
 }
 
 export type MergeInventory =
-  | (InventoryBase & { state: 'available'; files: ChangedPath[]; lineCounts: Record<string, { added: number; removed: number }> })
+  | (InventoryBase & { state: 'available'; files: ChangedPath[]; lineCounts?: Record<string, { added: number; removed: number }> })
   | (InventoryBase & { state: 'unavailable'; reason: string });
 
 /** Local Git data for `owner/name` lives at `<gitRoot>/<owner>/<name>.git`. */
@@ -47,8 +47,9 @@ export async function readMergeInventory(
 
   try {
     const { files } = await inspectLandedChanges(path, merge.before, merge.landed);
-    const lineCounts = await countLandedLinesByPath(path, merge.before, merge.landed);
-    return { ...base, state: 'available', files, lineCounts };
+    // Line counts need file contents, which a partial clone may not hold yet; the inventory stands without them.
+    const lineCounts = await countLandedLinesByPath(path, merge.before, merge.landed).catch(() => undefined);
+    return { ...base, state: 'available', files, ...(lineCounts ? { lineCounts } : {}) };
   } catch {
     return {
       ...base,

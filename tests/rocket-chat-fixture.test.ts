@@ -31,6 +31,11 @@ test(
         { status: 'M', path: 'apps/meteor/client/views/room/hooks/useOpenRoom.ts' },
         { status: 'M', path: 'apps/meteor/client/views/room/providers/RoomProvider.tsx' },
       ],
+      lineCounts: {
+        '.changeset/short-mice-cover.md': { added: 5, removed: 0 },
+        'apps/meteor/client/views/room/hooks/useOpenRoom.ts': { added: 16, removed: 1 },
+        'apps/meteor/client/views/room/providers/RoomProvider.tsx': { added: 1, removed: 1 },
+      },
     });
   },
 );
