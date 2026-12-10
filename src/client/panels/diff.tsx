@@ -1,12 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   readFilePatch,
+  type PatchHunk,
   type PatchLine,
   type MergeInventory,
   type MergeRecord,
   type RepositorySummary,
 } from '../api.ts';
 import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth, isSelectKey, scrollRowIntoView } from '../file-graph.ts';
+import { stepHunk } from '../hunk-steps.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { shortRevision, statusLabels } from '../format.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
@@ -149,8 +151,49 @@ export function FileHunks({
   } else if (!patch.value.hunks.length) {
     body = <p role="status">No line changes are recorded for this file, for example a mode change.</p>;
   } else {
-    body = patch.value.hunks.map((hunk) => (
-      <table className="hunk" key={`${hunk.oldStart}:${hunk.newStart}`}>
+    body = <HunkList key={`${repository.id}:${merge.number}:${path}`} hunks={patch.value.hunks} />;
+  }
+
+  return (
+    <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
+      <h2 id="hunks-heading">
+        Patch{status && <span className={`status status-${status}`}> {statusLabels[status]}</span>}{' '}
+        <code>{path}</code>
+      </h2>
+      {body}
+    </section>
+  );
+}
+
+function HunkList({ hunks }: { hunks: readonly PatchHunk[] }) {
+  const [active, setActive] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const step = (delta: -1 | 1) => {
+    const next = stepHunk(active, delta, hunks.length);
+    setActive(next);
+    list.current?.querySelector(`[data-hunk="${next}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  };
+  return (
+    <>
+      <div className="hunk-steps" role="group" aria-label="Step through hunks">
+        <button type="button" onClick={() => step(-1)} disabled={active === 0}>
+          Previous hunk
+        </button>
+        <span role="status">
+          Hunk {active + 1} of {hunks.length}
+        </span>
+        <button type="button" onClick={() => step(1)} disabled={active >= hunks.length - 1}>
+          Next hunk
+        </button>
+      </div>
+      <div ref={list}>
+        {hunks.map((hunk, index) => (
+        <table
+          className={`hunk${index === active ? ' is-active' : ''}`}
+          key={`${hunk.oldStart}:${hunk.newStart}`}
+          data-hunk={index}
+          aria-current={index === active ? 'true' : undefined}
+        >
         <caption>
           <code>
             @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
@@ -158,8 +201,8 @@ export function FileHunks({
           {hunk.section}
         </caption>
         <tbody>
-          {hunk.lines.map((line: PatchLine, index) => (
-            <tr key={index} className={`line line-${line.kind}`}>
+          {hunk.lines.map((line: PatchLine, lineIndex) => (
+            <tr key={lineIndex} className={`line line-${line.kind}`}>
               <td className="line-number" aria-label="Old line">
                 {line.oldLine}
               </td>
@@ -176,17 +219,9 @@ export function FileHunks({
           ))}
         </tbody>
       </table>
-    ));
-  }
-
-  return (
-    <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
-      <h2 id="hunks-heading">
-        Patch{status && <span className={`status status-${status}`}> {statusLabels[status]}</span>}{' '}
-        <code>{path}</code>
-      </h2>
-      {body}
-    </section>
+        ))}
+      </div>
+    </>
   );
 }
 

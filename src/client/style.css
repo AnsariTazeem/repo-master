@@ -2376,3 +2376,17 @@ textarea:disabled {
     margin-left: 0;
   }
 }
+
+.hunk-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.hunk.is-active caption {
+  color: var(--foreground);
+  font-weight: 650;
+}
