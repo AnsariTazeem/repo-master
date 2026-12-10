@@ -96,7 +96,7 @@ test('embeds the symbols and chunks of a revision in batches and reports progres
     'symbol:src/format.ts:1-3',
     'chunk:src/format.ts:1-4',
   ]);
-  strictEqual(units[0].vector.dense.length, 24);
+  strictEqual(units[0].vector.dense.length, 512);
   ok(Math.abs(units[0].vector.dense.reduce((sum, value) => sum + value * value, 0) - 1) < 1e-5);
 });
 

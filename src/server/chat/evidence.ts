@@ -2,7 +2,8 @@ import { readFilePatch } from '../merges/index.ts';
 import { readSourceRange } from '../git/index.ts';
 import type { GraphNode, GraphStore } from '../indexing/index.ts';
 import type { ImpactResult } from '../analysis/index.ts';
-import { buildRevisionPool, poolLimits } from '../retrieval/index.ts';
+import type { SemanticSearch } from '../embeddings/index.ts';
+import { buildRevisionPool, poolLimits, type SearchReport } from '../retrieval/index.ts';
 
 /** Longest span, in lines, quoted for one piece of evidence. */
 export const maxSpanLines = poolLimits.excerptLines;
@@ -35,6 +36,7 @@ export interface EvidenceScope {
   impact?: ImpactResult;
   before?: string;
   path?: string;
+  semantic?: SemanticSearch;
 }
 
 async function readItem(
@@ -52,8 +54,8 @@ async function readItem(
  * Gathers candidate evidence for one question: the symbols a merge changed and what depends on them
  * (the graph anchors), plus keyword matches from the pinned revision. Files may be limited to one path.
  */
-export async function collectEvidence(scope: EvidenceScope): Promise<{ items: ChatEvidence[]; poolReason?: string }> {
-  const { graph, repository, repositoryPath, revision, question, impact, path } = scope;
+export async function collectEvidence(scope: EvidenceScope): Promise<{ items: ChatEvidence[]; poolReason?: string; search?: SearchReport }> {
+  const { graph, repository, repositoryPath, revision, question, impact, path, semantic } = scope;
   if (!repositoryPath) return { items: [], poolReason: `No local Git data is available for ${repository}.` };
   const items = new Map<string, ChatEvidence>();
   const add = (item: ChatEvidence | undefined) => {
@@ -98,11 +100,11 @@ export async function collectEvidence(scope: EvidenceScope): Promise<{ items: Ch
     }
   }
 
-  const pool = await buildRevisionPool({ graph, repository, repositoryPath, revision, question });
+  const pool = await buildRevisionPool({ graph, repository, repositoryPath, revision, question, semantic, path });
   if (pool.state === 'available') {
     for (const item of pool.items) {
       add({ id: item.id, name: item.name ?? item.symbols[0], kind: item.nodeKind ?? 'function', path: item.path, startLine: item.startLine, endLine: item.endLine, text: item.text, revision, role: 'match' });
     }
   }
-  return { items: [...items.values()], poolReason: pool.state === 'unavailable' ? pool.reason : undefined };
+  return { items: [...items.values()], poolReason: pool.state === 'unavailable' ? pool.reason : undefined, search: pool.state === 'available' ? pool.search : undefined };
 }

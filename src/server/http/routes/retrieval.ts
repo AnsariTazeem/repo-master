@@ -7,7 +7,7 @@ import type { RouteContext } from '../context.ts';
 
 type RetrieveBody = { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown };
 
-export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, limiter }: RouteContext) {
+export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter }: RouteContext) {
   /** Ranks evidence from one pinned revision with the baseline or hosted reranker. */
   const retrieveAtRevision = (request: FastifyRequest, body: RetrieveBody) => {
     const { revision, question, ranker = 'auto' } = body;
@@ -27,6 +27,7 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
       limit: retrievalLimits.defaultLimit,
       ranker,
       rerank,
+      semantic,
     });
   };
 
@@ -48,6 +49,6 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
     if (!repository) throw new AppError('not-found', 'Unknown repository');
     const merge = number === undefined ? undefined : repository.merges.find((candidate) => candidate.number === number);
     if (number !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
-    return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph, ranker, rerank });
+    return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph, ranker, rerank, semantic });
   });
 }

@@ -13,7 +13,7 @@ test('exposes a health endpoint', async (context) => {
 
   const response = await app.inject('/api/health');
   strictEqual(response.statusCode, 200);
-  deepStrictEqual(response.json(), { status: 'ok', github: { authenticated: false, remaining: null, resetAt: null } });
+  deepStrictEqual(response.json(), { status: 'ok', github: { authenticated: false, remaining: null, resetAt: null }, sie: { creditsToday: 0 } });
 });
 
 test('reads only the pinned commit trees and preserves unusual filenames', async (context) => {

@@ -22,7 +22,7 @@ export interface FakeSie {
   close(): Promise<void>;
 }
 
-const dims = 24;
+const dims = 512;
 const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 const hash = (word: string) => [...word].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 100_003, 7);
 

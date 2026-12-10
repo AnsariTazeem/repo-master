@@ -4,7 +4,9 @@ import { type ChangedPath, commitPattern, inspectLandedChanges, readSourceRange,
 import { type GraphNode, type GraphStore, type SnapshotKey, isSourcePath } from '../indexing/index.ts';
 import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
 import { buildImpactReport } from '../analysis/index.ts';
+import type { EmbeddingUnit, SemanticSearch } from '../embeddings/index.ts';
 import { baselineOrder, maxCandidates, terms } from './baseline.ts';
+import { reciprocalRankFusion, type SearchReport } from './hybrid.ts';
 import { findTestReferences } from './test-references.ts';
 
 export type EvidenceKind = 'hunk' | 'symbol' | 'neighbor' | 'test';
@@ -322,7 +324,7 @@ async function collectTests(
 const maxNodes = 5000;
 
 export type RevisionPool =
-  | { state: 'available'; items: EvidenceItem[] }
+  | { state: 'available'; items: EvidenceItem[]; search: SearchReport }
   | { state: 'unavailable'; reason: string };
 
 /**
@@ -335,6 +337,10 @@ export async function buildRevisionPool(options: {
   repositoryPath?: string;
   revision: string;
   question: string;
+  /** Adds nearest and sparse matches of embedded code to the name matches. */
+  semantic?: SemanticSearch;
+  /** Limits the semantic matches to one file. */
+  path?: string;
 }): Promise<RevisionPool> {
   const { graph, repository, repositoryPath, revision, question } = options;
   if (!commitPattern.test(revision)) return { state: 'unavailable', reason: 'The revision must be a full lowercase commit ID' };
@@ -349,10 +355,22 @@ export async function buildRevisionPool(options: {
   const labels = nodes.map((node) => ({ id: node.id, text: `${node.name} ${node.path} ${terms(node.name).join(' ')}` }));
   const byId = new Map(nodes.map((node) => [node.id, node]));
 
+  let order = baselineOrder(labels, question);
+  let search: SearchReport = { mode: 'lexical' };
+  if (options.semantic) {
+    const outcome = await options.semantic.search({ repository, commits: [revision], question, path: options.path });
+    if (outcome.status === 'ok') {
+      const symbolsOf = (units: EmbeddingUnit[]) => units.flatMap((unit) => nodesOfUnit(unit, nodes));
+      order = reciprocalRankFusion([order.slice(0, maxCandidates), symbolsOf(outcome.dense), symbolsOf(outcome.sparse)]);
+      search = { mode: 'hybrid', model: outcome.model };
+    } else search = { mode: 'lexical', reason: outcome.reason };
+  }
+
   const items: EvidenceItem[] = [];
-  for (const id of baselineOrder(labels, question)) {
+  for (const id of order) {
     if (items.length === maxCandidates) break;
-    const node = byId.get(id)!;
+    const node = byId.get(id);
+    if (!node) continue;
     const startLine = node.span!.startLine;
     const endLine = Math.min(node.span!.endLine, startLine + poolLimits.excerptLines - 1);
     const source = await readSourceRange(repositoryPath, revision, node.path, startLine, endLine);
@@ -373,5 +391,15 @@ export async function buildRevisionPool(options: {
       onImpactPath: false,
     });
   }
-  return { state: 'available', items };
+  return { state: 'available', items, search };
+}
+
+/** Graph nodes a unit stands for: the symbol itself, or the smallest symbols of the same file that its lines overlap. */
+function nodesOfUnit(unit: EmbeddingUnit, nodes: GraphNode[]): string[] {
+  if (unit.kind === 'symbol' && unit.nodeId) return [unit.nodeId];
+  return nodes
+    .filter((node) => node.path === unit.path && node.span!.startLine <= unit.endLine && node.span!.endLine >= unit.startLine)
+    .sort((left, right) => left.span!.endLine - left.span!.startLine - (right.span!.endLine - right.span!.startLine) || compare(left.id, right.id))
+    .slice(0, 2)
+    .map((node) => node.id);
 }

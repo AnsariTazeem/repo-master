@@ -1,7 +1,8 @@
 import { readSourceRange } from '../git/index.ts';
 import { type GraphStore, indexRevision } from '../indexing/index.ts';
 import type { ImpactResult } from '../analysis/index.ts';
-import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank } from '../retrieval/index.ts';
+import type { SemanticSearch } from '../embeddings/index.ts';
+import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank, reciprocalRankFusion, semanticFor } from '../retrieval/index.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
 
 const maxGroups = 6;
@@ -107,6 +108,8 @@ export interface AnswerOptions {
   impact?: ImpactResult;
   ranker?: RankerChoice;
   rerank?: RankOptions;
+  /** Adds semantic matches of embedded code to the candidates; without it candidates are lexical. */
+  semantic?: SemanticSearch;
 }
 
 /**
@@ -127,13 +130,17 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
     await indexRevision({ graph: options.graph, repositoryPath, repository, commit: revision }).catch(() => undefined);
   }
 
-  const { items, poolReason } = await collectEvidence({ graph: options.graph, repository, repositoryPath, revision, question, impact, path });
-  actions.push({ step: 'retrieve', outcome: `${items.length} candidates${poolReason ? `; ${poolReason}` : ''}` });
+  const { items, poolReason, search } = await collectEvidence({
+    graph: options.graph, repository, repositoryPath, revision, question, impact, path, semantic: semanticFor(options.semantic, requested),
+  });
+  actions.push({ step: 'retrieve', outcome: `${items.length} candidates${search?.mode === 'hybrid' ? ' (hybrid search)' : ''}${poolReason ? `; ${poolReason}` : ''}` });
   if (poolReason && !items.length) unverified.push(`${poolReason.replace(/\.$/, '')}, so the question could not be checked against the source.`);
 
   const label = (item: ChatEvidence) => ({ id: item.id, text: `${item.path}\n${item.name}\n${item.text}` });
   const byId = new Map(items.map((item) => [item.id, item]));
-  const ordered = baselineOrder(items.map(label), question);
+  const lexical = baselineOrder(items.map(label), question);
+  // Semantic matches arrive in the pool's fused order; fusing it with the keyword order lets them reach the shortlist.
+  const ordered = search?.mode === 'hybrid' ? reciprocalRankFusion([lexical, items.filter((item) => item.role === 'match').map((item) => item.id)]) : lexical;
   const anchors = ordered.filter((id) => byId.get(id)!.role === 'changed').slice(0, maxAnchors);
   const shortlist = [...anchors, ...ordered.filter((id) => !anchors.includes(id))].slice(0, maxCandidates);
   const ranked = await rank(shortlist.map((id) => byId.get(id)!), question, { ranker: requested, describe: (item) => label(item).text, rerank: options.rerank });
