@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   readSource,
   type ImpactDependent,
@@ -157,8 +158,10 @@ function CallPathView({
   onSelectStep: (index: number) => void;
 }) {
   const { dependent, step } = selection;
-  const path = callPath(dependent!);
-  const chosen = step ?? path.steps[0];
+  const path = callPath(dependent!, selection.finding.dependency);
+  const [onDependency, setOnDependency] = useState(false);
+  const dependencyStep = selection.finding.dependency;
+  const chosen = onDependency && dependencyStep ? dependencyStep : (step ?? path.steps[0]);
   const range = chosen ? sourceWindow(chosen.span) : undefined;
   const source = useLoad(
     chosen && range ? (signal) => readSource(repository, chosen.revision, chosen.path, { start: chosen.span.startLine, end: chosen.span.startLine }, signal) : undefined,
@@ -174,12 +177,16 @@ function CallPathView({
       <ol className="call-boxes">
         {path.boxes.map((box, index) => (
           <li key={`${box.id}:${index}`} className="call-box-item">
-            <div className={`call-box call-box-${index === 0 ? 'caller' : index === path.boxes.length - 1 ? 'changed' : 'via'}`} title={box.path}>
+            <div className={`call-box call-box-${box.role === 'Caller' ? 'caller' : box.role === 'Changed function' ? 'changed' : 'via'}`} title={box.path}>
               <span>{box.role}</span>
               <strong>{box.name}</strong>
             </div>
             {index < path.arrows.length && (
-              <button type="button" className="call-arrow" aria-pressed={chosen === path.steps[index]} onClick={() => onSelectStep(index)}>
+              <button type="button" className="call-arrow" aria-pressed={chosen === path.steps[index]} onClick={() => {
+                  const isDependency = Boolean(dependencyStep) && index === path.steps.length - 1;
+                  setOnDependency(isDependency);
+                  if (!isDependency) onSelectStep(index);
+                }}>
                 <span>{path.arrows[index]}</span>
                 <svg viewBox="0 0 48 8" aria-hidden="true">
                   <path d="M0 4H46M41 1l5 3-5 3" />
@@ -258,7 +265,7 @@ export function ImpactPanel({
         {plural(report.summary.endpoints, 'direct change')}, {plural(report.summary.dependents, 'possible effect')}. A source relationship
         shows what depends on a change. It does not show a runtime result.
       </p>
-      {shownPath && <CallPathView repository={repository} selection={shownPath} onSelectStep={(index) => onSelect({ endpoint: shownPath.finding.changed.id, dependent: shownPath.dependent?.node.id, edge: index })} />}
+      {shownPath && <CallPathView key={`${shownPath.finding.id}:${shownPath.dependent?.node.id}`} repository={repository} selection={shownPath} onSelectStep={(index) => onSelect({ endpoint: shownPath.finding.changed.id, dependent: shownPath.dependent?.node.id, edge: index })} />}
       {groups.length > 0 && (
         <section className="impact-others" aria-label="Other impacted symbols">
           <h3>Other impacted symbols</h3>

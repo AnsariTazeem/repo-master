@@ -90,6 +90,25 @@ test('a dependent becomes boxes from the caller down to the changed code, joined
   assert.equal(callPathTitle(path), '1-hop call path');
 });
 
+test('the changed function reaches the code it calls as a third box', () => {
+  const open = ref('1', 'openSession', 'function', 'src/session/open.ts');
+  const connect = ref('2', 'connect', 'function', 'src/session/connect.ts');
+  const socket = ref('5', 'dial', 'function', 'src/net/socket.ts');
+  const dependent = { node: open, hops: 1, effect: 'possible', path: [step(open, connect)] } as unknown as ImpactDependent;
+  const path = callPath(dependent, step(connect, socket));
+  assert.deepEqual(path.boxes.map((box) => [box.role, box.name]), [['Caller', 'openSession()'], ['Changed function', 'connect()'], ['Dependency', 'dial()']]);
+  assert.deepEqual(path.arrows, ['calls', 'calls']);
+  assert.equal(callPathTitle(path), '2-hop call path');
+});
+
+test('a dependent of several changed symbols is listed once per file group', () => {
+  const open = ref('1', 'openSession', 'function', 'src/session/open.ts');
+  const a = ref('2', 'connect', 'function', 'src/session/connect.ts');
+  const b = ref('3', 'close', 'function', 'src/session/connect.ts');
+  const findings = [a, b].map((changed) => ({ id: changed.id, changed, dependents: [{ node: open, hops: 1, effect: 'possible', path: [step(open, changed)] }] })) as unknown as ImpactFinding[];
+  assert.equal(groupDependents(findings, defaultFilters)[0].items.length, 1);
+});
+
 test('dependents group by file and respect the relationship and node filters', () => {
   const open = ref('1', 'openSession', 'function', 'src/session/open.ts');
   const retry = ref('3', 'retry', 'function', 'src/session/open.ts');

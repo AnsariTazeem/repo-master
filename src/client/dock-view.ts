@@ -98,16 +98,17 @@ export interface CallPath {
 
 const boxName = (ref: ImpactStep['from']) => (ref.kind === 'file' || /\.[a-z0-9]+$/i.test(ref.name) ? ref.name : `${ref.name}()`);
 
-/** The evidenced path from a dependent down to the changed code, as boxes joined by relations. */
-export function callPath(dependent: ImpactDependent): CallPath {
-  const steps = dependent.path;
+/** The evidenced path from a dependent down through the changed code to what that code calls, as boxes joined by relations. */
+export function callPath(dependent: ImpactDependent, dependency?: ImpactStep): CallPath {
+  const own = dependent.path;
+  const steps = dependency ? [...own, dependency] : own;
   const nodes = steps.length ? [steps[0].from, ...steps.map((step) => step.to)] : [dependent.node];
-  const last = nodes.length - 1;
+  const changed = own.length ? own.length : 0;
   const boxes = nodes.map((node, index) => ({
     id: node.id,
     name: boxName(node),
     path: node.path,
-    role: index === 0 ? 'Caller' : index === last ? 'Changed function' : 'Calls through',
+    role: index === 0 ? 'Caller' : index === changed ? 'Changed function' : index > changed ? 'Dependency' : 'Calls through',
   }));
   return { boxes, arrows: steps.map((step) => (step.kind === 'calls' ? 'calls' : step.kind.replace('-', ' '))), steps };
 }
@@ -131,6 +132,7 @@ export function groupDependents(findings: readonly ImpactFinding[], filters: Map
       if (dependent.node.kind === 'file' && !filters.files) continue;
       if (dependent.path.some((step) => !filters[familyOf(step)])) continue;
       const group = groups.get(dependent.node.path) ?? { path: dependent.node.path, items: [] };
+      if (group.items.some((item) => item.dependent.node.id === dependent.node.id)) continue;
       group.items.push({ finding, dependent });
       groups.set(dependent.node.path, group);
     }
