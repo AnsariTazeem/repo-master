@@ -1,5 +1,6 @@
 import type { ImportService } from '../jobs/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
+import type { SemanticSearch } from '../embeddings/index.ts';
 import type { SieUsageStore } from '../sie/index.ts';
 import type { RankOptions } from '../retrieval/index.ts';
 import type { createChatLogs } from '../chat/index.ts';
@@ -18,6 +19,8 @@ export interface RouteContext {
   backgroundIndexing?: boolean;
   patchLimit?: number;
   rerank?: RankOptions;
+  /** Semantic search over embedded code; without it search stays lexical. */
+  semantic?: SemanticSearch;
   /** Per-day record of hosted model calls; its credit total is part of the health report. */
   sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
   limiter: ReturnType<typeof createRateLimiter>;
