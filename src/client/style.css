@@ -2509,3 +2509,7 @@ textarea:disabled {
   --deleted-text: #9ca3af;
   color: var(--foreground);
 }
+
+.inventory .line-counts { white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+.inventory .count-add { color: #22c55e; }
+.inventory .count-remove { color: #ef4444; }

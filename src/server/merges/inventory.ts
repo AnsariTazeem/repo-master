@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ChangedPath, inspectLandedChanges } from '../git/index.ts';
+import { type ChangedPath, countLandedLinesByPath, inspectLandedChanges } from '../git/index.ts';
 import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
 
 export interface PinnedComparison {
@@ -15,7 +15,7 @@ interface InventoryBase {
 }
 
 export type MergeInventory =
-  | (InventoryBase & { state: 'available'; files: ChangedPath[] })
+  | (InventoryBase & { state: 'available'; files: ChangedPath[]; lineCounts: Record<string, { added: number; removed: number }> })
   | (InventoryBase & { state: 'unavailable'; reason: string });
 
 /** Local Git data for `owner/name` lives at `<gitRoot>/<owner>/<name>.git`. */
@@ -47,7 +47,8 @@ export async function readMergeInventory(
 
   try {
     const { files } = await inspectLandedChanges(path, merge.before, merge.landed);
-    return { ...base, state: 'available', files };
+    const lineCounts = await countLandedLinesByPath(path, merge.before, merge.landed);
+    return { ...base, state: 'available', files, lineCounts };
   } catch {
     return {
       ...base,

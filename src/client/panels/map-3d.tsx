@@ -109,6 +109,17 @@ export function Map3dView({
     if (mapFocus) setPicked({ path: mapFocus.path, base: selectedPath });
   }, [mapFocus]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!filterOpen && !legendOpen) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setFilterOpen(false);
+      setLegendOpen(false);
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [filterOpen, legendOpen]);
+
   const extra = useMemo(() => impactGraphInput(impact), [impact]);
   const graph = useMemo(() => buildGraph3d({ files, repositoryFiles, ...extra }), [files, repositoryFiles, extra]);
   const hidden = useMemo(

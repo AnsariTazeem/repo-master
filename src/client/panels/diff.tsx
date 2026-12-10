@@ -62,6 +62,7 @@ export function DiffInventory({
   } else if (!inventory.value.files.length) {
     body = <p role="status">The pinned revisions have identical trees.</p>;
   } else {
+    const counts = inventory.value.lineCounts;
     body = (
       <table className="inventory">
         <caption>{inventory.value.files.length} changed paths</caption>
@@ -69,6 +70,7 @@ export function DiffInventory({
           <tr>
             <th scope="col">Status</th>
             <th scope="col">Path</th>
+            <th scope="col">Lines</th>
           </tr>
         </thead>
         <tbody ref={rows}>
@@ -91,6 +93,13 @@ export function DiffInventory({
                 >
                   <code>{file.path}</code>
                 </button>
+              </td>
+              <td className="line-counts">
+                {counts?.[file.path] ? (
+                  <>
+                    <span className="count-add">+{counts[file.path].added}</span> <span className="count-remove">−{counts[file.path].removed}</span>
+                  </>
+                ) : null}
               </td>
             </tr>
           ))}
