@@ -1,0 +1,109 @@
+// Writes one overview per merge revision: cache first, then the daily budget and the visitor cap, then one SIE chat call.
+// Every other outcome is a fallback, so the computed overview is always available.
+import { createHash } from 'node:crypto';
+import { loadConfig } from '../config/index.ts';
+import { callSie, type DailyBudget, type SieCallOptions } from '../sie/index.ts';
+import { parseSummary, summarySchema, type PullRequestSummary } from './schema.ts';
+import type { SummaryStore } from './store.ts';
+
+/** Output limit for one generated overview. */
+export const overviewMaxTokens = 900;
+const promptVersion = 'overview-1';
+
+export const budgetMessage = 'Daily AI limit reached; showing source evidence';
+const capMessage = 'Daily limit of generated overviews reached; showing the computed overview';
+const unavailableMessage = 'The summary is unavailable; showing the computed overview';
+
+export type SummaryOutcome =
+  | { state: 'ready'; summary: PullRequestSummary; model: string; generatedAt: string; cached: boolean }
+  | { state: 'fallback'; reason: 'unavailable' | 'visitor-cap' | 'daily-budget'; message: string };
+
+export interface SummaryRequest {
+  repository: string;
+  merge: number;
+  before: string;
+  landed: string;
+  regenerate?: boolean;
+  /** Reads the merge's landed paths and the user message; called only when a model call is needed. */
+  prepare: () => Promise<{ paths: ReadonlySet<string>; prompt: string; system: string } | undefined>;
+  /** Takes one of the visitor's daily generations; returns the seconds to wait when none is left. */
+  takeVisitorCap: () => number | undefined;
+}
+
+export interface SummaryServiceOptions {
+  store: SummaryStore;
+  usage: { usageToday(): { inputTokens: number; outputTokens: number } };
+  sie?: SieCallOptions;
+  /** Defaults to the configured model and daily budget. */
+  model?: string;
+  budget?: DailyBudget;
+}
+
+export function createSummaryService(options: SummaryServiceOptions) {
+  const inflight = new Map<string, Promise<SummaryOutcome>>();
+  const settings = () => {
+    const { sie } = loadConfig();
+    return { model: options.model ?? sie.overviewModel, budget: options.budget ?? { inputTokens: sie.dailyInputTokens, outputTokens: sie.dailyOutputTokens } };
+  };
+
+  async function generate(request: SummaryRequest, key: string, model: string): Promise<SummaryOutcome> {
+    const fallback = (reason: 'unavailable'): SummaryOutcome => ({ state: 'fallback', reason, message: unavailableMessage });
+    const prepared = await request.prepare().catch(() => undefined);
+    if (!prepared) return fallback('unavailable');
+    const result = await callSie(
+      'chat',
+      model,
+      {
+        model,
+        max_tokens: overviewMaxTokens,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: prepared.system },
+          { role: 'user', content: prepared.prompt },
+        ],
+        response_format: { type: 'json_schema', json_schema: { name: 'pull_request_overview', strict: true, schema: summarySchema } },
+      },
+      { timeoutMs: 60_000, ...options.sie },
+    );
+    if (result.status !== 'ok') return fallback('unavailable');
+    const content = (result.body as { choices?: Array<{ message?: { content?: unknown } }> } | null)?.choices?.[0]?.message?.content;
+    let parsed: unknown;
+    try {
+      parsed = typeof content === 'string' ? JSON.parse(content) : undefined;
+    } catch {
+      return fallback('unavailable');
+    }
+    const checked = parseSummary(parsed, prepared.paths);
+    if (!checked.ok) return fallback('unavailable');
+    options.store.put(key, request.repository, model, checked.summary);
+    return { state: 'ready', summary: checked.summary, model, generatedAt: new Date().toISOString(), cached: false };
+  }
+
+  return {
+    /** Cache key of a merge revision: repository, merge, both pinned revisions, model and prompt version. */
+    cacheKey: (request: Pick<SummaryRequest, 'repository' | 'merge' | 'before' | 'landed'>, model = settings().model) =>
+      createHash('sha256').update([promptVersion, request.repository, request.merge, request.before, request.landed, model].join('\0')).digest('hex'),
+
+    async summarize(request: SummaryRequest): Promise<SummaryOutcome> {
+      const { model, budget } = settings();
+      const key = this.cacheKey(request, model);
+      if (!request.regenerate) {
+        const stored = options.store.get(key);
+        if (stored) return { state: 'ready', summary: stored.summary, model: stored.model, generatedAt: stored.generatedAt, cached: true };
+      }
+      if (!loadConfig().sie.apiKey) return { state: 'fallback', reason: 'unavailable', message: unavailableMessage };
+      const used = options.usage.usageToday();
+      if (used.inputTokens >= budget.inputTokens || used.outputTokens >= budget.outputTokens) {
+        return { state: 'fallback', reason: 'daily-budget', message: budgetMessage };
+      }
+      const running = inflight.get(key);
+      if (running) return running;
+      if (request.takeVisitorCap() !== undefined) return { state: 'fallback', reason: 'visitor-cap', message: capMessage };
+      const work = generate(request, key, model).finally(() => inflight.delete(key));
+      inflight.set(key, work);
+      return work;
+    },
+  };
+}
+
+export type SummaryService = ReturnType<typeof createSummaryService>;

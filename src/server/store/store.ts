@@ -6,6 +6,7 @@ import { defaultDatabasePath } from '../config/index.ts';
 import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
 import { type SieUsageStore, createSieUsageStore, sieTokenMigration, sieUsageMigration } from '../sie/index.ts';
+import { type SummaryStore, createSummaryStore, summaryMigration } from '../summary/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
 
@@ -101,6 +102,7 @@ export const migrations = [
   sieUsageMigration,
   embeddingMigration,
   sieTokenMigration,
+  summaryMigration,
 ];
 
 export const defaultMergeLimit = 30;
@@ -176,6 +178,7 @@ export interface Store extends CatalogSource, VisitorCollections {
   sieUsage: SieUsageStore;
   /** Vectors of embedded code, kept by content hash. */
   embeddings: EmbeddingStore;
+  summaries: SummaryStore;
   close(): void;
   /** Stores the repository as queued and adds one import job unless one is already pending. */
   enqueueImport(request: ImportRequest, now: number): { repositoryId: number; jobId: number; created: boolean };
@@ -219,6 +222,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
   const graph = createGraphStore(db);
   const embeddings = createEmbeddingStore(db);
+  const summaries = createSummaryStore(db);
   const selectRepositories = db.prepare(
     'SELECT id, owner, name, default_branch, branch, status, failure_reason FROM repositories ORDER BY owner, name',
   );
@@ -279,6 +283,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     graph,
     sieUsage: createSieUsageStore(db),
     embeddings,
+    summaries,
     repositories: () => {
       const olderRepositories = new Set(
         db
@@ -531,6 +536,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       transaction(() => {
         db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(`${owner}/${name}`);
         embeddings.removeRepository(`${owner}/${name}`);
+        summaries.removeRepository(`${owner}/${name}`);
         db.prepare('DELETE FROM repositories WHERE owner = ? AND name = ?').run(owner, name);
       }),
 
