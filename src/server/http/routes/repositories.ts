@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { defaultDailyInputTokens, defaultDailyOutputTokens } from '../../config/index.ts';
 import { AppError } from '../../errors.ts';
 import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
 import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
@@ -13,13 +14,23 @@ const summarize = (repository: RepositoryRecord) => ({
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget }: RouteContext) {
   app.get('/api/health', () => {
     const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
+    const today = sieUsage?.usageToday?.() ?? { credits: sieUsage?.creditsToday() ?? 0, inputTokens: 0, outputTokens: 0 };
+    const budget = sieBudget ?? { inputTokens: defaultDailyInputTokens, outputTokens: defaultDailyOutputTokens };
     return {
       status: 'ok',
       github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
-      sie: { creditsToday: sieUsage?.creditsToday() ?? 0 },
+      sie: {
+        creditsToday: today.credits,
+        inputTokensToday: today.inputTokens,
+        outputTokensToday: today.outputTokens,
+        remaining: {
+          inputTokens: Math.max(0, budget.inputTokens - today.inputTokens),
+          outputTokens: Math.max(0, budget.outputTokens - today.outputTokens),
+        },
+      },
     };
   });
 
