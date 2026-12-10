@@ -7,7 +7,7 @@ import type { MergeParams, RouteContext } from '../context.ts';
 
 const unknownMerge = () => new AppError('not-found', 'Unknown merged pull request');
 
-export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph, patchLimit, awaitingIndex }: RouteContext) {
+export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph, patchLimit, awaitingIndex, limiter, semantic }: RouteContext) {
   app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/inventory', async (request) => {
     const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();
@@ -25,10 +25,11 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
       }
       throw new AppError('conflict', resolved.body.reason);
     }
-    return indexStatusBody(resolved.repository, resolved.merge);
+    const embedding = semantic?.progress(repositoryId(resolved.repository), resolved.merge.landed);
+    return { ...indexStatusBody(resolved.repository, resolved.merge), ...(embedding ? { embedding } : {}) };
   });
 
-  app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/overview', async (request) => {
+  app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/overview', { preHandler: limiter.guard('overviewDaily') }, async (request) => {
     const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();
     if (resolved.state === 'unavailable') return resolved.body;

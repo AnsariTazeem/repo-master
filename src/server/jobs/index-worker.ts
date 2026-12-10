@@ -17,6 +17,11 @@ export interface IndexWorkerOptions {
   /** Delay before the first retry; it doubles with each attempt. */
   retryDelayMs?: number;
   now?: () => number;
+  /**
+   * Runs after a merge's index is published, in the slot of the job that queued it, for the landed revision.
+   * It must not throw to the worker's caller; a failure leaves the merge indexed and search lexical.
+   */
+  embed?: (target: { repository: string; repositoryPath: string; commit: string }) => Promise<unknown>;
 }
 
 export interface IndexWorker {
@@ -52,6 +57,7 @@ export function createIndexWorker({
   leaseMs = 120_000,
   retryDelayMs = 5_000,
   now = Date.now,
+  embed,
 }: IndexWorkerOptions): IndexWorker {
   const limit = Math.max(1, Math.min(concurrency, maxWorkerCount));
 
@@ -88,6 +94,16 @@ export function createIndexWorker({
     if (!store.publishIndex(job, inputs, outcome)) throw new Superseded();
   }
 
+  /** Embeds the landed revision once the merge is searchable; progress is recorded by the embedder. */
+  async function embedLanded(job: IndexJob) {
+    if (!embed) return;
+    try {
+      await embed({ repository: `${job.owner}/${job.name}`, repositoryPath: localRepositoryPath(gitRoot, job), commit: job.landed });
+    } catch {
+      // The merge stays indexed; search for it stays lexical until a later run embeds it.
+    }
+  }
+
   async function run(job: IndexJob) {
     let expired = false;
     const heartbeat = setInterval(() => store.extendLease(job, now(), leaseMs), Math.max(1, Math.floor(leaseMs / 3)));
@@ -100,6 +116,8 @@ export function createIndexWorker({
     });
     try {
       await Promise.race([index(job, () => expired), limitReached]);
+      clearTimeout(timer);
+      await embedLanded(job);
     } catch (error) {
       if (error instanceof Superseded) return;
       const reason = error instanceof TimedOut ? timedOutReason : failedReason;

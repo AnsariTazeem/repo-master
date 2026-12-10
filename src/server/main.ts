@@ -4,6 +4,8 @@ import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
 import { createGithubClient, tokenNotice } from './repositories/index.ts';
 import { createImportService, createImporter, createIndexWorker } from './jobs/index.ts';
+import type { SieUsageEntry } from './sie/index.ts';
+import { createSemanticService, embedSettings } from './embeddings/index.ts';
 import { openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 
@@ -12,7 +14,19 @@ const clientRoot = resolve(import.meta.dirname, '../client');
 const { gitRoot } = config;
 const store = openStore(config.databasePath);
 const github = createGithubClient({ token: config.github.token });
-const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers }) : undefined;
+const usage = {
+  record: (entry: SieUsageEntry) => {
+    store.sieUsage.record(entry);
+    console.info(JSON.stringify({ event: 'sie-call', ...entry }));
+  },
+};
+const semantic = createSemanticService({
+  embeddings: store.embeddings,
+  graph: store.graph,
+  settings: embedSettings(config, usage),
+  chunkCap: config.embeddings.chunkCap,
+});
+const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers, embed: semantic.embed }) : undefined;
 const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
 const app = createApp({
   store,
@@ -21,6 +35,9 @@ const app = createApp({
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
   graph: store.graph,
+  rerank: { usage },
+  semantic: semantic.search,
+  sieUsage: store.sieUsage,
   backgroundIndexing: true,
   limits: config.limits,
   visitors: store,

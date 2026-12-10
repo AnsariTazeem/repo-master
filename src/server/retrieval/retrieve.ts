@@ -4,7 +4,9 @@ import { defaultUnavailableReason, isUsable } from '../merges/index.ts';
 import { buildEvidencePool, buildRevisionPool, type EvidenceItem, type PoolNote } from './evidence.ts';
 import { maxCandidates } from './baseline.ts';
 import { rank, type RankerChoice, type RankerReport, type RankOptions } from './rank.ts';
-import { rankScopedEvidence, rankerName, type RankScope } from './scoped-rank.ts';
+import { type SemanticSearch } from '../embeddings/index.ts';
+import { itemsCoveredBy, reciprocalRankFusion, semanticFor, type SearchReport } from './hybrid.ts';
+import { defaultCandidateCap, rankScopedEvidence, rankerName, type RankedEvidence, type RankScope } from './scoped-rank.ts';
 
 export const retrievalLimits = { defaultLimit: 10, maxLimit: 50, maxQuestionLength: 1000 };
 
@@ -24,6 +26,8 @@ export type RetrievalResult =
       limit: number;
       /** Which ranker was asked for, which one ordered the evidence, and why the baseline stood in if it did. */
       ranker: RankerReport;
+      /** Whether semantic matches took part in the ordering, and why not when they did not. */
+      search: SearchReport;
       /** Label of the baseline ordering. */
       baseline: string;
       state: 'available';
@@ -41,7 +45,7 @@ export async function retrieveEvidence(
   merge: MergeRecord | undefined,
   question: string,
   limit: number,
-  options: { gitRoot?: string; graph?: GraphStore; ranker?: RankerChoice; rerank?: RankOptions },
+  options: { gitRoot?: string; graph?: GraphStore; ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch },
 ): Promise<RetrievalResult> {
   const id = repositoryId(repository);
   const base = { repository: id, ...(merge ? { merge: merge.number } : {}), question, limit };
@@ -82,17 +86,41 @@ async function rankPool(
   notes: PoolNote[],
   merges: number[],
   scope: RankScope,
-  options: { ranker?: RankerChoice; rerank?: RankOptions },
+  options: { ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch },
+  inherited?: SearchReport,
 ): Promise<RetrievalResult> {
   const { question, limit } = base;
-  const ranked = rankScopedEvidence(items, question, scope, { limit: Math.max(limit, maxCandidates) });
+  const semantic = semanticFor(options.semantic, options.ranker);
+  const outcome = semantic ? await semantic.search({ repository: scope.repository, commits: scope.commits, question }) : undefined;
+  const hybrid = outcome?.status === 'ok';
+  // Fusion needs every lexical match, not only the head that is shown.
+  const ranked = rankScopedEvidence(items, question, scope, { limit: hybrid ? defaultCandidateCap : Math.max(limit, maxCandidates) });
   if (ranked.capped) notes.push({ kind: 'truncated', detail: 'More excerpts matched than the candidate cap allows; lower-scoring matches were not considered.' });
-  if (!ranked.matched) notes.push({ kind: 'out-of-scope', detail: 'No excerpt in the pinned revisions matched this question.' });
 
   // The reranker orders the same capped head of the scored results that the chat route ranks.
-  const scored = new Map(ranked.results.map((entry) => [entry.item.id, entry]));
+  let candidates: RankedEvidence[] = ranked.results;
+  let search: SearchReport = inherited ?? { mode: 'lexical', ...(outcome?.status === 'unavailable' ? { reason: outcome.reason } : {}) };
+  if (outcome?.status === 'ok') {
+    const byId = new Map(ranked.scopedItems.map((item) => [item.id, item]));
+    const lexical = new Map(ranked.results.map((entry) => [entry.item.id, entry]));
+    const spans = ranked.scopedItems;
+    const fused = reciprocalRankFusion([ranked.results.map(({ item }) => item.id), itemsCoveredBy(outcome.dense, spans), itemsCoveredBy(outcome.sparse, spans)]);
+    candidates = fused.map(
+      (id): RankedEvidence => lexical.get(id) ?? { rank: 0, score: 0, item: byId.get(id)!, signals: { exact: 0, bm25: 0, graph: 0 } },
+    );
+    search = { mode: 'hybrid', model: outcome.model };
+  } else if (inherited?.mode === 'hybrid') {
+    // The pool is already in fused order; matches without a lexical score keep their place in it.
+    const lexical = new Map(ranked.results.map((entry) => [entry.item.id, entry]));
+    const inScope = new Set(ranked.scopedItems.map((item) => item.id));
+    candidates = items
+      .filter((item) => inScope.has(item.id))
+      .map((item): RankedEvidence => lexical.get(item.id) ?? { rank: 0, score: 0, item, signals: { exact: 0, bm25: 0, graph: 0 } });
+  }
+  if (!candidates.length && !ranked.matched) notes.push({ kind: 'out-of-scope', detail: 'No excerpt in the pinned revisions matched this question.' });
+  const scored = new Map(candidates.map((entry) => [entry.item.id, entry]));
   const reranked = await rank(
-    ranked.results.map(({ item }) => item),
+    candidates.map(({ item }) => item),
     question,
     {
       ranker: options.ranker,
@@ -107,9 +135,10 @@ async function rankPool(
     ...base,
     state: 'available',
     ranker: reranked.ranker,
+    search,
     baseline: rankerName,
     evidence: results.slice(0, limit).map(({ score, item, signals }, index) => ({ ...item, rank: index + 1, score, signals })),
-    coverage: { merges, poolSize: ranked.scoped, matched: ranked.matched, notes },
+    coverage: { merges, poolSize: ranked.scoped, matched: search.mode === 'hybrid' ? candidates.length : ranked.matched, notes },
   };
 }
 
@@ -124,11 +153,13 @@ export async function retrieveRevisionEvidence(
     limit: number;
     ranker?: RankerChoice;
     rerank?: RankOptions;
+    semantic?: SemanticSearch;
   },
 ): Promise<RetrievalResult> {
   const { repository, revision, question, limit } = options;
   const base = { repository, revision, question, limit };
-  const pool = await buildRevisionPool(options);
+  // The pool already holds the semantic matches, so ranking it does not search again.
+  const pool = await buildRevisionPool({ ...options, semantic: semanticFor(options.semantic, options.ranker) });
   if (pool.state === 'unavailable') return { ...base, state: 'unavailable', reason: pool.reason };
-  return rankPool(base, pool.items, [], [], { repository, commits: [revision] }, options);
+  return rankPool(base, pool.items, [], [], { repository, commits: [revision] }, { ranker: options.ranker, rerank: options.rerank }, pool.search);
 }

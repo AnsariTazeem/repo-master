@@ -32,6 +32,8 @@ export interface RankResult {
   matched: number;
   /** Items that passed the hard filters. */
   scoped: number;
+  /** The items that passed the hard filters, whether or not they matched the question. */
+  scopedItems: EvidenceItem[];
   /** True when more items passed the filters than the candidate cap lets the BM25 stage read. */
   capped: boolean;
 }
@@ -182,6 +184,7 @@ export function rankScopedEvidence(
       ranker: rankerName,
       matched: ranked.length,
       scoped: scoped.length,
+      scopedItems: scoped,
       capped,
       results: ranked.slice(0, limit).map((entry, index) => ({
         rank: index + 1,

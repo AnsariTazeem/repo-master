@@ -4,6 +4,8 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { defaultDatabasePath } from '../config/index.ts';
 import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
+import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
+import { type SieUsageStore, createSieUsageStore, sieUsageMigration } from '../sie/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
 
@@ -96,6 +98,8 @@ export const migrations = [
    );
    CREATE INDEX collection_entries_repository ON collection_entries (repository_id);`,
   `ALTER TABLE visitors ADD COLUMN active_at INTEGER;`,
+  sieUsageMigration,
+  embeddingMigration,
 ];
 
 export const defaultMergeLimit = 30;
@@ -167,6 +171,10 @@ export interface Store extends CatalogSource, VisitorCollections {
   visitorCount(): number;
   /** Revision-pinned source graph snapshots. */
   graph: GraphStore;
+  /** Per-day record of calls to the hosted models. */
+  sieUsage: SieUsageStore;
+  /** Vectors of embedded code, kept by content hash. */
+  embeddings: EmbeddingStore;
   close(): void;
   /** Stores the repository as queued and adds one import job unless one is already pending. */
   enqueueImport(request: ImportRequest, now: number): { repositoryId: number; jobId: number; created: boolean };
@@ -209,6 +217,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   seedCatalog(db, seed);
 
   const graph = createGraphStore(db);
+  const embeddings = createEmbeddingStore(db);
   const selectRepositories = db.prepare(
     'SELECT id, owner, name, default_branch, branch, status, failure_reason FROM repositories ORDER BY owner, name',
   );
@@ -267,6 +276,8 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
   return {
     graph,
+    sieUsage: createSieUsageStore(db),
+    embeddings,
     repositories: () => {
       const olderRepositories = new Set(
         db
@@ -518,6 +529,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     removeRepository: (owner, name) =>
       transaction(() => {
         db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(`${owner}/${name}`);
+        embeddings.removeRepository(`${owner}/${name}`);
         db.prepare('DELETE FROM repositories WHERE owner = ? AND name = ?').run(owner, name);
       }),
 
