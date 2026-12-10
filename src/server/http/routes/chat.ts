@@ -11,7 +11,7 @@ import type { RouteContext } from '../context.ts';
 export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, limiter, chatLogs, awaitingIndex }: RouteContext) {
   app.post<{
     Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
-  }>('/api/chat', { preHandler: limiter.guard('chat') }, async (request) => {
+  }>('/api/chat', { preHandler: [limiter.guard('chat'), limiter.guard('chatDaily')] }, async (request) => {
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const { question, merge: mergeNumber, path, ranker = 'auto' } = body;
     const parsed = parseRepositoryName(body.repository);
