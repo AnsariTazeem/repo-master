@@ -82,9 +82,43 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.getByRole('button', { name: 'Open demo repository' }).click();
     const navigation = page.getByRole('complementary', { name: 'Repository navigation' });
     await navigation.getByRole('button', { name: 'apps', exact: true }).waitFor();
-    await page.getByText('The whole repository.').waitFor();
-    ok(await page.getByRole('button', { name: /^apps, folder, \d+ files$/ }).isVisible(), 'the map lists top-level folders');
+    const map = page.locator('.map3d[data-ready="true"]');
+    await map.waitFor();
+    ok(Number(await map.getAttribute('data-nodes')) > 0, 'the 3D map draws the repository');
+    strictEqual(await map.getAttribute('data-highlight'), 'false');
+    // The WebGL buffer is not kept between frames, so the drawn pixels are read from a screenshot.
+    const shot: Buffer = await page.locator('.map3d canvas').screenshot();
+    const colours = await page.evaluate(async (source: string) => {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+      const copy = document.createElement('canvas');
+      copy.width = 64;
+      copy.height = 64;
+      const context = copy.getContext('2d')!;
+      context.drawImage(image, 0, 0, 64, 64);
+      const pixels = context.getImageData(0, 0, 64, 64).data;
+      return new Set(Array.from({ length: pixels.length / 4 }, (_, index) => pixels.slice(index * 4, index * 4 + 3).join())).size;
+    }, `data:image/png;base64,${shot.toString('base64')}`);
+    ok(colours > 8, 'the 3D canvas is not blank');
     await check('repository opened');
+
+    const display = page.getByRole('group', { name: 'Map display' });
+    for (const name of ['Labels', 'Clusters']) {
+      await display.getByRole('button', { name, exact: true }).click();
+      strictEqual(await display.getByRole('button', { name, exact: true }).getAttribute('aria-pressed'), 'false');
+    }
+    await page.locator('.map3d-label').first().waitFor({ state: 'detached' });
+    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    await page.locator('.map3d[data-edges="0"]').waitFor();
+    await check('map toggles off');
+    for (const name of ['Labels', 'Edges', 'Clusters']) await display.getByRole('button', { name, exact: true }).click();
+    ok(Number(await map.getAttribute('data-edges')) > 0, 'edges are drawn again');
+    await page.locator('.map3d-label').first().waitFor();
+
+    await display.getByRole('button', { name: 'List view' }).click();
+    await page.getByRole('button', { name: /^apps, folder, \d+ files$/ }).waitFor();
+    await check('repository list view');
 
     await navigation.getByRole('button', { name: 'apps', exact: true }).click();
     await navigation.getByRole('button', { name: 'meteor', exact: true }).waitFor();
@@ -94,6 +128,8 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.getByRole('button', { name: /^apps, folder/ }).click();
     await page.waitForFunction(() => document.body.innerText.includes('meteor'));
     await check('folder opened in the map');
+    await page.getByRole('button', { name: '3D view' }).click();
+    await map.waitFor();
 
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
     await page.getByPlaceholder('PR number, title or author').fill('40991');
@@ -103,6 +139,33 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await check('merged PRs searched');
 
     await row.click();
+    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+    const banner = page.getByRole('status', { name: 'Pull request summary' });
+    ok((await banner.innerText()).includes('#40991'), 'the banner names the selected PR');
+    await check('merge highlighted in 3D');
+
+    await display.getByRole('button', { name: 'Filter' }).click();
+    const filter = page.getByRole('group', { name: 'Filter the map' });
+    const shown = Number(await map.getAttribute('data-visible-nodes'));
+    await filter.getByRole('button', { name: 'Added', exact: true }).click();
+    strictEqual(await filter.getByRole('button', { name: 'Added', exact: true }).getAttribute('aria-pressed'), 'false');
+    await filter.getByText('1 hidden').waitFor();
+    strictEqual(Number(await map.getAttribute('data-visible-nodes')), shown - 1);
+    await check('3D filter');
+    await filter.getByRole('button', { name: 'Reset' }).click();
+    await filter.getByText('0 hidden').waitFor();
+    strictEqual(Number(await map.getAttribute('data-visible-nodes')), shown);
+    await page.keyboard.press('Escape');
+    await filter.waitFor({ state: 'detached' });
+    strictEqual(new URL(page.url()).searchParams.get('merge'), '40991', 'closing the filter keeps the merge');
+
+    // Wide windows always show the legend; narrow ones put it behind an info button.
+    ok(!(await page.getByRole('button', { name: 'Colour legend' }).isVisible()), 'the legend needs no toggle on a wide window');
+    const legend = await page.getByRole('list', { name: 'Colours' }).innerText();
+    ok(legend.includes('Changed') && legend.includes('Added'), 'the legend lists the colours in view');
+    ok(!legend.includes('Deleted'), 'the legend leaves out colours not in view');
+
+    await display.getByRole('button', { name: 'List view' }).click();
     await page.locator('.graph-file').first().waitFor();
     deepStrictEqual(
       (await page.$$eval('.graph-file', (nodes: any[]) => nodes.map((node) => `${node.dataset.status} ${node.dataset.path}`))).sort(),
@@ -150,19 +213,24 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.getByRole('list', { name: 'Highlighted statuses' }).waitFor();
     await check('legend toggled');
 
-    await page.getByRole('tab', { name: 'Repository', exact: true }).click();
-    await page.getByText('Select a merged PR in the Merged PRs tab').first().waitFor({ state: 'detached' }).catch(() => undefined);
-    await check('repository map with the merge');
-    await page.getByRole('tab', { name: 'Changed files' }).click();
-    await page.locator('.graph-file').first().waitFor();
-    await page.getByRole('list', { name: 'Highlighted statuses' }).waitFor();
-    await check('changed files map and legend');
+    await page.getByRole('button', { name: '3D view' }).click();
+    await page.locator('.map3d[data-ready="true"]').waitFor();
+    await page.locator('.map3d[data-focus="apps/meteor/client/views/room/providers/RoomProvider.tsx"]').waitFor();
+    const card = page.getByRole('region', { name: 'Selected file' });
+    ok((await card.innerText()).includes('RoomProvider.tsx'), 'the node card shows the focused file');
+    await check('node card');
+    await card.getByRole('button', { name: 'Open diff' }).click();
+    strictEqual(await dock.getByRole('tab', { name: 'Diff' }).getAttribute('aria-selected'), 'true');
+    await dock.getByText('RoomProvider.tsx').first().waitFor();
+    await check('node card opened the diff');
 
     await dock.getByRole('tab', { name: 'Overview' }).click();
     await dock.getByText(/Coverage:/).waitFor();
     await check('overview');
     await dock.getByRole('tab', { name: 'Impact' }).click();
     await dock.getByText(/possible effects/).waitFor();
+    await banner.getByText(/changed symbols? ·/).waitFor();
+    ok(/\d+ impacted files?/.test(await banner.innerText()), 'the banner counts impacted files');
     await check('impact');
     await dock.getByRole('tab', { name: 'Diff' }).click();
     await dock.getByRole('button', { name: /useOpenRoom\.ts/ }).click();
@@ -217,7 +285,8 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await check('citation opened');
 
     await page.keyboard.press('Escape');
-    await page.getByText('Select a merged PR in the Merged PRs tab').first().waitFor();
+    await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
+    await banner.waitFor({ state: 'detached' });
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
     await check('back to the repository view');
 
@@ -277,8 +346,21 @@ for (const viewport of [
       await page.getByRole('combobox', { name: 'Repository' }).waitFor();
       await check('repository');
       await page.goto(app.url + repositoryUrl + '&merge=40991');
-      await page.locator('.graph-file').first().waitFor();
+      await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
       await check('merge selected');
+      const legendToggle = page.getByRole('button', { name: 'Colour legend' });
+      const colours = page.getByRole('list', { name: 'Colours' });
+      if (viewport.width < 600) {
+        ok(!(await colours.isVisible()), 'the legend starts hidden on a narrow window');
+        await legendToggle.click();
+        strictEqual(await legendToggle.getAttribute('aria-expanded'), 'true');
+        await colours.waitFor();
+        await check('legend opened');
+        await legendToggle.click();
+        await colours.waitFor({ state: 'hidden' });
+      } else {
+        ok(await colours.isVisible(), 'the legend is shown on a wide window');
+      }
     } finally {
       await context.close();
     }
