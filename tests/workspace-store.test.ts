@@ -128,3 +128,18 @@ test('the address round-trips the repository, merge and path', () => {
   deepStrictEqual(readSelection('?repository=acme/app&merge=0&path=a.ts'), { repository: 'acme/app', merge: undefined, path: undefined });
   strictEqual(sameSelection({ repository: 'a/b' }, { repository: 'a/b', path: 'x' }), true);
 });
+
+test('going back to the repository clears the merge, its file and its report state', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 3, path: 'a.ts' } });
+  store.getState().setReportTab('impact');
+  store.getState().setExplorerQuery('src');
+  store.getState().setImpactSelection({ endpoint: 'GET /a' });
+  store.getState().backToRepository();
+  const state = store.getState();
+  strictEqual(state.repository, 'acme/app');
+  strictEqual(state.merge, undefined);
+  strictEqual(state.path, undefined);
+  strictEqual(state.impactSelection, undefined);
+  strictEqual(state.reportTab, 'overview');
+  strictEqual(state.explorerQuery, '');
+});

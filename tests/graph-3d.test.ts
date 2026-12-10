@@ -217,3 +217,27 @@ test('the frame key changes once the highlighted files are known', async () => {
   ok(before !== after);
   equal(after, highlightKey(7, new Set(['file:b', 'file:a'])));
 });
+
+test('the flat layout holds the same nodes on one plane, with a ring around every cluster', () => {
+  const many = Array.from({ length: 300 }, (_, index): ChangedPath => ({ status: 'M', path: `pkg${index % 7}/dir${index % 11}/file${index}.ts` }));
+  const graph = buildGraph3d({ files: many });
+  for (const node of graph.nodes) {
+    ok(node.flat.every(Number.isFinite), node.id);
+    equal(node.flat[2], 0);
+    ok(Math.hypot(...node.flat) <= graph3dLimits.flatRadius, node.id);
+  }
+  ok(new Set(graph.nodes.map((node) => node.flat.join())).size > graph.nodes.length * 0.95, 'nodes do not stack on one point');
+  graph.clusters.forEach((cluster, index) => {
+    ok(cluster.ring.radius > 0);
+    for (const node of graph.nodes.filter((candidate) => candidate.cluster === index)) {
+      ok(Math.hypot(node.flat[0] - cluster.ring.center[0], node.flat[1] - cluster.ring.center[1]) <= cluster.ring.radius, node.id);
+    }
+  });
+});
+
+test('a repository of over a thousand files fills the graph up to its node limit', () => {
+  const many = Array.from({ length: 1200 }, (_, index) => `p${index % 9}/d${index % 31}/f${index}.ts`);
+  const graph = buildGraph3d({ files: [], repositoryFiles: many });
+  ok(graph.nodes.length > 900 && graph.nodes.length <= graph3dLimits.nodes);
+  ok(graph.nodes.every((node) => node.position.every(Number.isFinite) && node.flat.every(Number.isFinite)));
+});

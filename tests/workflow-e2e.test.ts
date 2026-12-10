@@ -16,6 +16,33 @@ const repositoryUrl = '/?repository=RocketChat%2FRocket.Chat';
 const hash = /\b[0-9a-f]{8,40}\b/;
 const placeholders = /lorem|undefined|\bnull\b|NaN|\[object|TODO|placeholder/i;
 
+/** Moves over the map until a node is under the cursor; returns that point. */
+async function findNode(page: any) {
+  const box = await page.locator('.map3d canvas').boundingBox();
+  for (let y = box.y + 30; y < box.y + box.height - 10; y += 12) {
+    for (let x = box.x + 20; x < box.x + box.width - 10; x += 12) {
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(25);
+      if (await page.locator('.map3d-hover:not([hidden])').count()) return { x, y };
+    }
+  }
+  throw new Error('no node found under the cursor');
+}
+
+const frameCount = (page: any): Promise<number> => page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => Number(canvas.dataset.frames ?? 0));
+
+/** Waits until the map stops drawing, so the camera and the nodes are at rest. */
+async function settle(page: any) {
+  let last = await frameCount(page);
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    await page.waitForTimeout(700);
+    const now = await frameCount(page);
+    if (now === last) return;
+    last = now;
+  }
+  throw new Error('the map kept drawing');
+}
+
 let app: WorkflowApp;
 let removeClient: () => void;
 let browser: any;
@@ -116,19 +143,77 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     ok(Number(await map.getAttribute('data-edges')) > 0, 'edges are drawn again');
     await page.locator('.map3d-label').first().waitFor();
 
-    await display.getByRole('button', { name: 'List view' }).click();
-    await page.getByRole('button', { name: /^apps, folder, \d+ files$/ }).waitFor();
-    await check('repository list view');
+    // The scene draws only on demand: once it settles, no further frames are drawn.
+    await settle(page);
+    const idleStart = await frameCount(page);
+    await page.waitForTimeout(1200);
+    strictEqual(await frameCount(page), idleStart, 'an idle map draws no frames');
 
-    await navigation.getByRole('button', { name: 'apps', exact: true }).click();
-    await navigation.getByRole('button', { name: 'meteor', exact: true }).waitFor();
-    strictEqual(await navigation.getByRole('button', { name: 'apps', exact: true }).getAttribute('aria-expanded'), 'true');
-    await check('folder expanded');
+    // Orbit with and without edges; the frame rates are printed for the record.
+    ok(Number(await map.getAttribute('data-edges')) > 0);
+    const canvasBox = await page.locator('.map3d canvas').boundingBox();
+    const orbitRate = async () => {
+      const startFrames = await frameCount(page);
+      const started = performance.now();
+      await page.mouse.move(canvasBox.x + 300, canvasBox.y + 300);
+      await page.mouse.down();
+      for (let step = 0; step < 20; step += 1) {
+        await page.mouse.move(canvasBox.x + 300 + step * 6, canvasBox.y + 300 + Math.sin(step / 8) * 40);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      }
+      await page.mouse.up();
+      const rate = ((await frameCount(page)) - startFrames) / ((performance.now() - started) / 1000);
+      await settle(page);
+      return rate;
+    };
+    const withEdges = await orbitRate();
+    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    await page.locator('.map3d[data-edges="0"]').waitFor();
+    const withoutEdges = await orbitRate();
+    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    console.log(`orbit frame rate: ${withEdges.toFixed(1)} fps with edges, ${withoutEdges.toFixed(1)} fps without`);
+    // The rate depends on the machine's graphics, so the check only asks that orbiting with edges keeps drawing.
+    ok(withEdges > 0 && withoutEdges > 0, 'the map draws while orbiting');
+    await settle(page);
 
-    await page.getByRole('button', { name: /^apps, folder/ }).click();
-    await page.waitForFunction(() => document.body.innerText.includes('meteor'));
-    await check('folder opened in the map');
-    await page.getByRole('button', { name: '3D view' }).click();
+    // The hover label belongs to the node under the cursor: it sits beside the node and names it.
+    const at = await findNode(page);
+    const hover = page.locator('.map3d-hover');
+    const nodePath = (await hover.getAttribute('data-node'))!;
+    const name = await page.locator('.map3d-hover-name').innerText();
+    strictEqual(name, nodePath.slice(nodePath.lastIndexOf('/') + 1));
+    const nodeAt = { x: Number(await hover.getAttribute('data-node-x')), y: Number(await hover.getAttribute('data-node-y')) };
+    ok(Math.hypot(nodeAt.x - at.x, nodeAt.y - at.y) < 14, 'the hovered node is under the cursor');
+    const labelBox = await page.locator('.map3d-hover-name').boundingBox();
+    const nearestX = Math.max(labelBox.x, Math.min(nodeAt.x, labelBox.x + labelBox.width));
+    const nearestY = Math.max(labelBox.y, Math.min(nodeAt.y, labelBox.y + labelBox.height));
+    ok(Math.hypot(nearestX - nodeAt.x, nearestY - nodeAt.y) < 60, 'the label sits next to its node');
+    ok((await page.locator('.map3d-node-label').count()) === 0, 'other labels are hidden while hovering');
+    strictEqual(await page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => canvas.style.cursor), 'pointer');
+    await page.mouse.move(canvasBox.x + 2, canvasBox.y + 2);
+    await page.locator('.map3d-hover[hidden]').waitFor({ state: 'attached' });
+    strictEqual(await page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => canvas.style.cursor), '');
+
+    // Clicking selects the hovered node; 2D and 3D show the same graph and keep the selection.
+    const again = await findNode(page);
+    const clicked = (await hover.getAttribute('data-node'))!;
+    await page.mouse.click(again.x, again.y);
+    await page.locator(`.map3d[data-focus="${clicked}"]`).waitFor();
+    await page.getByRole('region', { name: 'Selected file' }).getByText(clicked).waitFor();
+    const dimension = page.getByRole('group', { name: 'Map dimension' });
+    const nodes = await map.getAttribute('data-nodes');
+    await dimension.getByRole('button', { name: '2D' }).click();
+    await page.locator('.map3d[data-mode="2d"]').waitFor();
+    strictEqual(await map.getAttribute('data-nodes'), nodes, 'the 2D map has the same nodes');
+    strictEqual(await map.getAttribute('data-focus'), clicked, 'the selection survives the switch to 2D');
+    await check('repository 2D');
+    await dimension.getByRole('button', { name: '3D' }).click();
+    await page.locator('.map3d[data-mode="3d"]').waitFor();
+    strictEqual(await map.getAttribute('data-focus'), clicked, 'the selection survives the switch to 3D');
+    await check('repository 3D again');
+    ok((await page.getByRole('region', { name: 'Report dock' }).count()) === 0, 'the repository view has no dock');
+    await page.getByRole('button', { name: 'Close file details' }).click();
+    await page.locator('.map3d[data-focus=""]').waitFor();
     await map.waitFor();
 
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
@@ -165,23 +250,9 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     ok(legend.includes('Changed') && legend.includes('Added'), 'the legend lists the colours in view');
     ok(!legend.includes('Deleted'), 'the legend leaves out colours not in view');
 
-    await display.getByRole('button', { name: 'List view' }).click();
-    await page.locator('.graph-file').first().waitFor();
-    deepStrictEqual(
-      (await page.$$eval('.graph-file', (nodes: any[]) => nodes.map((node) => `${node.dataset.status} ${node.dataset.path}`))).sort(),
-      ['A .changeset/short-mice-cover.md', 'M apps/meteor/client/views/room/hooks/useOpenRoom.ts', 'M apps/meteor/client/views/room/providers/RoomProvider.tsx'],
-    );
     const dock = page.getByRole('region', { name: 'Report dock' });
     await dock.waitFor();
-    await page.locator('.graph-canvas[data-camera="framed"]').waitFor();
-    const framed = await page.locator('.graph-canvas').evaluate((canvas: HTMLElement) => {
-      const box = canvas.getBoundingClientRect();
-      return [...canvas.querySelectorAll('.graph-file')].every((node) => {
-        const at = node.getBoundingClientRect();
-        return at.bottom > box.top && at.top < box.bottom;
-      });
-    });
-    ok(framed, 'the camera keeps every changed file in view');
+    strictEqual(await page.locator('.map3d').getAttribute('data-highlight'), 'true');
     await check('merge selected');
 
     await navigation.getByRole('tab', { name: 'Explorer' }).click();
@@ -189,33 +260,9 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).click();
     strictEqual(await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).getAttribute('aria-pressed'), 'true');
     ok(await files.isVisible());
-    strictEqual(await page.locator('.graph-file.is-selected').getAttribute('data-path'), 'apps/meteor/client/views/room/providers/RoomProvider.tsx');
+    await page.locator('.map3d[data-focus="apps/meteor/client/views/room/providers/RoomProvider.tsx"]').waitFor();
     await check('file focused');
 
-    const dimension = page.getByRole('group', { name: 'Map dimension' });
-    await dimension.getByRole('button', { name: '3D' }).click();
-    await page.locator('.graph-canvas.graph-3d').waitFor();
-    await check('3D map');
-    await dimension.getByRole('button', { name: '2D' }).click();
-    await page.locator('.graph-canvas.graph-2d').waitFor();
-    await check('2D map');
-
-    await page.getByRole('button', { name: 'Filters' }).click();
-    await page.getByRole('checkbox', { name: /^Added/ }).uncheck();
-    await page.locator('.graph-file[data-status="A"]').waitFor({ state: 'detached' });
-    await check('filters open');
-    await page.getByRole('checkbox', { name: /^Added/ }).check();
-    await page.locator('.graph-file[data-status="A"]').waitFor();
-    await page.getByRole('button', { name: 'Filters' }).click();
-    await page.getByRole('button', { name: 'Legend' }).click();
-    await page.getByRole('list', { name: 'Highlighted statuses' }).waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'Legend' }).click();
-    await page.getByRole('list', { name: 'Highlighted statuses' }).waitFor();
-    await check('legend toggled');
-
-    await page.getByRole('button', { name: '3D view' }).click();
-    await page.locator('.map3d[data-ready="true"]').waitFor();
-    await page.locator('.map3d[data-focus="apps/meteor/client/views/room/providers/RoomProvider.tsx"]').waitFor();
     const card = page.getByRole('region', { name: 'Selected file' });
     ok((await card.innerText()).includes('RoomProvider.tsx'), 'the node card shows the focused file');
     await check('node card');
@@ -223,6 +270,28 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     strictEqual(await dock.getByRole('tab', { name: 'Diff' }).getAttribute('aria-selected'), 'true');
     await dock.getByText('RoomProvider.tsx').first().waitFor();
     await check('node card opened the diff');
+
+    // Leaving the PR: the explorer and the map return to the default branch head.
+    await navigation.getByRole('heading', { name: /^PR #40991 landed revision @ [0-9a-f]{7}$/ }).waitFor();
+    await page.getByRole('button', { name: 'Back to repository' }).first().click();
+    await navigation.getByRole('heading', { name: /^develop @ [0-9a-f]{7}$/ }).waitFor();
+    await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
+    strictEqual(new URL(page.url()).searchParams.get('merge'), null);
+    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
+    strictEqual(await page.getByRole('button', { name: 'Back to repository' }).count(), 0);
+    strictEqual(await map.getAttribute('data-nodes'), nodes, 'the map shows the whole repository again');
+    await check('back to the repository');
+    await page.getByRole('tab', { name: 'Merged PRs' }).click();
+    await page.getByRole('button', { name: /#40991/ }).click();
+    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+    await page.getByRole('region', { name: 'Report dock' }).waitFor();
+    await navigation.getByRole('tab', { name: 'Explorer' }).click();
+    await navigation.getByRole('button', { name: 'Back to repository' }).click();
+    await page.locator('.map3d[data-highlight="false"]').waitFor();
+    await page.getByRole('tab', { name: 'Merged PRs' }).click();
+    await page.getByRole('button', { name: /#40991/ }).click();
+    await page.locator('.map3d[data-highlight="true"]').waitFor();
+    await page.getByRole('region', { name: 'Report dock' }).waitFor();
 
     await dock.getByRole('tab', { name: 'Overview' }).click();
     await dock.getByText(/Coverage:/).waitFor();
@@ -361,6 +430,12 @@ for (const viewport of [
       } else {
         ok(await colours.isVisible(), 'the legend is shown on a wide window');
       }
+      await page.keyboard.press('Escape');
+      await page.locator('.map3d[data-highlight="false"]').waitFor();
+      strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
+      await page.getByRole('group', { name: 'Map dimension' }).getByRole('button', { name: '2D' }).click();
+      await page.locator('.map3d[data-mode="2d"]').waitFor();
+      await check('repository 2D');
     } finally {
       await context.close();
     }

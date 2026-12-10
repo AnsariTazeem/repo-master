@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
-import { File, Folder } from 'lucide-react';
+import { ArrowLeft, File, Folder } from 'lucide-react';
 import { type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { scrollRowIntoView } from '../file-graph.ts';
 import { buildExplorerRows, filterExplorerRows } from '../workspace-panels.ts';
@@ -9,6 +9,15 @@ import { explorerHeading } from '../explorer-source.ts';
 import { FullTree } from './full-tree.tsx';
 import { Skeleton } from './states.tsx';
 import { useWorkspace, workspaceStore } from '../store.ts';
+
+/** Leaves the selected merged PR and returns to the whole-repository view. */
+export function BackToRepository({ className = 'back-to-repository' }: { className?: string }) {
+  return (
+    <button type="button" className={className} aria-keyshortcuts="Escape" onClick={() => workspaceStore().getState().backToRepository()}>
+      <ArrowLeft size={14} aria-hidden="true" /> Back to repository
+    </button>
+  );
+}
 
 export function Explorer({
   repository,
@@ -77,10 +86,13 @@ export function Explorer({
   if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
 
   const rows = filterExplorerRows(buildExplorerRows(repository.name, files), query);
-  const heading = explorerHeading({ merge: merge.number, branch: repository.defaultBranch });
+  const heading = explorerHeading({ merge: merge.number, branch: repository.defaultBranch, landed: merge.landed });
   const modes = (
     <>
-    <h3 className="explorer-heading">{heading}</h3>
+    <div className="explorer-head">
+      <h3 className="explorer-heading">{heading}</h3>
+      <BackToRepository />
+    </div>
     <div className="explorer-mode" role="group" aria-label="Files shown">
       <button type="button" aria-pressed={mode === 'changed'} onClick={() => setMode('changed')}>Changed files</button>
       <button type="button" aria-pressed={mode === 'all'} onClick={() => setMode('all')}>All files</button>

@@ -30,10 +30,10 @@ export function usePaneShortcuts() {
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
-      const { toggleLeft, toggleRight, selectMerge } = workspaceStore().getState();
+      const { toggleLeft, toggleRight, backToRepository } = workspaceStore().getState();
       if (event.key === '[') toggleLeft();
       else if (event.key === ']') toggleRight();
-      else if (event.key === 'Escape') selectMerge(undefined);
+      else if (event.key === 'Escape') backToRepository();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

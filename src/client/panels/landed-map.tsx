@@ -4,7 +4,6 @@ import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { readTree, type ImpactReport, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { collectRepositoryFiles } from '../repository-graph.ts';
-import { FileGraphView } from './diff.tsx';
 import { Map3dView } from './map-3d.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
 import { RepositoryMap } from './repository-map.tsx';
@@ -79,25 +78,15 @@ export function LandedMap({
         onAskInChat={onAskInChat}
         onClear={onClear}
         fallback={
-          <>
-            {files.length > 0 && (
-              <FileGraphView
-                repository={repository}
-                files={[...files]}
-                selectedPath={selectedPath}
-                onSelectPath={impactReport ? onSelectPath : open}
-              />
-            )}
-            <RepositoryMap
-              repository={repository}
-              revision={revision}
-              files={files}
-              directory={directory}
-              onOpenDirectory={workspaceStore().getState().setMapDirectory}
-              selectedPath={selectedPath}
-              onSelectPath={onSelectPath}
-            />
-          </>
+          <RepositoryMap
+            repository={repository}
+            revision={revision}
+            files={files}
+            directory={directory}
+            onOpenDirectory={workspaceStore().getState().setMapDirectory}
+            selectedPath={selectedPath}
+            onSelectPath={onSelectPath}
+          />
         }
       />
     );

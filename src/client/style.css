@@ -1890,6 +1890,29 @@ textarea:disabled {
   }
 }
 
+.explorer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  margin: 0 0 0.5rem;
+}
+
+.explorer-head .explorer-heading {
+  margin: 0;
+}
+
+.back-to-repository,
+.map3d-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
 .explorer-heading {
   margin: 0 0 0.5rem;
   font-size: 0.8125rem;
@@ -2283,6 +2306,8 @@ textarea:disabled {
 }
 
 .map3d-controls > button,
+.map3d-dimension button,
+.map3d-back,
 .map3d-filter button,
 .map3d-card button,
 .map3d-legend-toggle,
@@ -2298,6 +2323,7 @@ textarea:disabled {
 }
 
 .map3d-controls button[aria-pressed='true'],
+.map3d-dimension button[aria-pressed='true'],
 .map3d-filter button[aria-pressed='true'] {
   border-color: var(--border-strong);
   background: var(--muted);
@@ -2309,6 +2335,8 @@ textarea:disabled {
 }
 
 .map3d-controls button:hover,
+.map3d-dimension button:hover,
+.map3d-back:hover,
 .map3d-filter button:hover,
 .map3d-card button:hover,
 .map3d-legend-toggle:hover,
@@ -2318,6 +2346,8 @@ textarea:disabled {
 }
 
 .map3d-controls button:focus-visible,
+.map3d-dimension button:focus-visible,
+.map3d-back:focus-visible,
 .map3d-filter button:focus-visible,
 .map3d-card button:focus-visible,
 .map3d-legend-toggle:focus-visible,
@@ -2571,6 +2601,58 @@ textarea:disabled {
     bottom: 2.5rem;
     display: grid;
   }
+}
+
+.map3d-dimension {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+/* The hovered node's own label, joined to the node by a leader line. */
+.map3d-hover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.map3d-hover-leader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.map3d-hover-leader line {
+  stroke: #f8fafc;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.map3d-hover-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid #f8fafc;
+  border-radius: 0.25rem;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Labels of nearby files are quieter than the hover label and have no leader line. */
+.map3d-node-label.is-near {
+  opacity: 0.6;
+  font-size: 0.6875rem;
+}
+
+.map3d-node-label.is-selected {
+  border-color: var(--border-strong);
 }
 
 .map3d-node-label {

@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Box, Filter, Info, List, X } from 'lucide-react';
+import { Filter, Info, X } from 'lucide-react';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { readFilePatch, type ImpactReport, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad } from '../hooks.ts';
@@ -25,6 +25,8 @@ import { useWorkspace } from '../store.ts';
 import { shortHead } from '../explorer-source.ts';
 import { prefersReducedMotion, webglAvailable } from '../webgl.ts';
 import { Skeleton } from './states.tsx';
+import type { MapMode } from './map-3d-canvas.tsx';
+import { BackToRepository } from './navigation.tsx';
 
 const Map3dCanvas = lazy(() => import('./map-3d-canvas.tsx'));
 
@@ -90,7 +92,7 @@ export function Map3dView({
   onClear: () => void;
   fallback: ReactNode;
 }) {
-  const [listView, setListView] = useState(false);
+  const [mode, setMode] = useState<MapMode>('3d');
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [hiddenStatuses, setHiddenStatuses] = useState<ReadonlySet<NodeStatus>>(new Set());
@@ -108,6 +110,9 @@ export function Map3dView({
   useEffect(() => {
     if (mapFocus) setPicked({ path: mapFocus.path, base: selectedPath });
   }, [mapFocus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A node picked on the map belongs to the view it was picked in, so choosing or leaving a PR drops it.
+  useEffect(() => setPicked(undefined), [merge?.number]);
 
   useEffect(() => {
     if (!filterOpen && !legendOpen) return;
@@ -139,7 +144,7 @@ export function Map3dView({
   const selected = activePath ? graph.nodes.find((node) => node.id === fileId(activePath)) : undefined;
   const landed = selected ? files.find((file) => file.path === selected.path) : undefined;
   const patch = useLoad(
-    merge && landed && supported && !listView ? (signal) => readFilePatch(repository, merge.number, landed.path, signal) : undefined,
+    merge && landed && supported ? (signal) => readFilePatch(repository, merge.number, landed.path, signal) : undefined,
     `map3d-patch:${repository.id}:${merge?.number}:${landed?.path}`,
   );
   const counts = patch?.state === 'ready' && patch.value.state === 'available' ? patchLineCounts(patch.value.hunks) : undefined;
@@ -148,18 +153,7 @@ export function Map3dView({
     [selected, counts?.added, counts?.removed],
   );
 
-  if (!supported || listView) {
-    return (
-      <div className="map3d-list">
-        {supported && (
-          <button type="button" className="map3d-switch" onClick={() => setListView(false)}>
-            <Box size={14} aria-hidden="true" /> 3D view
-          </button>
-        )}
-        {fallback}
-      </div>
-    );
-  }
+  if (!supported) return <div className="map3d-list">{fallback}</div>;
 
   const flip = <T,>(set: ReadonlySet<T>, value: T) => {
     const next = new Set(set);
@@ -187,6 +181,7 @@ export function Map3dView({
     <div
       className="map3d"
       data-ready={ready}
+      data-mode={mode}
       data-nodes={graph.nodes.length}
       data-visible-nodes={visible.size}
       data-edges={showEdges ? edges.length : 0}
@@ -207,6 +202,7 @@ export function Map3dView({
               showLabels={showLabels}
               showEdges={showEdges}
               showClusters={showClusters}
+              mode={mode}
               reducedMotion={prefersReducedMotion()}
               onSelect={choose}
               onReady={() => setReady(true)}
@@ -221,6 +217,7 @@ export function Map3dView({
             <span className="map3d-banner-title">
               <strong>#{merge.number}</strong> {merge.title}
             </span>
+            <BackToRepository className="map3d-back" />
             <span className="map3d-banner-meta">
               {[merge.author, merge.mergedAt && dateFormat.format(new Date(merge.mergedAt))].filter(Boolean).join(' · ')}
             </span>
@@ -243,9 +240,13 @@ export function Map3dView({
           <button type="button" aria-expanded={filterOpen} aria-controls="map3d-filter" onClick={() => setFilterOpen(!filterOpen)}>
             <Filter size={14} aria-hidden="true" /> Filter{hiddenCount > 0 && <span className="map3d-count">{hiddenCount} hidden</span>}
           </button>
-          <button type="button" className="map3d-switch" onClick={() => setListView(true)}>
-            <List size={14} aria-hidden="true" /> List view
-          </button>
+          <div className="map3d-dimension" role="group" aria-label="Map dimension">
+            {(['2d', '3d'] as const).map((value) => (
+              <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
+                {value === '2d' ? '2D' : '3D'}
+              </button>
+            ))}
+          </div>
           {filterOpen && (
             <div className="map3d-filter" id="map3d-filter" role="group" aria-label="Filter the map">
               <fieldset>
