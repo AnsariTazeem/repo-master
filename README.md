@@ -71,6 +71,9 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
 | `SIE_EMBED_MODEL` | `BAAI/bge-m3` | Model used to embed code and questions. |
+| `SIE_OVERVIEW_MODEL` | `Qwen/Qwen3.8-27B-FP8` | Model that writes merged pull request summaries on the Overview tab. Each summary is cached per merge revision; without SIE or at a limit the computed overview is shown. |
+| `SIE_DAILY_INPUT_TOKENS` | `2000000` | Site-wide input tokens generation may use per UTC day. |
+| `SIE_DAILY_OUTPUT_TOKENS` | `200000` | Site-wide output tokens generation may use per UTC day. At either limit the page shows "Daily AI limit reached; showing source evidence" until 00:00 UTC. `/api/health` reports tokens and credits used and what is left. |
 | `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking and embedding. |
 | `REPO_MASTER_EMBED_CHUNK_CAP` | `2000` | Most embedded symbols and chunks kept per revision of a repository. |
 | `REPO_MASTER_EMBED_BATCH` | `16` | Texts sent to SIE in one embedding call (at most 128). |

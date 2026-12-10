@@ -13,6 +13,14 @@ import type { ChatAnswer, Citation } from '../server/chat/answer.ts';
 export type { ChatAnswer, Citation };
 export type { OverviewReport, OverviewResult, OverviewSymbol };
 export type { IndexingState };
+
+import type { PullRequestSummary } from '../server/summary/schema.ts';
+export type { PullRequestSummary };
+
+/** The written summary of a merge, or the reason the computed overview stands alone. */
+export type SummaryResult =
+  | { state: 'ready'; summary: PullRequestSummary; model: string; generatedAt: string; cached: boolean }
+  | { state: 'fallback'; reason: 'unavailable' | 'visitor-cap' | 'daily-budget'; message: string };
 export type { TreeEntry, TreeLevel };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
 
@@ -75,6 +83,15 @@ export const readInventory = (repository: RepositorySummary, merge: number, sign
 
 export const readOverview = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
   getJson<OverviewResult | IndexingState>(`${repositoryPath(repository)}/merges/${merge}/overview`, signal);
+
+export const readSummary = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
+  getJson<SummaryResult>(`${repositoryPath(repository)}/merges/${merge}/overview/summary`, signal);
+
+export async function regenerateSummary(repository: RepositorySummary, merge: number, signal: AbortSignal): Promise<SummaryResult> {
+  const response = await fetch(`${repositoryPath(repository)}/merges/${merge}/overview/summary`, { method: 'POST', signal });
+  if (!response.ok) throw new Error(`Request failed with ${response.status}`);
+  return response.json() as Promise<SummaryResult>;
+}
 
 export async function addRepository(url: string, branch: string): Promise<RepositorySummary> {
   const response = await fetch('/api/repositories', {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   type IndexingState,
+  type RepositorySummary,
   type OverviewReport,
   type OverviewResult,
 } from '../api.ts';
@@ -9,13 +10,16 @@ import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-v
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
 import { Skeleton } from './states.tsx';
+import { OverviewSummary } from './overview-summary.tsx';
 
 function OverviewGroups({
   report,
+  repository,
   onOpenDiff,
   onSelectPath,
 }: {
   report: OverviewReport;
+  repository?: RepositorySummary;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
@@ -26,6 +30,7 @@ function OverviewGroups({
 
   return (
     <div className="overview">
+      {repository && <OverviewSummary repository={repository} merge={report.merge} onSelectPath={onSelectPath} />}
       <p className="overview-scope">
         <code>{report.scope}</code> ·{' '}
         <button type="button" className="count-link" onClick={onOpenDiff}>
@@ -95,10 +100,12 @@ function OverviewGroups({
 
 export function OverviewPanel({
   overview,
+  repository,
   onOpenDiff,
   onSelectPath,
 }: {
   overview?: Loadable<OverviewResult | IndexingState>;
+  repository?: RepositorySummary;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
@@ -122,5 +129,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} repository={repository} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }
