@@ -100,9 +100,10 @@ function Workspace() {
       : undefined;
 
   const showDock = !!selection.merge && !dockClosed;
+  const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
     repository && !selection.merge ? (signal) => readHeadRevision(repository, signal) : undefined,
-    `head:${repository?.id}:${repository?.status}`,
+    `head:${repository?.id}:${repository?.status}:${headAttempt}`,
   );
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
@@ -164,6 +165,7 @@ function Workspace() {
                     merge={merge}
                     inventory={inventory}
                     head={head}
+                    onRetry={() => setHeadAttempt((value) => value + 1)}
                     selectedPath={selectedPath}
                     onSelectPath={actions.openFile}
                   />

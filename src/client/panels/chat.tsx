@@ -188,9 +188,11 @@ export function ChatPanel({
                     })}
                   </p>
                 ))}
-                <p className={`ranker-note ranker-${rankerNote(turn.result.value.ranker).kind}`}>
-                  {rankerNote(turn.result.value.ranker).text}
-                </p>
+                {turn.result.value.citations.length > 0 && (
+                  <p className={`ranker-note ranker-${rankerNote(turn.result.value.ranker).kind}`}>
+                    {rankerNote(turn.result.value.ranker).text}
+                  </p>
+                )}
                 {turn.result.value.unverified.length > 0 && (
                   <ul className="chat-unverified" aria-label="Not verified">
                     {turn.result.value.unverified.map((note) => (

@@ -1,14 +1,17 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   readFilePatch,
+  type PatchHunk,
   type PatchLine,
   type MergeInventory,
   type MergeRecord,
   type RepositorySummary,
 } from '../api.ts';
 import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth, isSelectKey, scrollRowIntoView } from '../file-graph.ts';
+import { frameOffsets } from '../map-camera.ts';
+import { stepHunk } from '../hunk-steps.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
-import { statusLabels } from '../format.ts';
+import { shortRevision, statusLabels } from '../format.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { Skeleton } from './states.tsx';
 
@@ -17,11 +20,11 @@ export function Comparison({ merge }: { merge: MergeRecord }) {
     <dl className="comparison" aria-label="Pinned comparison">
       <dt>Before</dt>
       <dd>
-        <code>{merge.before}</code>
+        <code title="Revision before the merge">{shortRevision(merge.before)}</code>
       </dd>
       <dt>Landed</dt>
       <dd>
-        <code>{merge.landed}</code>
+        <code title="Revision after the merge">{shortRevision(merge.landed)}</code>
       </dd>
     </dl>
   );
@@ -149,8 +152,49 @@ export function FileHunks({
   } else if (!patch.value.hunks.length) {
     body = <p role="status">No line changes are recorded for this file, for example a mode change.</p>;
   } else {
-    body = patch.value.hunks.map((hunk) => (
-      <table className="hunk" key={`${hunk.oldStart}:${hunk.newStart}`}>
+    body = <HunkList key={`${repository.id}:${merge.number}:${path}`} hunks={patch.value.hunks} />;
+  }
+
+  return (
+    <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
+      <h2 id="hunks-heading">
+        Patch{status && <span className={`status status-${status}`}> {statusLabels[status]}</span>}{' '}
+        <code>{path}</code>
+      </h2>
+      {body}
+    </section>
+  );
+}
+
+function HunkList({ hunks }: { hunks: readonly PatchHunk[] }) {
+  const [active, setActive] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const step = (delta: -1 | 1) => {
+    const next = stepHunk(active, delta, hunks.length);
+    setActive(next);
+    list.current?.querySelector(`[data-hunk="${next}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  };
+  return (
+    <>
+      <div className="hunk-steps" role="group" aria-label="Step through hunks">
+        <button type="button" onClick={() => step(-1)} disabled={active === 0}>
+          Previous hunk
+        </button>
+        <span role="status">
+          Hunk {active + 1} of {hunks.length}
+        </span>
+        <button type="button" onClick={() => step(1)} disabled={active >= hunks.length - 1}>
+          Next hunk
+        </button>
+      </div>
+      <div ref={list}>
+        {hunks.map((hunk, index) => (
+        <table
+          className={`hunk${index === active ? ' is-active' : ''}`}
+          key={`${hunk.oldStart}:${hunk.newStart}`}
+          data-hunk={index}
+          aria-current={index === active ? 'true' : undefined}
+        >
         <caption>
           <code>
             @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
@@ -158,8 +202,8 @@ export function FileHunks({
           {hunk.section}
         </caption>
         <tbody>
-          {hunk.lines.map((line: PatchLine, index) => (
-            <tr key={index} className={`line line-${line.kind}`}>
+          {hunk.lines.map((line: PatchLine, lineIndex) => (
+            <tr key={lineIndex} className={`line line-${line.kind}`}>
               <td className="line-number" aria-label="Old line">
                 {line.oldLine}
               </td>
@@ -176,17 +220,9 @@ export function FileHunks({
           ))}
         </tbody>
       </table>
-    ));
-  }
-
-  return (
-    <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
-      <h2 id="hunks-heading">
-        Patch{status && <span className={`status status-${status}`}> {statusLabels[status]}</span>}{' '}
-        <code>{path}</code>
-      </h2>
-      {body}
-    </section>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -210,7 +246,13 @@ export function FileGraphView({
   selectedPath?: string;
   onSelectPath: (path: string) => void;
 }) {
-  const graph = buildFileGraph(repository.name, files);
+  const [dimension, setDimension] = useState<'2d' | '3d'>('2d');
+  const [hidden, setHidden] = useState<ReadonlySet<ChangedPath['status']>>(new Set());
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(true);
+  const [framed, setFramed] = useState(false);
+  const allStatuses = buildFileGraph(repository.name, files).counts;
+  const graph = buildFileGraph(repository.name, files.filter((file) => !hidden.has(file.status)));
   const canvas = useRef<HTMLDivElement>(null);
   useEffect(() => {
     scrollRowIntoView(canvas.current?.querySelectorAll<SVGGElement>('.graph-file') ?? [], selectedPath);
@@ -223,6 +265,22 @@ export function FileGraphView({
   const height = graph.rows * rowHeight + 2 * padding;
   const directories = graph.nodes.filter((node) => node.kind === 'directory').length;
   const folders = `${formatCount(directories)} ${directories === 1 ? 'folder' : 'folders'}`;
+  // Frame the highlighted files: centre them in the visible area whenever the set of files changes.
+  const framing = graph.nodes
+    .filter((node) => node.kind === 'file')
+    .map((node) => `${node.path}`)
+    .join('\n');
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const points = graph.nodes
+      .filter((node) => node.kind === 'file')
+      .map((node) => ({ x: fileGraphNodeX(node.column), y: padding + (node.row + 0.5) * rowHeight }));
+    const offsets = frameOffsets(points, { width, height }, { width: element.clientWidth, height: element.clientHeight });
+    element.scrollLeft = offsets.left;
+    element.scrollTop = offsets.top;
+    setFramed(points.length > 0);
+  }, [framing, dimension]);
   const preview = graph.shownFiles < graph.totalFiles;
   const summary = preview
     ? `Showing ${formatCount(graph.shownFiles)} of ${formatCount(graph.totalFiles)} landed files, grouped into ${folders}`
@@ -230,19 +288,57 @@ export function FileGraphView({
 
   return (
     <figure className="file-graph">
-      <ul className="graph-legend" aria-label="Highlighted statuses">
-        {(Object.keys(statusLabels) as ChangedPath['status'][])
-          .filter((status) => graph.counts[status])
-          .map((status) => (
-            <li key={status} className={`status-${status}`}>
-              <span className="legend-mark" aria-hidden="true">
-                {status}
-              </span>
-              {statusLabels[status]} {graph.counts[status]}
-            </li>
+      <div className="graph-toolbar">
+        <div role="group" aria-label="Map dimension">
+          {(['2d', '3d'] as const).map((value) => (
+            <button key={value} type="button" aria-pressed={dimension === value} onClick={() => setDimension(value)}>
+              {value === '2d' ? '2D' : '3D'}
+            </button>
           ))}
-      </ul>
-      <div className="graph-canvas" ref={canvas}>
+        </div>
+        <button type="button" aria-expanded={filtersOpen} aria-controls="graph-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+          Filters{hidden.size ? ` (${hidden.size} hidden)` : ''}
+        </button>
+        <button type="button" aria-expanded={legendOpen} aria-controls="graph-legend" onClick={() => setLegendOpen(!legendOpen)}>
+          Legend
+        </button>
+      </div>
+      {filtersOpen && (
+        <fieldset className="graph-filters" id="graph-filters">
+          <legend>Show statuses</legend>
+          {(Object.keys(statusLabels) as ChangedPath['status'][])
+            .filter((status) => allStatuses[status])
+            .map((status) => (
+              <label key={status}>
+                <input
+                  type="checkbox"
+                  checked={!hidden.has(status)}
+                  onChange={() => {
+                    const next = new Set(hidden);
+                    if (!next.delete(status)) next.add(status);
+                    setHidden(next);
+                  }}
+                />
+                {statusLabels[status]} {allStatuses[status]}
+              </label>
+            ))}
+        </fieldset>
+      )}
+      {legendOpen && (
+        <ul className="graph-legend" id="graph-legend" aria-label="Highlighted statuses">
+          {(Object.keys(statusLabels) as ChangedPath['status'][])
+            .filter((status) => allStatuses[status])
+            .map((status) => (
+              <li key={status} className={`status-${status}`}>
+                <span className="legend-mark" aria-hidden="true">
+                  {status}
+                </span>
+                {statusLabels[status]} {allStatuses[status]}
+              </li>
+            ))}
+        </ul>
+      )}
+      <div className={`graph-canvas graph-${dimension}`} ref={canvas} data-camera={framed ? 'framed' : undefined}>
         <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={summary}>
           <g className="graph-edges">
             {graph.edges.map((edge) => {
