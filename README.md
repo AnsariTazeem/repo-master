@@ -72,7 +72,7 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
 | `SIE_EMBED_MODEL` | `BAAI/bge-m3` | Model used to embed code and questions. |
 | `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking and embedding. |
-| `REPO_MASTER_EMBED_CHUNK_CAP` | `2000` | Most embedded symbols and chunks kept per repository. |
+| `REPO_MASTER_EMBED_CHUNK_CAP` | `2000` | Most embedded symbols and chunks kept per revision of a repository. |
 | `REPO_MASTER_EMBED_BATCH` | `16` | Texts sent to SIE in one embedding call (at most 128). |
 | `REPO_MASTER_CHAT_DAILY_LIMIT` | `200` | Chat messages one visitor may send per day. |
 | `REPO_MASTER_OVERVIEW_DAILY_LIMIT` | `40` | Overviews one visitor may generate per day. |

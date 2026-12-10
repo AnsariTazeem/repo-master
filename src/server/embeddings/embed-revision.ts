@@ -13,7 +13,7 @@ export interface EmbedRevisionOptions {
   repository: string;
   commit: string;
   settings: EmbedSettings;
-  /** Most units kept for the repository across its revisions. */
+  /** Most units kept for each revision of the repository. */
   chunkCap: number;
   onProgress?: (progress: EmbeddingProgress) => void;
 }
@@ -60,7 +60,7 @@ export async function embedRevision(options: EmbedRevisionOptions): Promise<Embe
 
   // A window that spans exactly a symbol adds nothing to it.
   const spans = new Set(symbols.map((unit) => `${unit.path}:${unit.startLine}:${unit.endLine}`));
-  const room = Math.max(0, chunkCap - store.countUnits(repository, commit));
+  const room = Math.max(0, chunkCap);
   const all = [...symbols, ...chunks.filter((unit) => !spans.has(`${unit.path}:${unit.startLine}:${unit.endLine}`))];
   const kept = all.slice(0, room);
   const capped = all.length > kept.length;

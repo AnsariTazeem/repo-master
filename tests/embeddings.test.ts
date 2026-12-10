@@ -114,7 +114,7 @@ test('unchanged code is never embedded twice, across revisions or repeated runs'
   strictEqual(sie.encoded(), 6);
 });
 
-test('keeps symbols first and honours the chunk cap per repository', async (context) => {
+test('keeps symbols first and honours the chunk cap', async (context) => {
   const { store, repo, repositoryPath } = await indexed(context, files);
   const progress = await embedRevision({
     store: store.embeddings, graph: store.graph, repositoryPath, repository: 'acme/app', commit: repo.commits[0], settings: settings(), chunkCap: 2,
@@ -123,6 +123,16 @@ test('keeps symbols first and honours the chunk cap per repository', async (cont
   const units = store.embeddings.loadUnits('acme/app', [repo.commits[0]], 'BAAI/bge-m3');
   deepStrictEqual(units.map((unit) => unit.kind), ['symbol', 'symbol']);
   strictEqual(sie.encoded(), 2);
+});
+
+test('applies the chunk cap to each revision, not across revisions', async (context) => {
+  const next = { ...files, 'src/format.ts': 'export function formatDate(value: number) {\n  return `${value}`;\n}\n// end\n' };
+  const { store, repo, repositoryPath } = await indexed(context, files, next);
+  const run = (commit: string) =>
+    embedRevision({ store: store.embeddings, graph: store.graph, repositoryPath, repository: 'acme/app', commit, settings: settings(), chunkCap: 2 });
+  deepStrictEqual(await run(repo.commits[0]), { status: 'done', done: 2, total: 2, capped: true });
+  deepStrictEqual(await run(repo.commits[1]), { status: 'done', done: 2, total: 2, capped: true });
+  strictEqual(store.embeddings.loadUnits('acme/app', [repo.commits[1]], 'BAAI/bge-m3').length, 2);
 });
 
 test('records that embedding was unavailable when SIE fails and keeps what was stored', async (context) => {
