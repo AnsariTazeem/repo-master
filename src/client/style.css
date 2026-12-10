@@ -2839,11 +2839,11 @@ textarea:disabled {
 }
 
 .overview-stat dd.add {
-  color: #22c55e;
+  color: var(--added-text);
 }
 
 .overview-stat dd.remove {
-  color: #ef4444;
+  color: var(--changed-text);
 }
 
 .overview-summary {
