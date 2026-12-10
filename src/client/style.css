@@ -1910,7 +1910,8 @@ textarea:disabled {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--background);
+  /* Matches the scene, which stays dark in both themes. */
+  background: #0a0a0a;
 }
 
 .map3d-stage,
@@ -2386,7 +2387,6 @@ textarea:disabled {
 
 .map3d-cluster {
   font-weight: 600;
-  opacity: 0.85;
 }
 
 /* Overlays: the top row holds the banner and the toggles, the bottom row the node card and the legend. */

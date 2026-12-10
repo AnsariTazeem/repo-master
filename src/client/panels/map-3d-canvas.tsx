@@ -352,7 +352,7 @@ function Scene({ labelLayer, graph, visible, edges, highlighted, frameKey, selec
 
       {showClusters &&
         graph.clusters.map((cluster) => (
-          <Html key={`cluster:${cluster.name}`} position={[...cluster.center]} center portal={labelLayer} className="map3d-label map3d-cluster" style={{ color: cluster.color }}>
+          <Html key={`cluster:${cluster.name}`} position={[...cluster.center]} center portal={labelLayer} className="map3d-label map3d-cluster" style={{ color: cluster.labelColor }}>
             {cluster.label}
           </Html>
         ))}

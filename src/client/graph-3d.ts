@@ -27,6 +27,8 @@ export interface Graph3dCluster {
   name: string;
   label: string;
   color: string;
+  /** Lighter tint of `color` for the cluster name, readable on the dark scene. */
+  labelColor: string;
   center: Vec3;
 }
 
@@ -76,10 +78,10 @@ export const fileId = (path: string) => `file:${path}`;
 export const directoryId = (path: string) => `directory:${path}`;
 
 /** Cluster colour: a hue stepped by the golden angle so neighbours stay distinct for any count. */
-export function clusterColor(index: number): string {
+export function clusterColor(index: number, lightness = 0.55): string {
   const hue = (index * 137.508) % 360;
   const s = 0.6;
-  const l = 0.55;
+  const l = lightness;
   const a = s * Math.min(l, 1 - l);
   const channel = (n: number) => {
     const k = (n + hue / 30) % 12;
@@ -155,6 +157,7 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
       name,
       label: name || '(root)',
       color: clusterColor(index),
+      labelColor: clusterColor(index, 0.78),
       center: [round(x * clusterRadius), round(y * clusterRadius), round(z * clusterRadius)],
     };
   });

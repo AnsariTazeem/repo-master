@@ -82,6 +82,22 @@ test('node status comes from the inventory and impact data', () => {
   ok(/^#[0-9a-f]{6}$/.test(clusterColor(5)));
 });
 
+test('cluster names stay readable on the dark scene for every hue', () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((at) => {
+      const unit = parseInt(hex.slice(at, at + 2), 16) / 255;
+      return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const scene = luminance('#0a0a0a');
+  const graph = buildGraph3d({ files: Array.from({ length: 24 }, (_, index) => ({ path: `folder${index}/file.ts`, status: 'M' as const })) });
+  ok(graph.clusters.length >= 24);
+  for (const cluster of graph.clusters) {
+    ok((luminance(cluster.labelColor) + 0.05) / (scene + 0.05) >= 4.5, `${cluster.label} ${cluster.labelColor}`);
+  }
+});
+
 test('edges link directories to their children and impact edges need both ends', () => {
   const graph = buildGraph3d({ files, impacted, impactEdges });
   const parents = graph.edges.filter((edge) => edge.kind === 'parent');
