@@ -3,20 +3,26 @@ import { parseRepositoryUrl } from '../server/repositories/repository-url.ts';
 export type RepositoryInput = { ok: true; url: string; id: string } | { ok: false; message: string };
 
 const shorthand = /^([^/\s:]+)\/([^/\s:]+)$/;
+const hostPrefix = /^(?:https?:\/\/)?(?:www\.)?github\.com\//i;
 
-/** Accepts `owner/name` or a GitHub URL and checks it with the same parser the server uses. */
+/**
+ * Accepts `owner/name` or a GitHub URL (with or without the scheme, a `.git` suffix, a trailing path, query or
+ * fragment) and checks it with the same parser the server uses.
+ */
 export function parseRepositoryInput(value: string): RepositoryInput {
-  const text = value.trim().replace(/\/+$/, '');
+  const text = value.trim();
   if (!text) return { ok: false, message: 'Enter a repository as owner/name or a GitHub URL.' };
-  let url = text;
-  if (shorthand.test(text)) url = `https://github.com/${text}`;
-  else if (/^(www\.)?github\.com\//i.test(text)) url = `https://${text.replace(/^www\./i, '')}`;
-  else if (/^http:\/\/(www\.)?github\.com\//i.test(text)) url = text.replace(/^http:\/\/(www\.)?/i, 'https://');
-  else if (/^https:\/\/www\.github\.com\//i.test(text)) url = text.replace('www.', '');
+  let path: string;
+  if (hostPrefix.test(text)) path = text.replace(hostPrefix, '').replace(/[?#].*$/, '');
+  else if (shorthand.test(text.replace(/\/+$/, ''))) path = text.replace(/\/+$/, '');
+  else return { ok: false, message: 'Enter a repository as owner/name or a URL like https://github.com/owner/repo.' };
+  const [owner, rawName] = path.split('/');
+  const name = rawName?.replace(/\.git$/i, '');
+  if (!owner || !name) return { ok: false, message: 'Enter a repository as owner/name or a URL like https://github.com/owner/repo.' };
   try {
-    const { owner, name } = parseRepositoryUrl(url);
-    return { ok: true, url: `https://github.com/${owner}/${name}`, id: `${owner}/${name}` };
+    const ref = parseRepositoryUrl(`https://github.com/${owner}/${name}`);
+    return { ok: true, url: `https://github.com/${ref.owner}/${ref.name}`, id: `${ref.owner}/${ref.name}` };
   } catch {
-    return { ok: false, message: 'Enter a repository as owner/name or a URL like https://github.com/owner/name.' };
+    return { ok: false, message: 'Enter a repository as owner/name or a URL like https://github.com/owner/repo.' };
   }
 }
