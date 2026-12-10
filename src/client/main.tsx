@@ -27,6 +27,7 @@ import { MergedPrs } from './panels/merged-prs.tsx';
 import { ImpactPanel } from './panels/impact.tsx';
 import { LandedMap } from './panels/landed-map.tsx';
 import { OverviewPanel } from './panels/overview.tsx';
+import { citationImpact } from './chat-view.ts';
 import { ChatPanel } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
@@ -262,13 +263,14 @@ function Workspace() {
             <PaneToggle side="right" open={rightOpen} controls="right-pane" onToggle={actions.toggleRight} />
           </h2>
           <ChatPanel
-            key={`${repository?.id}:${merge?.number}:${selectedPath ?? ''}`}
+            key={`${repository?.id}:${merge?.number}`}
             repository={repository}
             merge={merge?.number}
             path={selectedPath}
-            onFocusImpact={(focus) => {
-              actions.setImpactSelection(focus);
-              actions.setReportTab('impact');
+            onOpenCitation={(citation) => {
+              const focus = citationImpact(citation);
+              if (focus) actions.setImpactSelection(focus);
+              actions.openFile(citation.path);
             }}
           />
         </aside>

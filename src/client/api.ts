@@ -161,3 +161,82 @@ export async function askQuestion(
   }
   return body as ChatReply;
 }
+
+/** One event of a streamed chat answer. */
+export type ChatStreamEvent =
+  | { type: 'start' }
+  | { type: 'tool'; id: string; label: string }
+  | { type: 'delta'; text: string }
+  | { type: 'citations'; citations: Citation[] }
+  | { type: 'notice'; text: string }
+  | { type: 'error'; message: string }
+  | { type: 'done'; mode: 'model' | 'evidence' | 'direct' | 'refused'; unverified: string[] };
+
+/** Parses the data lines of a server-sent event stream into events; incomplete trailing text is returned for the next chunk. */
+export function parseEventStream(buffer: string): { events: ChatStreamEvent[]; rest: string } {
+  const parts = buffer.split('\n\n');
+  const rest = parts.pop() ?? '';
+  const events: ChatStreamEvent[] = [];
+  for (const part of parts) {
+    const data = part.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('');
+    if (!data) continue;
+    try {
+      events.push(JSON.parse(data) as ChatStreamEvent);
+    } catch {
+      // A damaged event is skipped; the rest of the stream still applies.
+    }
+  }
+  return { events, rest };
+}
+
+export interface ChatRequestBody {
+  question: string;
+  messages: { role: 'user' | 'assistant'; content: string }[];
+  scope: { merge?: number; path?: string };
+}
+
+/**
+ * Asks a question and reports the answer as it streams in. Returns the indexing state when the merge is still
+ * being indexed. A stream that ends without a final event is a failure.
+ */
+export async function streamChat(
+  repository: RepositorySummary,
+  request: ChatRequestBody,
+  onEvent: (event: ChatStreamEvent) => void,
+  signal: AbortSignal,
+): Promise<IndexingState | undefined> {
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+    body: JSON.stringify({ repository: repository.id, question: request.question, messages: request.messages, stream: true, ...request.scope }),
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new RequestFailure(failureMessage(response.status, response.headers.get('retry-after'), body.error, `The question could not be answered (${response.status}).`));
+  }
+  if ((response.headers.get('content-type') ?? '').includes('application/json')) {
+    const body = await response.json().catch(() => undefined);
+    if (isIndexingState(body)) return body;
+    throw new RequestFailure('The question could not be answered.');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finished = false;
+  const handle = (event: ChatStreamEvent) => {
+    if (event.type === 'done' || event.type === 'error') finished = true;
+    onEvent(event);
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parsed = parseEventStream(buffer);
+    buffer = parsed.rest;
+    parsed.events.forEach(handle);
+  }
+  parseEventStream(`${buffer}\n\n`).events.forEach(handle);
+  if (!finished) throw new RequestFailure('The connection ended before the answer was complete.');
+  return undefined;
+}
