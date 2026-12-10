@@ -113,6 +113,8 @@ export function Map3dView({
     if (!filterOpen && !legendOpen) return;
     const close = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      // Closing the popover uses the key, so the selected merge stays.
+      event.preventDefault();
       setFilterOpen(false);
       setLegendOpen(false);
     };
