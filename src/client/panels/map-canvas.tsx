@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { readTree, type ImpactFinding, type ImpactNodeRef, type ImpactStep, type RepositorySummary, type TreeEntry } from '../api.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
+import { placeLabels } from '../label-layout.ts';
 import { useLoad } from '../hooks.ts';
 import type { ImpactSelection } from '../impact-graph.ts';
 import {
@@ -369,6 +370,19 @@ export function MapCanvas({
     };
   };
 
+  const labels = placeLabels(
+    nodes.flatMap((node) => {
+      if (!node.label) return [];
+      const at = place(node.point);
+      const r = node.radius * at.scale;
+      const active = node.selectImpact?.dependent ? node.selectImpact.dependent === impactSelection?.dependent : node.path !== undefined && node.path === focus;
+      const priority = (active ? 4 : 0) + (node.kind === 'package' ? 2 : node.kind === 'symbol-changed' ? 3 : node.kind === 'changed' ? 1 : 0);
+      return [{ id: node.id, text: node.label, x: at.x, y: at.y, below: r + 14, above: r + 8, priority }];
+    }),
+    size.width,
+    size.height,
+  );
+
   const closePopover = () => {
     setPopover(undefined);
     toolbar.current?.querySelector<HTMLElement>('[aria-expanded="true"]')?.focus();
@@ -487,6 +501,7 @@ export function MapCanvas({
             </marker>
           </defs>
           {[...nodes].sort((a, b) => place(b.point).scale - place(a.point).scale).map((node) => {
+            const labelAt = labels.get(node.id);
             const at = place(node.point);
             const r = node.radius * at.scale;
             const focused = node.path !== undefined && node.path === focus;
@@ -548,11 +563,11 @@ export function MapCanvas({
                     <circle r={r} fill={node.color} />
                   </>
                 )}
-                {node.label && (view === '2d' || node.kind !== 'package' || focused || reach) && (
+                {node.label && labelAt && (view === '2d' || node.kind !== 'package' || focused || reach) && (
                   <text
                     className={`scene-label scene-label-${node.kind}`}
-                    x={0}
-                    y={node.kind === 'package' ? -r - 8 : r + 14}
+                    x={labelAt.dx}
+                    y={labelAt.dy}
                     textAnchor="middle"
                     style={node.kind === 'package' ? undefined : { fill: node.color }}
                   >
