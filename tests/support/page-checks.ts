@@ -22,7 +22,25 @@ export const overlappingControls = (page: PageLike) =>
         const box = element.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0' && !element.closest('svg, .sr-only, [hidden], [inert]') && (element.tagName === 'SUMMARY' || !element.closest('details:not([open])'));
       })
-      .map((element) => ({ element, box: element.getBoundingClientRect() }))
+      .map((element) => {
+        // Only the part inside every scrolling ancestor is on screen.
+        let left = element.getBoundingClientRect().left;
+        let right = element.getBoundingClientRect().right;
+        let top = element.getBoundingClientRect().top;
+        let bottom = element.getBoundingClientRect().bottom;
+        for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+          const overflow = getComputedStyle(parent);
+          if (!/(auto|scroll|hidden|clip)/.test(overflow.overflowX + overflow.overflowY)) continue;
+          const clip = parent.getBoundingClientRect();
+          left = Math.max(left, clip.left);
+          right = Math.min(right, clip.right);
+          top = Math.max(top, clip.top);
+          bottom = Math.min(bottom, clip.bottom);
+        }
+        const box = { left, right, top, bottom, width: right - left, height: bottom - top } as DOMRect;
+        return { element, box };
+      })
+      .filter(({ box }) => box.width > 0 && box.height > 0)
       // A control that is scrolled out of its container or hidden behind another layer is not on screen.
       .filter(({ element, box }) => {
         const x = Math.min(Math.max(box.left + box.width / 2, 0), window.innerWidth - 1);

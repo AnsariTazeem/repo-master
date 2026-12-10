@@ -110,7 +110,45 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     );
     const dock = page.getByRole('region', { name: 'Report dock' });
     await dock.waitFor();
+    await page.locator('.graph-canvas[data-camera="framed"]').waitFor();
+    const framed = await page.locator('.graph-canvas').evaluate((canvas: HTMLElement) => {
+      const box = canvas.getBoundingClientRect();
+      return [...canvas.querySelectorAll('.graph-file')].every((node) => {
+        const at = node.getBoundingClientRect();
+        return at.bottom > box.top && at.top < box.bottom;
+      });
+    });
+    ok(framed, 'the camera keeps every changed file in view');
     await check('merge selected');
+
+    await navigation.getByRole('tab', { name: 'Explorer' }).click();
+    const files = navigation.getByRole('list', { name: /Landed files in PR #40991/ });
+    await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).click();
+    strictEqual(await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).getAttribute('aria-pressed'), 'true');
+    ok(await files.isVisible());
+    strictEqual(await page.locator('.graph-file.is-selected').getAttribute('data-path'), 'apps/meteor/client/views/room/providers/RoomProvider.tsx');
+    await check('file focused');
+
+    const dimension = page.getByRole('group', { name: 'Map dimension' });
+    await dimension.getByRole('button', { name: '3D' }).click();
+    await page.locator('.graph-canvas.graph-3d').waitFor();
+    await check('3D map');
+    await dimension.getByRole('button', { name: '2D' }).click();
+    await page.locator('.graph-canvas.graph-2d').waitFor();
+    await check('2D map');
+
+    await page.getByRole('button', { name: 'Filters' }).click();
+    await page.getByRole('checkbox', { name: /^Added/ }).uncheck();
+    await page.locator('.graph-file[data-status="A"]').waitFor({ state: 'detached' });
+    await check('filters open');
+    await page.getByRole('checkbox', { name: /^Added/ }).check();
+    await page.locator('.graph-file[data-status="A"]').waitFor();
+    await page.getByRole('button', { name: 'Filters' }).click();
+    await page.getByRole('button', { name: 'Legend' }).click();
+    await page.getByRole('list', { name: 'Highlighted statuses' }).waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Legend' }).click();
+    await page.getByRole('list', { name: 'Highlighted statuses' }).waitFor();
+    await check('legend toggled');
 
     await page.getByRole('tab', { name: 'Repository', exact: true }).click();
     await page.getByText('Select a merged PR in the Merged PRs tab').first().waitFor({ state: 'detached' }).catch(() => undefined);
@@ -130,6 +168,18 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await dock.getByRole('button', { name: /useOpenRoom\.ts/ }).click();
     await dock.getByRole('region', { name: /./ }).first().waitFor().catch(() => undefined);
     await page.locator('.hunks .line').first().waitFor();
+    const steps = page.getByRole('group', { name: 'Step through hunks' });
+    await steps.getByText(/^Hunk 1 of \d+$/).waitFor();
+    const hunks = await page.locator('.hunk').count();
+    if (hunks > 1) {
+      await steps.getByRole('button', { name: 'Next hunk' }).click();
+      await steps.getByText(`Hunk 2 of ${hunks}`).waitFor();
+      strictEqual(await page.locator('.hunk[aria-current="true"]').getAttribute('data-hunk'), '1');
+      await steps.getByRole('button', { name: 'Previous hunk' }).click();
+      await steps.getByText(`Hunk 1 of ${hunks}`).waitFor();
+    } else {
+      ok(await steps.getByRole('button', { name: 'Next hunk' }).isDisabled(), 'a single hunk cannot be stepped');
+    }
     await check('diff hunks');
 
     const separator = page.getByRole('separator', { name: 'Resize report' });
