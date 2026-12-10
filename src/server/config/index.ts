@@ -1,9 +1,15 @@
 // Public entry of the config module.
 export {
   ConfigError,
+  defaultCollectionLimit,
   defaultDatabasePath,
   defaultFetchLimits,
   defaultGitRoot,
+  defaultChatPerDay,
+  defaultChunkCap,
+  defaultEmbedBatch,
+  defaultOverviewPerDay,
+  defaultSieEmbedModel,
   defaultSieModel,
   defaultSieUrl,
   defaultWorkerCount,

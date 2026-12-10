@@ -8,7 +8,7 @@ import type { Importer } from './importer.ts';
 
 export interface ImportService {
   /** Validates the request, resolves the repository on GitHub, queues the import and returns promptly. */
-  submit(input: { url?: unknown; branch?: unknown }): Promise<{ id: string; owner: string; name: string; defaultBranch: string; branch: string; status: string }>;
+  submit(input: { url?: unknown; branch?: unknown }, visitorId?: string): Promise<{ id: string; owner: string; name: string; defaultBranch: string; branch: string; status: string }>;
   /** Queues the next page of older merged pull requests for a repository that was imported before. */
   loadOlder(owner: string, name: string): { id: string; owner: string; name: string; defaultBranch: string; branch: string; status: string };
 }
@@ -20,6 +20,8 @@ export interface ImportLimits {
   allowedOwners?: string[];
   /** Most bytes of Git data kept under `gitRoot`; unset or 0 means no cap. */
   maxGitBytes?: number;
+  /** Most repositories one visitor may hold in their collection; unset or 0 means no cap. */
+  maxPerVisitor?: number;
 }
 
 export { parseAllowedOwners } from '../config/index.ts';
@@ -40,7 +42,7 @@ export function createImportService({
   /** Directory holding the Git data; required for the Git data cap. */
   gitRoot?: string;
 }): ImportService {
-  const { maxRepositories = 0, allowedOwners = [], maxGitBytes = 0 } = limits;
+  const { maxRepositories = 0, allowedOwners = [], maxGitBytes = 0, maxPerVisitor = 0 } = limits;
 
   /** Removes least recently used repositories that have no pending job until the Git data fits the cap. */
   const makeRoom = async (target: { owner: string; name: string }) => {
@@ -97,7 +99,7 @@ export function createImportService({
       return summarize(findRepository(store, owner, name)!);
     },
 
-    async submit({ url, branch: requested }) {
+    async submit({ url, branch: requested }, visitorId) {
       const ref = parseRepositoryUrl(url);
       const branch = parseBranch(requested);
       checkOwner(ref.owner);
@@ -112,8 +114,21 @@ export function createImportService({
       if (branch && !(await github.branchExists(identity.owner, identity.name, branch).catch(unavailable))) {
         throw new RequestError(`The branch ${branch} was not found.`, 'not-found');
       }
-      await makeRoom(identity);
-      store.enqueueImport({ ...identity, branch }, now());
+      if (visitorId && maxPerVisitor) {
+        const held = store.members(visitorId);
+        if (held.size >= maxPerVisitor && !held.has(`${identity.owner}/${identity.name}`)) {
+          throw new RequestError(`Your collection already holds ${maxPerVisitor} repositories. Remove one to add another.`, 'forbidden');
+        }
+      }
+      // A repository another visitor already imported is reused instead of imported again.
+      const existing = findRepository(store, identity.owner, identity.name);
+      const reusable =
+        visitorId && existing && existing.status !== 'failed' && (!branch || branch === (existing.branch ?? existing.defaultBranch));
+      if (!reusable) {
+        await makeRoom(identity);
+        store.enqueueImport({ ...identity, branch }, now());
+      }
+      if (visitorId) store.add(visitorId, identity.owner, identity.name);
       const repository = findRepository(store, identity.owner, identity.name)!;
       const summary = summarize(repository);
       importer.kick();

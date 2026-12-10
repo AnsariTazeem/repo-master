@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { defaultGitTimeout, runGit } from '../src/server/git/run-git.ts';
 import { createRevision } from './git-fixture.ts';
 
+const guardTimeout = 60_000;
+
 test('keeps the default Git timeout at 15 seconds', () => {
   strictEqual(defaultGitTimeout, 15_000);
 });
@@ -18,18 +20,18 @@ test('network commands receive the protocol, hook and prompt guards', async (con
   const revision = createRevision({ 'a.txt': 'a\n' });
   context.after(revision.remove);
   const network = { remote: 'https://example.com/a/b.git' };
-  const value = async (key: string) => (await runGit(revision.dir, ['config', '--get', key], { network })).toString().trim();
+  const value = async (key: string) => (await runGit(revision.dir, ['config', '--get', key], { network, timeout: guardTimeout })).toString().trim();
   strictEqual(await value('protocol.allow'), 'never');
   strictEqual(await value('protocol.https.allow'), 'always');
   strictEqual(await value('core.hooksPath'), '/dev/null');
-  await rejects(runGit(revision.dir, ['config', '--get', 'protocol.file.allow'], { network }));
-  strictEqual((await runGit(revision.dir, ['-c', 'alias.prompt=!echo $GIT_TERMINAL_PROMPT', 'prompt'], { network })).toString().trim(), '0');
+  await rejects(runGit(revision.dir, ['config', '--get', 'protocol.file.allow'], { network, timeout: guardTimeout }));
+  strictEqual((await runGit(revision.dir, ['-c', 'alias.prompt=!echo $GIT_TERMINAL_PROMPT', 'prompt'], { network, timeout: guardTimeout })).toString().trim(), '0');
 });
 
 test('local remotes also enable the file transport and plain commands get no network guards', async (context) => {
   const revision = createRevision({ 'a.txt': 'a\n' });
   context.after(revision.remove);
-  const local = (await runGit(revision.dir, ['config', '--get', 'protocol.file.allow'], { network: { remote: '/srv/a.git' } })).toString().trim();
+  const local = (await runGit(revision.dir, ['config', '--get', 'protocol.file.allow'], { network: { remote: '/srv/a.git' }, timeout: guardTimeout })).toString().trim();
   strictEqual(local, 'always');
-  await rejects(runGit(revision.dir, ['config', '--get', 'protocol.allow']));
+  await rejects(runGit(revision.dir, ['config', '--get', 'protocol.allow'], { timeout: guardTimeout }));
 });

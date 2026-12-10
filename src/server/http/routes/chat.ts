@@ -8,10 +8,10 @@ import { repositoryId } from '../../repositories/index.ts';
 import { isMergeNumber, isQuestion, isRankerChoice, isRevision, parseRepositoryName, questionError, rankerError } from '../../retrieval/index.ts';
 import type { RouteContext } from '../context.ts';
 
-export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, limiter, chatLogs, awaitingIndex }: RouteContext) {
+export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, chatLogs, awaitingIndex }: RouteContext) {
   app.post<{
     Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
-  }>('/api/chat', { preHandler: limiter.guard('chat') }, async (request) => {
+  }>('/api/chat', { preHandler: [limiter.guard('chat'), limiter.guard('chatDaily')] }, async (request) => {
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const { question, merge: mergeNumber, path, ranker = 'auto' } = body;
     const parsed = parseRepositoryName(body.repository);
@@ -23,7 +23,7 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
     }
     if (mergeNumber !== undefined && !isMergeNumber(mergeNumber)) throw new AppError('invalid', 'The merge must be a positive PR number');
     if (body.revision !== undefined && !isRevision(body.revision)) throw new AppError('invalid', 'The revision must be a commit ID');
-    const repository = find(parsed.owner, parsed.name);
+    const repository = find(request, parsed.owner, parsed.name);
     if (!repository) throw new AppError('not-found', 'Unknown repository');
     const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
     if (mergeNumber !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
@@ -46,6 +46,7 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
       impact: ready && !waiting ? await buildImpactReport(repository, merge, { gitRoot, graph }) : undefined,
       ranker,
       rerank,
+      semantic,
     });
     const log = chatLogs.record(answer, Math.round(performance.now() - started));
     return { id: log.id, ...answer, log: `/api/chat/${log.id}/log` };

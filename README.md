@@ -47,12 +47,13 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - Impact traversal walks the graph from changed symbols up to a fixed depth. Each dependent comes with the evidenced path that reaches it.
 - Retrieval ranks evidence for a question using exact matches, keyword matches and graph neighbours.
 - When `SIE_API_KEY` is set, the ranked evidence can be reranked with Superlinked SIE. Without it, the keyword ranking is used.
+- After a merge is indexed, the background worker embeds the symbols and code chunks of its landed revision with `BAAI/bge-m3` (dense and sparse outputs). Vectors are stored in SQLite by content hash, so unchanged code is never embedded twice, and the number of chunks per repository is capped. Search then fuses the keyword matches with the nearest dense neighbours and the sparse matches by reciprocal rank fusion before the rerank. Until embeddings finish, or when SIE is unavailable, search uses the keyword ranking and the rerank alone.
 - Answers cite the evidence they use, and each answer has an action log that lists the steps taken.
 
 ## Command line
 
 - `npm run index -- <owner/name> <commit-sha>` indexes one commit of a repository that is already in local Git data.
-- `npm run eval:retrieval [-- --ranker sie]` reports retrieval quality for the baseline ranker, or for SIE reranking when `--ranker sie` is given.
+- `npm run eval:retrieval [-- --ranker baseline|sie|hybrid]` reports recall@3 on the labeled questions for lexical search, rerank only (`sie`) and hybrid search with rerank (`hybrid`). Without `--ranker` it runs lexical search, and also the other two when `SIE_API_KEY` is set.
 
 ## Configuration
 
@@ -69,11 +70,16 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `GITHUB_TOKEN` | unset | GitHub API token for imports. Without it GitHub allows 60 API calls per hour; with it, 5,000. The server logs at startup whether a token is configured, never its value. |
 | `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
-| `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking. |
+| `SIE_EMBED_MODEL` | `BAAI/bge-m3` | Model used to embed code and questions. |
+| `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking and embedding. |
+| `REPO_MASTER_EMBED_CHUNK_CAP` | `2000` | Most embedded symbols and chunks kept per revision of a repository. |
+| `REPO_MASTER_EMBED_BATCH` | `16` | Texts sent to SIE in one embedding call (at most 128). |
+| `REPO_MASTER_CHAT_DAILY_LIMIT` | `200` | Chat messages one visitor may send per day. |
+| `REPO_MASTER_OVERVIEW_DAILY_LIMIT` | `40` | Overviews one visitor may generate per day. |
 
 ## API
 
-- `GET /api/health` returns the server status and `github: { authenticated, remaining, resetAt }`: whether a token is configured, the API calls left in the current window and when it resets. The token itself is never returned.
+- `GET /api/health` returns the server status, `github: { authenticated, remaining, resetAt }` (whether a token is configured, the API calls left in the current window and when it resets) and `sie: { creditsToday }`, the SIE credits charged on the current UTC day. The token itself is never returned.
 - `GET /api/repositories` lists repositories.
 - `POST /api/repositories` imports a repository from a GitHub URL and optional branch.
 - `GET /api/repositories/:owner/:name/merges` lists the merges of a repository.
@@ -86,21 +92,6 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - `POST /api/chat` answers a question with cited evidence.
 - `GET /api/chat/:id/log` returns the action log of an answer.
 
-## Hosting the web client on Vercel
-
-Import the repository on Vercel. `vercel.json` builds only the client with `npx vite build` and serves `dist/client` over HTTPS. Routing middleware in `proxy.ts` forwards `/api/*` to the backend server, streaming the response back unchanged, and lets every other path fall through to the static files and `index.html`. Set two environment variables in the Vercel project: `ORIGIN_SECRET` and `BACKEND_ORIGIN`, the backend address as `http` or `https` with no path and no trailing slash (for example `BACKEND_ORIGIN=https://backend.example.com`). Use an `https` backend so the secret is not sent in clear text between Vercel and the server. The middleware sends its value in the `x-origin-secret` header on every forwarded request and passes the visitor address in `x-real-ip`. The middleware asks the backend for an uncompressed body and removes `content-encoding`, `content-length` and hop-by-hop headers from the response. It answers `503` when `ORIGIN_SECRET` or `BACKEND_ORIGIN` is missing or invalid, `502` when the backend is unreachable, and `504` when a call exceeds 120 seconds.
-
-On the server, reject requests whose `x-origin-secret` header does not match, and pass the visitor address through. With nginx:
-
-```nginx
-location /api/ {
-    if ($http_x_origin_secret != "<your origin secret>") { return 403; }
-    proxy_set_header X-Real-IP $http_x_real_ip;
-    proxy_pass http://127.0.0.1:3001;
-}
-```
-
-Start the server with `REPO_MASTER_TRUST_PROXY=x-real-ip` so rate limits apply per visitor.
 
 ## Known limits
 
@@ -109,7 +100,7 @@ Start the server with `REPO_MASTER_TRUST_PROXY=x-real-ip` so rate limits apply p
 - Analysis is static. Runtime wiring such as dynamic dispatch is not seen.
 - Only public GitHub repositories can be imported.
 - Imports share the GitHub API rate limit. When few calls are left, imports wait in the queue instead of failing, the page shows "Waiting for GitHub until HH:MM", and they resume automatically after the reset. Set `GITHUB_TOKEN` to raise the limit from 60 to 5,000 calls per hour.
-- Reranking needs `SIE_API_KEY` and network access. Without them only the keyword ranking is available.
+- Reranking and semantic search need `SIE_API_KEY` and network access. Without them only the keyword ranking is available.
 
 ## Development and testing
 

@@ -1,7 +1,8 @@
 import { readSourceRange } from '../git/index.ts';
 import { type GraphStore, indexRevision } from '../indexing/index.ts';
 import type { ImpactResult } from '../analysis/index.ts';
-import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank } from '../retrieval/index.ts';
+import type { SemanticSearch } from '../embeddings/index.ts';
+import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank, reciprocalRankFusion, semanticFor } from '../retrieval/index.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
 
 const maxGroups = 6;
@@ -107,7 +108,14 @@ export interface AnswerOptions {
   impact?: ImpactResult;
   ranker?: RankerChoice;
   rerank?: RankOptions;
+  /** Adds semantic matches of embedded code to the candidates; without it candidates are lexical. */
+  semantic?: SemanticSearch;
 }
+
+const greeting = /^\s*(hi|hello|hey|hiya|howdy|good (morning|afternoon|evening)|thanks|thank you|thx)\b[\s!.,?]*$/i;
+
+/** True for a bare greeting or thanks, which asks nothing about the code. */
+export const isGreeting = (question: string) => greeting.test(question);
 
 /**
  * Answers one question from retrieved evidence only. Each sentence names a file and symbol and carries citations
@@ -116,6 +124,19 @@ export interface AnswerOptions {
 export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer> {
   const { repository, repositoryPath, question, revision, merge, path, impact, ranker: requested = 'auto' } = options;
   const scope: ChatScope = { repository, revision, ...(merge ? { merge } : {}), ...(path ? { path } : {}) };
+  if (isGreeting(question)) {
+    const text = 'Hello. Ask about a file, a symbol or what a merge changed, and I will answer from the source with cited lines.';
+    return {
+      scope,
+      question,
+      sentences: [{ text, citations: [] }],
+      unverified: [],
+      citations: [],
+      ranker: { requested: requested, used: 'baseline', status: 'ok' },
+      actions: [],
+      candidates: { retrieved: 0, ranked: 0 },
+    };
+  }
   const actions: ActionStep[] = [];
   const unverified = coverageNotes(impact, scope);
   if (merge) {
@@ -127,13 +148,17 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
     await indexRevision({ graph: options.graph, repositoryPath, repository, commit: revision }).catch(() => undefined);
   }
 
-  const { items, poolReason } = await collectEvidence({ graph: options.graph, repository, repositoryPath, revision, question, impact, path });
-  actions.push({ step: 'retrieve', outcome: `${items.length} candidates${poolReason ? `; ${poolReason}` : ''}` });
+  const { items, poolReason, search } = await collectEvidence({
+    graph: options.graph, repository, repositoryPath, revision, question, impact, path, semantic: semanticFor(options.semantic, requested),
+  });
+  actions.push({ step: 'retrieve', outcome: `${items.length} candidates${search?.mode === 'hybrid' ? ' (hybrid search)' : ''}${poolReason ? `; ${poolReason}` : ''}` });
   if (poolReason && !items.length) unverified.push(`${poolReason.replace(/\.$/, '')}, so the question could not be checked against the source.`);
 
   const label = (item: ChatEvidence) => ({ id: item.id, text: `${item.path}\n${item.name}\n${item.text}` });
   const byId = new Map(items.map((item) => [item.id, item]));
-  const ordered = baselineOrder(items.map(label), question);
+  const lexical = baselineOrder(items.map(label), question);
+  // Semantic matches arrive in the pool's fused order; fusing it with the keyword order lets them reach the shortlist.
+  const ordered = search?.mode === 'hybrid' ? reciprocalRankFusion([lexical, items.filter((item) => item.role === 'match').map((item) => item.id)]) : lexical;
   const anchors = ordered.filter((id) => byId.get(id)!.role === 'changed').slice(0, maxAnchors);
   const shortlist = [...anchors, ...ordered.filter((id) => !anchors.includes(id))].slice(0, maxCandidates);
   const ranked = await rank(shortlist.map((id) => byId.get(id)!), question, { ranker: requested, describe: (item) => label(item).text, rerank: options.rerank });

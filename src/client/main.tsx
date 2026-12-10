@@ -31,6 +31,7 @@ import { ChatPanel } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
 import { Skeleton } from './panels/states.tsx';
+import { ImportLine } from './panels/import-line.tsx';
 import './style.css';
 
 function Workspace() {
@@ -48,7 +49,7 @@ function Workspace() {
   const anyPending = repositoryList.some((candidate) => isPending(candidate.status));
   if (anyPending !== pendingList) setPendingList(anyPending);
   const repository: RepositorySummary | undefined = repositoryList.find((candidate) => candidate.id === selection.repository);
-  const showStart = selection.adding || (!repository && repositories?.state !== 'loading' && repositories !== undefined);
+  const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
   const [selectedMerge] = usePolled(
     repository && selection.merge ? (signal) => findMerge(repository, selection.merge!, signal) : undefined,
@@ -99,9 +100,10 @@ function Workspace() {
       : undefined;
 
   const showDock = !!selection.merge && !dockClosed;
+  const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
     repository ? (signal) => readHeadRevision(repository, signal) : undefined,
-    `head:${repository?.id}:${repository?.status}`,
+    `head:${repository?.id}:${repository?.status}:${headAttempt}`,
   );
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
@@ -129,14 +131,14 @@ function Workspace() {
   if (showStart) {
     return (
       <>
-        {header}
         <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={reloadRepositories} onOpen={actions.selectRepository} />
       </>
     );
   }
   return (
-    <>
+    <div className="workspace-enter">
       {header}
+      <ImportLine repository={repository} onChooseAnother={actions.startAdding} />
       <div
         className="workspace"
         data-pane={visiblePane(compactPane, width)}
@@ -163,6 +165,7 @@ function Workspace() {
                     merge={merge}
                     inventory={inventory}
                     head={head}
+                    onRetry={() => setHeadAttempt((value) => value + 1)}
                     selectedPath={selectedPath}
                     onSelectPath={actions.openFile}
                   />
@@ -283,7 +286,7 @@ function Workspace() {
         </aside>
       </div>
       <PaneSelector active={compactPane} onChange={actions.setCompactPane} />
-    </>
+    </div>
   );
 }
 

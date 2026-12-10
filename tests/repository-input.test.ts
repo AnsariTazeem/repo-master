@@ -10,8 +10,21 @@ test('accepts owner/name and GitHub URLs', () => {
   deepStrictEqual(parseRepositoryInput('http://github.com/acme/app'), expected);
 });
 
+test('accepts a .git suffix, trailing paths, query strings and www', () => {
+  const expected = { ok: true, url: 'https://github.com/acme/app', id: 'acme/app' };
+  for (const value of [
+    'acme/app.git',
+    'https://github.com/acme/app.git',
+    'https://github.com/acme/app/pull/1',
+    'github.com/acme/app/tree/main/src',
+    'https://www.github.com/acme/app?tab=readme#top',
+  ]) {
+    deepStrictEqual(parseRepositoryInput(value), expected, value);
+  }
+});
+
 test('rejects empty, extra-path and foreign input', () => {
-  for (const value of ['', 'acme', 'https://example.com/acme/app', 'https://github.com/acme/app/pull/1', 'acme/app.git', '-x/app']) {
+  for (const value of ['', 'acme', 'https://example.com/acme/app', 'acme/app/pull/1', 'https://github.com/acme', '-x/app']) {
     strictEqual(parseRepositoryInput(value).ok, false, value);
   }
 });

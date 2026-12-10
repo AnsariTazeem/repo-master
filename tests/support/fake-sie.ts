@@ -1,0 +1,101 @@
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+/** Words that mean the same thing share one concept, so texts can match without sharing a word. */
+export type Concepts = Record<string, string>;
+
+export interface FakeSieCall {
+  operation: string;
+  model: string;
+  texts: string[];
+  authorization?: string;
+}
+
+export interface FakeSie {
+  url: string;
+  calls: FakeSieCall[];
+  /** Number of texts sent to the encode route so far. */
+  encoded(): number;
+  /** `down` answers 503 to every call; `limit-once` answers 429 with Retry-After to the next call only. */
+  mode: 'ok' | 'down' | 'limit-once' | 'garbage';
+  creditsPerCall: number;
+  close(): Promise<void>;
+}
+
+const dims = 512;
+const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+const hash = (word: string) => [...word].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 100_003, 7);
+
+/** Deterministic dense and sparse vectors: dense dimensions follow concepts, sparse indices follow exact words. */
+export function fakeVectors(text: string, concepts: Concepts) {
+  const dense = new Array<number>(dims).fill(0);
+  const sparse = new Map<number, number>();
+  for (const word of words(text)) {
+    dense[hash(concepts[word] ?? word) % dims] += 1;
+    sparse.set(hash(word), (sparse.get(hash(word)) ?? 0) + 1);
+  }
+  return { dense, sparse: { indices: [...sparse.keys()], values: [...sparse.values()] } };
+}
+
+const readBody = async (request: IncomingMessage) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { items?: Array<{ id?: string; text: string }>; query?: { text: string } };
+};
+
+/** A local stand-in for the hosted embedding and score routes. Nothing leaves the machine. */
+export async function startFakeSie(concepts: Concepts = {}): Promise<FakeSie> {
+  const calls: FakeSieCall[] = [];
+  const state = { mode: 'ok' as FakeSie['mode'], creditsPerCall: 0.5 };
+  const server: Server = createServer(async (request, response) => {
+    const match = /^\/v1\/(encode|score)\/(.+)$/.exec(request.url ?? '');
+    const body = await readBody(request);
+    const texts = (body.items ?? []).map((item) => item.text);
+    calls.push({ operation: match?.[1] ?? '', model: decodeURIComponent(match?.[2] ?? ''), texts, authorization: request.headers.authorization });
+    const send = (status: number, payload: unknown, headers: Record<string, string> = {}) => {
+      response.writeHead(status, { 'content-type': 'application/json', ...headers });
+      response.end(JSON.stringify(payload));
+    };
+    if (state.mode === 'down') return send(503, { error: 'unavailable' }, { 'retry-after': '0' });
+    if (state.mode === 'limit-once') {
+      state.mode = 'ok';
+      return send(429, { error: 'slow down' }, { 'retry-after': '2' });
+    }
+    if (state.mode === 'garbage') return send(200, { items: [{ dense: 'nope' }] });
+    if (match?.[1] === 'encode') {
+      const items = (body.items ?? []).map((item, index) => {
+        const vectors = fakeVectors(item.text, concepts);
+        return { id: item.id ?? String(index), dense: { dims, values: vectors.dense }, sparse: vectors.sparse };
+      });
+      return send(200, { model: match[2], items, credits_charged: state.creditsPerCall });
+    }
+    // Score route: rank items by the words they share with the query.
+    const query = new Set(words(body.query?.text ?? '').map((word) => concepts[word] ?? word));
+    const scores = (body.items ?? []).map((item, index) => ({
+      item_id: item.id,
+      score: words(item.text).filter((word) => query.has(concepts[word] ?? word)).length,
+      rank: index,
+    }));
+    return send(200, { scores, credits_charged: state.creditsPerCall });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    calls,
+    encoded: () => calls.filter((call) => call.operation === 'encode').reduce((sum, call) => sum + call.texts.length, 0),
+    get mode() {
+      return state.mode;
+    },
+    set mode(value) {
+      state.mode = value;
+    },
+    get creditsPerCall() {
+      return state.creditsPerCall;
+    },
+    set creditsPerCall(value) {
+      state.creditsPerCall = value;
+    },
+    close: () => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))),
+  };
+}
