@@ -6,6 +6,7 @@ import { createGithubClient, tokenNotice } from './repositories/index.ts';
 import { createImportService, createImporter, createIndexWorker } from './jobs/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
 import { createSemanticService, embedSettings } from './embeddings/index.ts';
+import { createSummaryService } from './summary/index.ts';
 import { openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 
@@ -20,6 +21,7 @@ const usage = {
     console.info(JSON.stringify({ event: 'sie-call', ...entry }));
   },
 };
+const summaries = createSummaryService({ store: store.summaries, usage: store.sieUsage, sie: { usage } });
 const semantic = createSemanticService({
   embeddings: store.embeddings,
   graph: store.graph,
@@ -38,6 +40,8 @@ const app = createApp({
   rerank: { usage },
   semantic: semantic.search,
   sieUsage: store.sieUsage,
+  summaries,
+  sieBudget: { inputTokens: config.sie.dailyInputTokens, outputTokens: config.sie.dailyOutputTokens },
   backgroundIndexing: true,
   limits: config.limits,
   visitors: store,
