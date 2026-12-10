@@ -1,4 +1,4 @@
-import { readTree, type MergeRecord, type RepositorySummary, type TreeEntry } from '../api.ts';
+import { readTree, type RepositorySummary, type TreeEntry } from '../api.ts';
 import { useLoad } from '../hooks.ts';
 import { plural, statusLabels } from '../format.ts';
 import {
@@ -14,7 +14,7 @@ import { Skeleton } from './states.tsx';
 /** The whole repository at the landed revision: folders as blocks sized by file count, with changed areas marked. */
 export function RepositoryMap({
   repository,
-  merge,
+  revision,
   files,
   directory,
   onOpenDirectory,
@@ -22,7 +22,7 @@ export function RepositoryMap({
   onSelectPath,
 }: {
   repository: RepositorySummary;
-  merge: MergeRecord;
+  revision: string;
   files: readonly ChangedPath[];
   directory: string;
   onOpenDirectory: (path: string) => void;
@@ -30,8 +30,8 @@ export function RepositoryMap({
   onSelectPath: (path: string) => void;
 }) {
   const tree = useLoad(
-    (signal) => readTree(repository, merge.landed, directory, signal),
-    `tree:${repository.id}:${merge.landed}:${directory}`,
+    (signal) => readTree(repository, revision, directory, signal),
+    `tree:${repository.id}:${revision}:${directory}`,
   );
   const crumbs = breadcrumbs(repository.name, directory);
 

@@ -31,6 +31,7 @@ import { OverviewPanel } from './panels/overview.tsx';
 import { ChatPanel } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
+import { ImportLine } from './panels/import-line.tsx';
 import './style.css';
 
 function Workspace() {
@@ -48,7 +49,7 @@ function Workspace() {
   const anyPending = repositoryList.some((candidate) => isPending(candidate.status));
   if (anyPending !== pendingList) setPendingList(anyPending);
   const repository: RepositorySummary | undefined = repositoryList.find((candidate) => candidate.id === selection.repository);
-  const showStart = selection.adding || (!repository && repositories?.state !== 'loading' && repositories !== undefined);
+  const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
   const [selectedMerge] = usePolled(
     repository && selection.merge ? (signal) => findMerge(repository, selection.merge!, signal) : undefined,
@@ -126,14 +127,14 @@ function Workspace() {
   if (showStart) {
     return (
       <>
-        {header}
         <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={reloadRepositories} onOpen={actions.selectRepository} />
       </>
     );
   }
   return (
-    <>
+    <div className="workspace-enter">
       {header}
+      <ImportLine repository={repository} onChooseAnother={actions.startAdding} />
       <div
         className="workspace"
         data-pane={visiblePane(compactPane, width)}
@@ -192,6 +193,7 @@ function Workspace() {
             repository={repository}
             merge={merge}
             inventory={inventory}
+            head={head}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
             onSelectRepositoryPath={actions.openFile}
@@ -274,7 +276,7 @@ function Workspace() {
         </aside>
       </div>
       <PaneSelector active={compactPane} onChange={actions.setCompactPane} />
-    </>
+    </div>
   );
 }
 
