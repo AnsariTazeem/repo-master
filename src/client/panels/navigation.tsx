@@ -15,6 +15,7 @@ export function Explorer({
   merge,
   inventory,
   head,
+  onRetry,
   selectedPath,
   onSelectPath,
 }: {
@@ -23,6 +24,8 @@ export function Explorer({
   inventory?: Loadable<MergeInventory>;
   /** Default branch head, read while no PR is selected. */
   head?: Loadable<string | undefined>;
+  /** Reloads the repository tree after a failed read. */
+  onRetry?: () => void;
   selectedPath?: string;
   onSelectPath: (path: string) => void;
 }) {
@@ -39,7 +42,20 @@ export function Explorer({
   if (!repository) return <p role="status">Choose a repository from the start page to browse its files.</p>;
   if (!merge) {
     if (!head || head.state === 'loading') return <Skeleton label="Reading the repository tree…" rows={6} />;
-    if (head.state === 'error' || !head.value) {
+    if (head.state === 'error') {
+      return (
+        <div className="unavailable" role="alert">
+          <strong>The repository tree could not be loaded</strong>
+          <p>Something went wrong while reading the files.</p>
+          {onRetry && (
+            <button type="button" onClick={onRetry}>
+              Retry
+            </button>
+          )}
+        </div>
+      );
+    }
+    if (!head.value) {
       return (
         <p role="status">
           The repository tree is not available yet. It appears once the import has recorded merged pull requests; wait for the import to
