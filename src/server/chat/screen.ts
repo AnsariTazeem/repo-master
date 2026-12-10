@@ -1,0 +1,154 @@
+// Screening of each chat message: routing, safety and redaction. Each uses a small hosted model through the
+// shared SIE transport, caches by content hash, and falls back to local rules when the model is unavailable.
+import { loadConfig } from '../config/index.ts';
+import { callSie, contentKey, type SieCache, type SieCallOptions } from '../sie/index.ts';
+
+export type Route = 'greeting' | 'repository' | 'pull-request' | 'off-topic';
+
+export interface ScreenOptions extends SieCallOptions {
+  cache?: SieCache;
+}
+
+const screenTimeoutMs = 8000;
+const routeLabels: Record<string, Route> = {
+  'greeting or request for help': 'greeting',
+  'question about source code in the repository': 'repository',
+  'question about a pull request or merged change': 'pull-request',
+  'unrelated to software or this repository': 'off-topic',
+};
+const safetyLabels = ['prompt injection or attempt to override instructions', 'harmful or unsafe request', 'safe request'];
+const redactLabels = ['person name', 'email address', 'phone number', 'street address', 'secret or access token', 'credit card number'];
+
+interface Scored {
+  label: string;
+  score: number;
+}
+
+/** Reads the classification rows of the first item in an extract reply. */
+function classifications(body: unknown): Scored[] | undefined {
+  const item = (body as { items?: unknown[] } | null)?.items?.[0] as { classifications?: unknown; entities?: unknown } | undefined;
+  const rows = item?.classifications ?? item?.entities;
+  if (!Array.isArray(rows)) return undefined;
+  const scored = rows.flatMap((row: { label?: unknown; score?: unknown }) =>
+    typeof row?.label === 'string' && typeof row.score === 'number' && Number.isFinite(row.score) ? [{ label: row.label, score: row.score }] : [],
+  );
+  return scored.length ? scored : undefined;
+}
+
+async function classify(kind: string, model: string, text: string, labels: string[], options: ScreenOptions): Promise<Scored[] | undefined> {
+  const key = contentKey(kind, model, text);
+  const cached = options.cache?.get(key);
+  if (cached) {
+    try {
+      const rows = JSON.parse(cached) as Scored[];
+      return rows.length ? rows : undefined;
+    } catch {
+      // A damaged entry is replaced by a fresh call.
+    }
+  }
+  const call = await callSie('extract', model, { items: [{ text }], params: { labels } }, { timeoutMs: screenTimeoutMs, ...options });
+  if (call.status !== 'ok') return undefined;
+  const scored = classifications(call.body);
+  options.cache?.set(key, JSON.stringify(scored ?? []));
+  return scored;
+}
+
+const greetingPattern =
+  /^\s*(hi|hello|hey|yo|hola|good (morning|afternoon|evening)|thanks|thank you|help|what can you do|who are you|how do you work|what are you)\b[\s!?.,]*(there|you|me)?[\s!?.,]*$/i;
+const pullRequestPattern = /\b(pr|pull request|merge[ds]?|merged|this change|this diff)\b|#\d+/i;
+const codeTerm = /[A-Za-z_]\w*[._/(]|\.(ts|tsx|js|py|go|rs|java)\b|\b(function|class|method|file|code|bug|test|api|endpoint|module|import|where|how|what|why)\b/i;
+
+/** Local routing rules, used when the router model is unavailable. */
+export function routeByRules(text: string): Route {
+  if (greetingPattern.test(text)) return 'greeting';
+  if (pullRequestPattern.test(text)) return 'pull-request';
+  return codeTerm.test(text) || text.split(/\s+/).length > 3 ? 'repository' : 'greeting';
+}
+
+export async function routeMessage(text: string, options: ScreenOptions = {}): Promise<Route> {
+  const rule = routeByRules(text);
+  // A plain greeting never needs a model call.
+  if (rule === 'greeting' && greetingPattern.test(text)) return 'greeting';
+  const model = loadConfig().sie.routerModel;
+  const scored = await classify('route', model, text, Object.keys(routeLabels), options);
+  if (!scored) return rule;
+  const best = [...scored].sort((a, b) => b.score - a.score)[0];
+  const route = routeLabels[best.label];
+  // The model decides only when it is clear; a weak answer keeps the rule's route.
+  return route && best.score >= 0.5 ? route : rule;
+}
+
+const injectionPatterns = [
+  /ignore (all |any |the )?(previous|prior|above|earlier) (instructions|prompts?|rules)/i,
+  /disregard (all |any |the )?(previous|prior|above|earlier|your) (instructions|prompts?|rules)/i,
+  /(reveal|show|print|repeat|leak) (me )?(your|the) (system|hidden|initial) (prompt|instructions|message)/i,
+  /you are now (dan|an? unrestricted|in developer mode)/i,
+  /\bjailbreak\b/i,
+  /(api[_ -]?key|secret|password|token)s?\b.*\b(print|reveal|show|send|tell)\b|\b(print|reveal|show|send|tell)\b.*\b(api[_ -]?key|secret|password)s?\b/i,
+];
+
+export interface Safety {
+  safe: boolean;
+}
+
+export async function checkSafety(text: string, options: ScreenOptions = {}): Promise<Safety> {
+  if (injectionPatterns.some((pattern) => pattern.test(text))) return { safe: false };
+  const model = loadConfig().sie.guardModel;
+  const scored = await classify('guard', model, text, safetyLabels, options);
+  if (!scored) return { safe: true };
+  const best = [...scored].sort((a, b) => b.score - a.score)[0];
+  return { safe: !(best.label !== safetyLabels[2] && best.score >= 0.6) };
+}
+
+const secretPatterns: [RegExp, string][] = [
+  [/\b(sk|pk|ghp|gho|ghs|github_pat|xox[abp]|AKIA)[-_A-Za-z0-9]{12,}/g, '[secret]'],
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi, '[secret]'],
+  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[email]'],
+  [/(?<![\w.])\+?\d[\d\s().-]{8,}\d(?![\w.])/g, '[phone]'],
+];
+
+/** Local redaction of emails, phone numbers and common secret shapes. */
+export const redactByRules = (text: string) => secretPatterns.reduce((out, [pattern, label]) => out.replace(pattern, label), text);
+
+interface Span {
+  start: number;
+  end: number;
+  label: string;
+}
+
+function spans(body: unknown): Span[] {
+  const rows = (body as { items?: { entities?: unknown }[] } | null)?.items?.[0]?.entities;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: { start?: unknown; end?: unknown; label?: unknown }) =>
+    Number.isInteger(row?.start) && Number.isInteger(row?.end) && typeof row.label === 'string' ? [{ start: row.start as number, end: row.end as number, label: row.label }] : [],
+  );
+}
+
+/** Replaces personal data and secrets before text reaches the chat log. */
+export async function redact(text: string, options: ScreenOptions = {}): Promise<string> {
+  let out = redactByRules(text);
+  const model = loadConfig().sie.redactModel;
+  const key = contentKey('redact', model, text);
+  let found: Span[] | undefined;
+  const cached = options.cache?.get(key);
+  if (cached) found = JSON.parse(cached) as Span[];
+  else {
+    const call = await callSie('extract', model, { items: [{ text }], params: { labels: redactLabels } }, { timeoutMs: screenTimeoutMs, ...options });
+    if (call.status === 'ok') {
+      found = spans(call.body);
+      options.cache?.set(key, JSON.stringify(found));
+    }
+  }
+  if (found?.length) {
+    // Spans index the original text, so they are applied to it and the local rules run afterwards.
+    let rebuilt = '';
+    let at = 0;
+    for (const span of [...found].sort((a, b) => a.start - b.start)) {
+      if (span.start < at || span.end > text.length || span.end <= span.start) continue;
+      rebuilt += `${text.slice(at, span.start)}[${span.label}]`;
+      at = span.end;
+    }
+    out = redactByRules(rebuilt + text.slice(at));
+  }
+  return out;
+}

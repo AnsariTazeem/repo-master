@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { defaultDatabasePath } from '../config/index.ts';
 import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
-import { type SieUsageStore, createSieUsageStore, sieUsageMigration } from '../sie/index.ts';
+import { type SieBudget, type SieCache, type SieUsageStore, createSieBudget, createSieCache, createSieUsageStore, sieBudgetMigration, sieUsageMigration } from '../sie/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
 
@@ -100,6 +100,7 @@ export const migrations = [
   `ALTER TABLE visitors ADD COLUMN active_at INTEGER;`,
   sieUsageMigration,
   embeddingMigration,
+  sieBudgetMigration,
 ];
 
 export const defaultMergeLimit = 30;
@@ -173,6 +174,8 @@ export interface Store extends CatalogSource, VisitorCollections {
   graph: GraphStore;
   /** Per-day record of calls to the hosted models. */
   sieUsage: SieUsageStore;
+  sieBudget: SieBudget;
+  sieCache: SieCache;
   /** Vectors of embedded code, kept by content hash. */
   embeddings: EmbeddingStore;
   close(): void;
@@ -277,6 +280,8 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   return {
     graph,
     sieUsage: createSieUsageStore(db),
+    sieBudget: createSieBudget(db),
+    sieCache: createSieCache(db),
     embeddings,
     repositories: () => {
       const olderRepositories = new Set(

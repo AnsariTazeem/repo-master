@@ -4,7 +4,7 @@ import { type CatalogSource, type GithubClient, type MergeRecord, type Repositor
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
-import { createChatLogs } from './chat/index.ts';
+import { createChatLogs, type ChatServices } from './chat/index.ts';
 import type { VisitorCollections } from './visitors/index.ts';
 import type { SemanticSearch } from './embeddings/index.ts';
 import type { SieUsageStore } from './sie/index.ts';
@@ -34,6 +34,8 @@ export interface AppOptions {
   semantic?: SemanticSearch;
   /** Per-day record of hosted model calls; its credit total is part of the health report. */
   sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
+  /** Language model services for chat: usage log, daily token budget, result cache, and transport overrides for tests. */
+  chat?: ChatServices;
   /** Per-client request limits for a public deployment; without them requests are not limited. */
   limits?: RateLimitSettings;
   /** Gives each visitor a private collection of repositories; without it every request sees every repository. */
@@ -53,6 +55,7 @@ export function createApp({
   rerank,
   semantic,
   sieUsage,
+  chat,
   limits,
   visitors,
 }: AppOptions = {}) {
@@ -81,6 +84,7 @@ export function createApp({
     rerank,
     semantic,
     sieUsage,
+    chat,
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
     visitors,

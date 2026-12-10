@@ -3,7 +3,7 @@ import type { GraphStore } from '../indexing/index.ts';
 import type { SemanticSearch } from '../embeddings/index.ts';
 import type { SieUsageStore } from '../sie/index.ts';
 import type { RankOptions } from '../retrieval/index.ts';
-import type { createChatLogs } from '../chat/index.ts';
+import type { ChatServices, createChatLogs } from '../chat/index.ts';
 import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { FastifyRequest } from 'fastify';
@@ -23,6 +23,8 @@ export interface RouteContext {
   semantic?: SemanticSearch;
   /** Per-day record of hosted model calls; its credit total is part of the health report. */
   sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
+  /** Language model services for chat: usage log, daily token budget, result cache. */
+  chat?: ChatServices;
   limiter: ReturnType<typeof createRateLimiter>;
   chatLogs: ReturnType<typeof createChatLogs>;
   /** Per-visitor collections; without them every repository is visible to every request. */

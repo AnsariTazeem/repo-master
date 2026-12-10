@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { loadConfig } from '../../config/index.ts';
 import { AppError } from '../../errors.ts';
 import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
 import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
@@ -13,13 +14,22 @@ const summarize = (repository: RepositoryRecord) => ({
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage }: RouteContext) {
+/** Today's generation tokens and what is left of the site-wide daily budget. */
+function dailyTokens(budget: NonNullable<RouteContext['chat']>['budget'] & object, override?: { dailyInputTokens: number; dailyOutputTokens: number }) {
+  const { sie } = loadConfig();
+  const limits = override ?? { dailyInputTokens: sie.dailyInputTokens, dailyOutputTokens: sie.dailyOutputTokens };
+  const used = budget.today();
+  const left = budget.remaining(limits);
+  return { inputToday: used.input, outputToday: used.output, inputRemaining: left.input, outputRemaining: left.output, resetsAt: new Date(Math.floor(Date.now() / 86_400_000 + 1) * 86_400_000).toISOString() };
+}
+
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, chat }: RouteContext) {
   app.get('/api/health', () => {
     const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
     return {
       status: 'ok',
       github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
-      sie: { creditsToday: sieUsage?.creditsToday() ?? 0 },
+      sie: { creditsToday: sieUsage?.creditsToday() ?? 0, ...(chat?.budget ? { tokens: dailyTokens(chat.budget, chat.limits) } : {}) },
     };
   });
 

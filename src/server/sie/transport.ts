@@ -8,7 +8,7 @@ const retryStatuses = new Set([429, 503]);
 /** One finished call, as reported to the usage sink. It never carries the key or any text sent. */
 export interface SieUsageEntry {
   model: string;
-  operation: 'encode' | 'score';
+  operation: 'encode' | 'score' | 'extract' | 'chat';
   latencyMs: number;
   /** Credits SIE charged for the call; 0 when the reply did not say. */
   creditsCharged: number;
@@ -32,12 +32,12 @@ export interface SieCallOptions {
 
 export type SieCallResult = { status: 'ok'; body: unknown; latencyMs: number; creditsCharged: number } | { status: 'unavailable'; reason: string };
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The key is read from the process environment at call time and only ever placed in the request header. */
 export const sieKey = () => loadConfig().sie.apiKey;
 
-function credits(body: unknown, headers: Headers): number {
+export function credits(body: unknown, headers: Headers): number {
   const fromBody = (body as { credits_charged?: unknown } | null)?.credits_charged;
   if (typeof fromBody === 'number' && Number.isFinite(fromBody) && fromBody >= 0) return fromBody;
   const fromHeader = Number(headers.get('x-sie-credits-debited'));

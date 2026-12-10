@@ -37,7 +37,7 @@ export interface ChatScope {
 }
 
 export interface ActionStep {
-  step: 'impact' | 'retrieve' | 'rank' | 'cite';
+  step: 'impact' | 'retrieve' | 'rank' | 'cite' | 'screen' | 'route' | 'tool' | 'answer';
   outcome: string;
 }
 

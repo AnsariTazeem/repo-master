@@ -38,6 +38,7 @@ const app = createApp({
   rerank: { usage },
   semantic: semantic.search,
   sieUsage: store.sieUsage,
+  chat: { usage, budget: store.sieBudget, cache: store.sieCache },
   backgroundIndexing: true,
   limits: config.limits,
   visitors: store,
