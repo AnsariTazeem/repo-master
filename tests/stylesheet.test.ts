@@ -65,3 +65,9 @@ test("the start page shows while the repository list is loading and nothing is s
   const main = readFileSync(new URL("../src/client/main.tsx", import.meta.url), "utf8");
   assert.match(main, /!selection\.repository \|\|/);
 });
+
+test("the report dock has a solid surface so the 2D map does not show through", () => {
+  const css = readFileSync(new URL("../src/client/style.css", import.meta.url), "utf8");
+  const rule = css.match(/\.dock\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(rule, /background:\s*var\(--card\)/);
+});

@@ -570,8 +570,9 @@ textarea:hover {
   height: clamp(120px, var(--dock-height), calc(100% - 96px));
   padding: 0 0.75rem 0.75rem;
   overflow: hidden;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 32px oklch(0 0 0 / 30%);
+  background: var(--card);
 }
 
 .dock:not(.is-open) {
