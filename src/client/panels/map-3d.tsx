@@ -111,6 +111,9 @@ export function Map3dView({
     if (mapFocus) setPicked({ path: mapFocus.path, base: selectedPath });
   }, [mapFocus]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A node picked on the map belongs to the view it was picked in, so choosing or leaving a PR drops it.
+  useEffect(() => setPicked(undefined), [merge?.number]);
+
   useEffect(() => {
     if (!filterOpen && !legendOpen) return;
     const close = (event: KeyboardEvent) => {

@@ -402,7 +402,7 @@ function Scene({ labelLayer, hoverLabel, graph, visible, edges, highlighted, fra
       let growing = false;
       const attribute = edgeGeometry.getAttribute('position') as BufferAttribute;
       writeEdgePositions(attribute.array as Float32Array, edgeEnds, state.position, (edge) => {
-        const progress = reducedMotion ? 1 : Math.min(1, Math.max(0, (now - state.edgeEpoch - state.delays[edge]) / growSeconds));
+        const progress = reducedMotion ? 1 : Math.min(1, Math.max(0, (now - state.edgeEpoch - (state.delays[edge] ?? 0)) / growSeconds));
         if (progress < 1) growing = true;
         return progress;
       });
@@ -585,6 +585,11 @@ function Bloom() {
     invalidate();
   }, [composer, gl, size, invalidate]);
   useEffect(() => () => composer.dispose(), [composer]);
-  useFrame(() => composer.render(), 1);
+  const frames = useRef(0);
+  useFrame(() => {
+    composer.render();
+    // Counts drawn frames, so a check can tell an idle scene from one that keeps drawing.
+    gl.domElement.dataset.frames = String((frames.current += 1));
+  }, 1);
   return null;
 }
