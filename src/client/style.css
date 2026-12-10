@@ -612,7 +612,7 @@ textarea:hover {
   flex: none;
   position: relative;
   height: 0.75rem;
-  margin: 0 -0.75rem;
+  margin: 0 3.75rem;
   cursor: ns-resize;
   touch-action: none;
 }

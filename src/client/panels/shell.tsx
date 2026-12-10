@@ -26,14 +26,15 @@ export function useThemeEffect(): Theme {
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-/** `[` toggles the left pane and `]` the right pane, except while typing. */
+/** `[` toggles the left pane, `]` the right pane and Escape leaves the selected merge, except while typing. */
 export function usePaneShortcuts() {
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
-      const { toggleLeft, toggleRight } = workspaceStore().getState();
+      const { toggleLeft, toggleRight, selectMerge } = workspaceStore().getState();
       if (event.key === '[') toggleLeft();
       else if (event.key === ']') toggleRight();
+      else if (event.key === 'Escape') selectMerge(undefined);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
