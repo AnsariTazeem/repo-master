@@ -9,14 +9,20 @@ import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-v
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
 import { Skeleton } from './states.tsx';
+import { overviewFacts, overviewSummary } from '../dock-view.ts';
 
 function OverviewGroups({
   report,
   onOpenDiff,
+  onOpenImpact,
+  downstream,
   onSelectPath,
 }: {
   report: OverviewReport;
   onOpenDiff: () => void;
+  onOpenImpact: () => void;
+  /** Downstream effects found by the impact analysis, once known. */
+  downstream?: number;
   onSelectPath: (path: string) => void;
 }) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -26,13 +32,29 @@ function OverviewGroups({
 
   return (
     <div className="overview">
-      <p className="overview-scope">
-        <code>{report.scope}</code> ·{' '}
-        <button type="button" className="count-link" onClick={onOpenDiff}>
+      <p className="overview-summary">{overviewSummary(report)}</p>
+      {report.groups.length > 0 && (
+        <ul className="fact-cards" aria-label="What changed">
+          {overviewFacts(report.groups).map((fact) => (
+            <li key={fact.title} className="fact-card">
+              <strong>{fact.title}</strong>
+              <span>{fact.line}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="overview-counts">
+        <button type="button" className="count-link count-diff" onClick={onOpenDiff}>
           {plural(report.changedFiles, 'changed file')}
         </button>
+        {downstream !== undefined && (
+          <button type="button" className="count-link count-impact" onClick={onOpenImpact}>
+            {plural(downstream, 'downstream effect')}
+          </button>
+        )}
       </p>
       {report.groups.length === 0 && <p>The pinned revisions have identical trees.</p>}
+      {report.groups.length > 0 && <h3 className="overview-heading">Changed files by group</h3>}
       {report.groups.map((group) => {
         const open = toggled[group.id] ?? initiallyOpen.has(group.id);
         const files = visibleItems(group.files, overviewBudget.groupFiles, expanded[group.id] === true);
@@ -96,10 +118,14 @@ function OverviewGroups({
 export function OverviewPanel({
   overview,
   onOpenDiff,
+  onOpenImpact,
+  downstream,
   onSelectPath,
 }: {
   overview?: Loadable<OverviewResult | IndexingState>;
   onOpenDiff: () => void;
+  onOpenImpact: () => void;
+  downstream?: number;
   onSelectPath: (path: string) => void;
 }) {
   if (!overview) return <p>Select a merged PR to see what landed.</p>;
@@ -122,5 +148,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} onOpenDiff={onOpenDiff} onOpenImpact={onOpenImpact} downstream={downstream} onSelectPath={onSelectPath} />;
 }

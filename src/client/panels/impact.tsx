@@ -11,6 +11,8 @@ import { isSelectKey } from '../file-graph.ts';
 import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, sourceWindow, spanLabel, type ImpactSelection } from '../impact-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { plural } from '../format.ts';
+import { callPath, callPathTitle, groupDependents } from '../dock-view.ts';
+import type { MapFilters } from '../map-scene.ts';
 import { coverageBullets } from '../state-view.ts';
 import { IndexingNotice } from './indexing.tsx';
 import { Notice, Skeleton } from './states.tsx';
@@ -144,6 +146,59 @@ function EdgeSource({ repository, step }: { repository: RepositorySummary; step:
   );
 }
 
+/** The path from a dependent down to the changed code as connected boxes, with the source line of the chosen relation. */
+function CallPathView({
+  repository,
+  selection,
+  onSelectStep,
+}: {
+  repository: RepositorySummary;
+  selection: ImpactPathSelection;
+  onSelectStep: (index: number) => void;
+}) {
+  const { dependent, step } = selection;
+  const path = callPath(dependent!);
+  const chosen = step ?? path.steps[0];
+  const range = chosen ? sourceWindow(chosen.span) : undefined;
+  const source = useLoad(
+    chosen && range ? (signal) => readSource(repository, chosen.revision, chosen.path, { start: chosen.span.startLine, end: chosen.span.startLine }, signal) : undefined,
+    `call-source:${repository.id}:${chosen?.revision}:${chosen?.path}:${chosen?.span.startLine}`,
+  );
+  const line = source?.state === 'ready' ? source.value.lines.find((item) => item.number === chosen!.span.startLine)?.text.trim() : undefined;
+  return (
+    <section className="call-path" aria-label="Call path">
+      <header>
+        <h3>{callPathTitle(path)}</h3>
+        <span className="impact-note">Caller → callee</span>
+      </header>
+      <ol className="call-boxes">
+        {path.boxes.map((box, index) => (
+          <li key={`${box.id}:${index}`} className="call-box-item">
+            <div className={`call-box call-box-${index === 0 ? 'caller' : index === path.boxes.length - 1 ? 'changed' : 'via'}`} title={box.path}>
+              <span>{box.role}</span>
+              <strong>{box.name}</strong>
+            </div>
+            {index < path.arrows.length && (
+              <button type="button" className="call-arrow" aria-pressed={chosen === path.steps[index]} onClick={() => onSelectStep(index)}>
+                <span>{path.arrows[index]}</span>
+                <svg viewBox="0 0 48 8" aria-hidden="true">
+                  <path d="M0 4H46M41 1l5 3-5 3" />
+                </svg>
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      {chosen && (
+        <p className="call-source">
+          <span>Source</span> <code>{spanLabel(chosen)}</code>{' '}
+          {line ? <code className="call-line">{line}</code> : source?.state === 'error' ? <span className="impact-note">Source unavailable</span> : null}
+        </p>
+      )}
+    </section>
+  );
+}
+
 const effectNote = (hops: number) => `Possible effect · ${plural(hops, 'hop')}`;
 
 export function ImpactPanel({
@@ -153,7 +208,9 @@ export function ImpactPanel({
   resolved,
   onSelect,
   onExpand,
+  filters,
 }: {
+  filters: MapFilters;
   repository: RepositorySummary;
   impact?: Loadable<ImpactResult | IndexingState>;
   selection?: ImpactSelection;
@@ -183,6 +240,14 @@ export function ImpactPanel({
   }
 
   const selectedFinding = resolved?.finding;
+  const groups = groupDependents(report.findings, filters);
+  const firstFinding = report.findings.find((finding) => finding.dependents.length > 0);
+  const shownPath: ImpactPathSelection | undefined =
+    resolved?.dependent && resolved.finding
+      ? resolved
+      : firstFinding && !selection?.endpoint
+        ? { finding: firstFinding, dependent: firstFinding.dependents[0], step: firstFinding.dependents[0].path[0] }
+        : undefined;
   return (
     <div className="impact">
       {report.coverage.limits.length > 0 && (
@@ -194,6 +259,35 @@ export function ImpactPanel({
         {plural(report.summary.endpoints, 'direct change')}, {plural(report.summary.dependents, 'possible effect')}. A source relationship
         shows what depends on a change. It does not show a runtime result.
       </p>
+      {shownPath && <CallPathView repository={repository} selection={shownPath} onSelectStep={(index) => onSelect({ endpoint: shownPath.finding.changed.id, dependent: shownPath.dependent?.node.id, edge: index })} />}
+      {groups.length > 0 && (
+        <section className="impact-others" aria-label="Other impacted symbols">
+          <h3>Other impacted symbols</h3>
+          {groups.map((group) => (
+            <div key={group.path} className="impact-group">
+              <p className="impact-group-path">
+                <code>{group.path}</code>
+              </p>
+              <ul>
+                {group.items.map(({ finding, dependent }) => (
+                  <li key={`${finding.id}:${dependent.node.id}`}>
+                    <button
+                      type="button"
+                      className="impact-dependent-button"
+                      data-finding={dependent.node.name}
+                      aria-pressed={selection?.endpoint === finding.changed.id && selection?.dependent === dependent.node.id}
+                      title={dependent.node.path}
+                      onClick={() => onSelect({ endpoint: finding.changed.id, dependent: dependent.node.id })}
+                    >
+                      <span className="finding-name">{dependent.node.name}</span> <span className="impact-tag">{effectNote(dependent.hops)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
       <div className="impact-layout">
         <ul className="impact-findings" aria-label="Impact findings">
           {report.findings.map((finding) => {
@@ -211,25 +305,6 @@ export function ImpactPanel({
                   <span className="finding-scope">{finding.changed.scope === 'symbol' ? 'symbol' : 'file-level'}</span>
                 </button>
                 {finding.traversal === 'unavailable' && <p className="impact-note">{finding.reason}</p>}
-                {finding.dependents.length > 0 && (
-                  <ul aria-label={`Dependents of ${finding.changed.name}`}>
-                    {finding.dependents.map((dependent) => (
-                      <li key={dependent.node.id}>
-                        <button
-                          type="button"
-                          className="impact-dependent-button"
-                          data-finding={dependent.node.name}
-                          aria-pressed={endpointSelected && selection?.dependent === dependent.node.id}
-                          title={dependent.node.path}
-                          onClick={() => onSelect({ endpoint: finding.changed.id, dependent: dependent.node.id })}
-                        >
-                          <span className="finding-name">{dependent.node.name}</span>{' '}
-                          <span className="impact-tag">{effectNote(dependent.hops)}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
                 {finding.traversal === 'indexed' && finding.dependents.length === 0 && (
                   <p className="impact-note">No dependents found within {plural(finding.depth, 'hop')} of the indexed files.</p>
                 )}

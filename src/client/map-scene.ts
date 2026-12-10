@@ -208,15 +208,20 @@ export function orbitPoint(center: Point3, key: string, spread = 0.07): Point3 {
 export const sceneSize = { width: 1000, height: 620 } as const;
 
 /** Screen position and size scale of a scene point. The 3D view turns the scene about the vertical axis with perspective. */
-export function project(point: Point3, view: SceneView, yaw = 0.5): { x: number; y: number; scale: number } {
-  const { width, height } = sceneSize;
-  if (view === '2d') return { x: width / 2 + point.x * width * 1.1, y: height / 2 + point.y * height * 1.15, scale: 1 };
+export function project(
+  point: Point3,
+  view: SceneView,
+  yaw = 0.5,
+  size: { width: number; height: number } = sceneSize,
+): { x: number; y: number; scale: number } {
+  const { width, height } = size;
+  if (view === '2d') return { x: width / 2 + point.x * width * 0.95, y: height / 2 + point.y * height * 1.1, scale: 1 };
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
   const x = point.x * cos + point.z * sin;
   const z = point.z * cos - point.x * sin;
   const scale = 1 / (1 + z * 0.9);
-  return { x: width / 2 + x * scale * width * 1.1, y: height / 2 + (point.y * scale + z * 0.12) * height * 1.15, scale };
+  return { x: width / 2 + x * scale * width * 0.95, y: height / 2 + (point.y * scale + z * 0.12) * height * 1.1, scale };
 }
 
 /** Bottom row sentence under the canvas. */

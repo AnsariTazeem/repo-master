@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useWorkspace, workspaceStore } from '../store.ts';
+import { useWorkspace, workspaceStore, type MapView } from '../store.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import {
   type MergeInventory,
@@ -10,6 +10,9 @@ import { type Loadable } from '../hooks.ts';
 import { FileGraphView } from './diff.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
 import { RepositoryMap } from './repository-map.tsx';
+import { MapCanvas } from './map-canvas.tsx';
+import type { ImpactFinding } from '../api.ts';
+import type { ImpactSelection } from '../impact-graph.ts';
 import { Tabs } from './tabs.tsx';
 import { Skeleton, MergeBanner } from './states.tsx';
 
@@ -22,6 +25,12 @@ export function LandedMap({
   onSelectRepositoryPath = onSelectPath,
   impact,
   onSelectEdge,
+  revision,
+  revisionState,
+  findings,
+  impactSelection,
+  onSelectImpact,
+  onMergesFor,
 }: {
   repository?: RepositorySummary;
   merge?: MergeRecord;
@@ -32,10 +41,16 @@ export function LandedMap({
   onSelectRepositoryPath?: (path: string) => void;
   impact?: ImpactPathSelection;
   onSelectEdge: (index: number) => void;
+  /** Revision the graph is drawn from: the landed commit of the selected PR, else the branch head. */
+  revision?: string;
+  revisionState: 'loading' | 'error' | 'ready';
+  findings?: readonly ImpactFinding[];
+  impactSelection?: ImpactSelection;
+  onSelectImpact: (selection: ImpactSelection) => void;
+  onMergesFor: (path: string) => void;
 }) {
   let body;
-  if (impact) body = <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} />;
-  else if (!repository || !merge || !inventory) body = null;
+  if (!repository || !merge || !inventory) body = null;
   else if (inventory.state === 'loading') body = <Skeleton label="Reading the changed paths…" rows={5} />;
   else if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
     body = (
@@ -54,16 +69,24 @@ export function LandedMap({
         onSelectPath={onSelectPath}
       />
     );
-  if (!impact && repository && merge && inventory) {
+  if (repository) {
     body = (
       <MapViews
-        key={`${repository.id}:${merge.number}`}
+        key={`${repository.id}:${merge?.number ?? ''}`}
         repository={repository}
         merge={merge}
-        files={inventory.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : []}
+        revision={revision}
+        revisionState={revisionState}
+        findings={findings}
+        impactSelection={impactSelection}
+        onSelectImpact={onSelectImpact}
+        onMergesFor={onMergesFor}
+        onSelectChangedPath={onSelectPath}
+        files={inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : []}
         selectedPath={selectedPath}
         onSelectPath={onSelectRepositoryPath}
         changes={body}
+        path={impact ? <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} /> : undefined}
       />
     );
   }
@@ -71,7 +94,7 @@ export function LandedMap({
   return (
     <section className="panel map-area" aria-labelledby="map-heading">
       <h1 id="map-heading">Map</h1>
-      <p>{merge ? `Merge scope: PR #${merge.number}` : 'Select a merged PR in the Merged PRs tab to map the files it landed.'}</p>
+      <p className="sr-only">{merge ? `Merge scope: PR #${merge.number}` : 'Select a merged PR in the Merged PRs tab to map the files it landed.'}</p>
       {merge && <MergeBanner merge={merge} />}
       {body}
     </section>
@@ -85,41 +108,88 @@ function MapViews({
   selectedPath,
   onSelectPath,
   changes,
+  revision,
+  revisionState,
+  findings,
+  impactSelection,
+  onSelectImpact,
+  onMergesFor,
+  onSelectChangedPath,
+  path,
 }: {
   repository: RepositorySummary;
-  merge: MergeRecord;
+  merge?: MergeRecord;
+  revision?: string;
+  revisionState: 'loading' | 'error' | 'ready';
+  findings?: readonly ImpactFinding[];
+  impactSelection?: ImpactSelection;
+  onSelectImpact: (selection: ImpactSelection) => void;
+  onMergesFor: (path: string) => void;
+  onSelectChangedPath: (path: string) => void;
   files: readonly ChangedPath[];
   selectedPath?: string;
   onSelectPath: (path: string) => void;
   changes: ReactNode;
+  /** The call path of the selected impact, drawn as a list-style graph. */
+  path?: ReactNode;
 }) {
-  const view = useWorkspace((state) => state.mapView);
-  const directory = useWorkspace((state) => state.mapDirectory);
-  const { setMapView, setMapDirectory: setDirectory } = workspaceStore().getState();
-  return (
-    <Tabs
-      label="Map view"
-      idPrefix="map"
-      active={view}
-      onChange={(id) => setMapView(id as 'changes' | 'repository')}
-      tabs={[
+  const scene = useWorkspace((state) => state);
+  const { mapView, mapDirectory: directory, sceneView, filters, focus, hops, expandedPackages } = scene;
+  const actions = workspaceStore().getState();
+  const graph = {
+    id: 'graph',
+    label: 'Graph',
+    content: (
+      <MapCanvas
+        repository={repository}
+        revision={revision}
+        revisionState={revisionState}
+        mergeNumber={merge?.number}
+        changed={files}
+        findings={findings}
+        selectedPath={selectedPath}
+        onSelectPath={onSelectChangedPath}
+        impactSelection={impactSelection}
+        onSelectImpact={onSelectImpact}
+        view={sceneView}
+        onView={actions.setSceneView}
+        filters={filters}
+        onToggleFilter={actions.toggleFilter}
+        focus={focus}
+        hops={hops}
+        onFocus={actions.setFocus}
+        onHops={actions.setHops}
+        expanded={expandedPackages}
+        onTogglePackage={actions.togglePackage}
+        onMergesFor={onMergesFor}
+      />
+    ),
+  };
+  const tabs = merge
+    ? [
+        graph,
         { id: 'changes', label: 'Changed files', content: changes },
         {
           id: 'repository',
-          label: 'Repository',
+          label: 'Folders',
           content: (
             <RepositoryMap
               repository={repository}
               merge={merge}
               files={files}
               directory={directory}
-              onOpenDirectory={setDirectory}
+              onOpenDirectory={actions.setMapDirectory}
               selectedPath={selectedPath}
               onSelectPath={onSelectPath}
             />
           ),
         },
-      ]}
-    />
+      ]
+    : [graph];
+  if (path) tabs.splice(1, 0, { id: 'path', label: 'Impact path', content: path });
+  return (
+    <div className="map-views" data-single={tabs.length === 1 ? 'true' : undefined}>
+      <Tabs label="Map view" idPrefix="map" active={mapView} onChange={(id) => actions.setMapView(id as MapView)} tabs={tabs} />
+    </div>
   );
 }

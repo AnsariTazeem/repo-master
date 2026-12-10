@@ -8,7 +8,7 @@ export const panesStorageKey = 'repo-master-panes';
 
 export type LeftTab = 'explorer' | 'merges';
 export type ReportTab = 'overview' | 'impact' | 'diff';
-export type MapView = 'graph' | 'changes' | 'repository';
+export type MapView = 'graph' | 'path' | 'changes' | 'repository';
 export type ExplorerMode = 'changed' | 'all';
 
 /** What the address carries: the repository, the merged PR and the landed file. */
