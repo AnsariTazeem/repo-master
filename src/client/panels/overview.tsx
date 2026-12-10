@@ -8,7 +8,7 @@ import { IndexingNotice } from './indexing.tsx';
 import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-view.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
-import { Skeleton } from './states.tsx';
+import { RetryNotice, Skeleton } from './states.tsx';
 import { overviewFacts, overviewSummary } from '../dock-view.ts';
 
 function OverviewGroups({
@@ -132,10 +132,9 @@ export function OverviewPanel({
   if (overview.state === 'loading') return <Skeleton label="Reading the overview…" rows={4} />;
   if (overview.state === 'error') {
     return (
-      <div className="unavailable" role="status">
-        <strong>Overview unavailable</strong>
-        <p>The overview service could not be reached.</p>
-      </div>
+      <RetryNotice title="Overview unavailable" onRetry={overview.retry}>
+        The overview service could not be reached.
+      </RetryNotice>
     );
   }
   if (overview.value.state === 'indexing') return <IndexingNotice title="Indexing this merge" state={overview.value} />;

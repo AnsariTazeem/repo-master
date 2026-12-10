@@ -15,7 +15,7 @@ import { callPath, callPathTitle, groupDependents } from '../dock-view.ts';
 import type { MapFilters } from '../map-scene.ts';
 import { coverageBullets } from '../state-view.ts';
 import { IndexingNotice } from './indexing.tsx';
-import { Notice, Skeleton } from './states.tsx';
+import { Notice, RetryNotice, Skeleton } from './states.tsx';
 
 export interface ImpactPathSelection {
   finding: ImpactFinding;
@@ -222,10 +222,9 @@ export function ImpactPanel({
   if (impact.state === 'loading') return <Skeleton label="Reading the impact…" rows={4} />;
   if (impact.state === 'error') {
     return (
-      <div className="unavailable" role="status">
-        <strong>Impact unavailable</strong>
-        <p>The impact service could not be reached.</p>
-      </div>
+      <RetryNotice title="Impact unavailable" onRetry={impact.retry}>
+        The impact service could not be reached.
+      </RetryNotice>
     );
   }
   const report = impact.value;

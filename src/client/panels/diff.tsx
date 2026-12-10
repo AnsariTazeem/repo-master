@@ -9,7 +9,7 @@ import {
 import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth, isSelectKey, scrollRowIntoView } from '../file-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
-import { Skeleton } from './states.tsx';
+import { RetryNotice, Skeleton } from './states.tsx';
 import { groupChangedFiles, hunkLabel, isBinaryPath, patchCounts, stepHunk } from '../dock-view.ts';
 import type { MapFilters } from '../map-scene.ts';
 import { plural, statusLabels } from '../format.ts';
@@ -50,13 +50,10 @@ export function DiffWorkspace({
   if (!inventory || inventory.state === 'loading') return <Skeleton label="Reading the changed paths…" rows={5} />;
   if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
     return (
-      <div className="unavailable" role="status">
-        <strong>Comparison unavailable</strong>
-        <p>
-          {inventory.state === 'ready' && inventory.value.state === 'unavailable' ? inventory.value.reason : 'The inventory service could not be reached.'} No file
-          inventory is shown for this merge.
-        </p>
-      </div>
+      <RetryNotice title="Comparison unavailable" onRetry={inventory.state === 'error' ? inventory.retry : undefined}>
+        {inventory.state === 'ready' && inventory.value.state === 'unavailable' ? inventory.value.reason : 'The inventory service could not be reached.'} No file
+        inventory is shown for this merge.
+      </RetryNotice>
     );
   }
   const files = inventory.value.files;
@@ -139,10 +136,9 @@ export function FileHunks({
   if (!patch || patch.state === 'loading') body = <Skeleton label="Reading the patch…" rows={6} />;
   else if (patch.state === 'error') {
     body = (
-      <div className="unavailable" role="status">
-        <strong>Patch unavailable</strong>
-        <p>The patch service could not be reached.</p>
-      </div>
+      <RetryNotice title="Patch unavailable" onRetry={patch.retry}>
+        The patch service could not be reached.
+      </RetryNotice>
     );
   } else if (patch.value.state !== 'available') {
     body = (
