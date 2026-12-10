@@ -4,6 +4,7 @@ import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
 import { createGithubClient, tokenNotice } from './repositories/index.ts';
 import { createImportService, createImporter, createIndexWorker } from './jobs/index.ts';
+import type { SieUsageEntry } from './sie/index.ts';
 import { openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 
@@ -14,6 +15,12 @@ const store = openStore(config.databasePath);
 const github = createGithubClient({ token: config.github.token });
 const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers }) : undefined;
 const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
+const usage = {
+  record: (entry: SieUsageEntry) => {
+    store.sieUsage.record(entry);
+    console.info(JSON.stringify({ event: 'sie-call', ...entry }));
+  },
+};
 const app = createApp({
   store,
   github,
@@ -21,6 +28,8 @@ const app = createApp({
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
   graph: store.graph,
+  rerank: { usage },
+  sieUsage: store.sieUsage,
   backgroundIndexing: true,
   limits: config.limits,
   visitors: store,

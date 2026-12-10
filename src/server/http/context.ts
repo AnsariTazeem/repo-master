@@ -1,5 +1,6 @@
 import type { ImportService } from '../jobs/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
+import type { SieUsageStore } from '../sie/index.ts';
 import type { RankOptions } from '../retrieval/index.ts';
 import type { createChatLogs } from '../chat/index.ts';
 import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
@@ -17,6 +18,8 @@ export interface RouteContext {
   backgroundIndexing?: boolean;
   patchLimit?: number;
   rerank?: RankOptions;
+  /** Per-day record of hosted model calls; its credit total is part of the health report. */
+  sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
   limiter: ReturnType<typeof createRateLimiter>;
   chatLogs: ReturnType<typeof createChatLogs>;
   /** Per-visitor collections; without them every repository is visible to every request. */
