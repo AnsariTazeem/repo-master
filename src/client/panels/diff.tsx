@@ -11,7 +11,8 @@ import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth, isSele
 import { frameOffsets } from '../map-camera.ts';
 import { stepHunk } from '../hunk-steps.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
-import { shortRevision, statusLabels } from '../format.ts';
+import { statusLabels } from '../format.ts';
+import { shortHead } from '../explorer-source.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { Skeleton } from './states.tsx';
 
@@ -20,11 +21,11 @@ export function Comparison({ merge }: { merge: MergeRecord }) {
     <dl className="comparison" aria-label="Pinned comparison">
       <dt>Before</dt>
       <dd>
-        <code title="Revision before the merge">{shortRevision(merge.before)}</code>
+        <code title="Revision before the merge">{shortHead(merge.before)}</code>
       </dd>
       <dt>Landed</dt>
       <dd>
-        <code title="Revision after the merge">{shortRevision(merge.landed)}</code>
+        <code title="Revision after the merge">{shortHead(merge.landed)}</code>
       </dd>
     </dl>
   );
@@ -64,6 +65,7 @@ export function DiffInventory({
   } else if (!inventory.value.files.length) {
     body = <p role="status">The pinned revisions have identical trees.</p>;
   } else {
+    const counts = inventory.value.lineCounts;
     body = (
       <table className="inventory">
         <caption>{inventory.value.files.length} changed paths</caption>
@@ -71,6 +73,7 @@ export function DiffInventory({
           <tr>
             <th scope="col">Status</th>
             <th scope="col">Path</th>
+            <th scope="col">Lines</th>
           </tr>
         </thead>
         <tbody ref={rows}>
@@ -93,6 +96,13 @@ export function DiffInventory({
                 >
                   <code>{file.path}</code>
                 </button>
+              </td>
+              <td className="line-counts">
+                {counts?.[file.path] ? (
+                  <>
+                    <span className="count-add">+{counts[file.path].added}</span> <span className="count-remove">−{counts[file.path].removed}</span>
+                  </>
+                ) : null}
               </td>
             </tr>
           ))}

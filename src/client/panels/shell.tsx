@@ -1,7 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, FileText, MessageSquare, Moon, Network, PanelLeft, PanelRight, Sun, X } from 'lucide-react';
 import type { MergeRecord, RepositorySummary } from '../api.ts';
-import { shortRevision } from '../format.ts';
 import { waitingForGithub } from '../state-view.ts';
 import { useWorkspace, workspaceStore } from '../store.ts';
 import {
@@ -26,11 +25,11 @@ export function useThemeEffect(): Theme {
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-/** `[` toggles the left pane, `]` the right pane and Escape leaves the selected merge, except while typing. */
+/** `[` toggles the left pane, `]` the right pane and Escape leaves the selected merge, except while typing or when a popover already used the key. */
 export function usePaneShortcuts() {
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
       const { toggleLeft, toggleRight, selectMerge } = workspaceStore().getState();
       if (event.key === '[') toggleLeft();
       else if (event.key === ']') toggleRight();
@@ -265,9 +264,6 @@ export function MapBar({
             <>
               <span className="map-bar-pr">#{merge.number}</span>
               {merge.title && <span className="map-bar-title">{merge.title}</span>}
-              <code className="map-bar-range">
-                {shortRevision(merge.before)}..{shortRevision(merge.landed)}
-              </code>
               {reportClosed && (
                 <button type="button" className="show-report" onClick={onShowReport}>
                   Show report

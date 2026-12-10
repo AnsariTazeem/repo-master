@@ -11,6 +11,7 @@ import { isSelectKey } from '../file-graph.ts';
 import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, sourceWindow, spanLabel, type ImpactSelection } from '../impact-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { plural } from '../format.ts';
+import { assessRisk, groupByDistance } from '../impact-groups.ts';
 import { coverageBullets } from '../state-view.ts';
 import { IndexingNotice } from './indexing.tsx';
 import { Notice, Skeleton } from './states.tsx';
@@ -144,6 +145,8 @@ function EdgeSource({ repository, step }: { repository: RepositorySummary; step:
   );
 }
 
+const riskLabels = { low: 'Low', medium: 'Medium', high: 'High' } as const;
+
 const effectNote = (hops: number) => `Possible effect · ${plural(hops, 'hop')}`;
 
 export function ImpactPanel({
@@ -153,6 +156,7 @@ export function ImpactPanel({
   resolved,
   onSelect,
   onExpand,
+  onFocus,
 }: {
   repository: RepositorySummary;
   impact?: Loadable<ImpactResult | IndexingState>;
@@ -160,6 +164,8 @@ export function ImpactPanel({
   resolved?: ImpactPathSelection;
   onSelect: (selection: ImpactSelection) => void;
   onExpand: (endpoint: string) => void;
+  /** Focuses a file on the map. */
+  onFocus: (path: string) => void;
 }) {
   if (!impact) return <p>Select a merged PR to see what depends on its changes.</p>;
   if (impact.state === 'loading') return <Skeleton label="Reading the impact…" rows={4} />;
@@ -183,6 +189,8 @@ export function ImpactPanel({
   }
 
   const selectedFinding = resolved?.finding;
+  const groups = groupByDistance(report.findings);
+  const risk = assessRisk(report);
   return (
     <div className="impact">
       {report.coverage.limits.length > 0 && (
@@ -195,43 +203,60 @@ export function ImpactPanel({
         shows what depends on a change. It does not show a runtime result.
       </p>
       <div className="impact-layout">
-        <ul className="impact-findings" aria-label="Impact findings">
+        <div className="impact-findings" aria-label="Impact findings">
+          <section className={`impact-risk risk-${risk.level}`} aria-label="Risk level">
+            <h3>
+              Risk <strong className="impact-risk-level">{riskLabels[risk.level]}</strong>
+            </h3>
+            <ul>
+              {risk.drivers.map((driver) => (
+                <li key={driver}>{driver}</li>
+              ))}
+            </ul>
+          </section>
+          {groups.map((group) => (
+            <section key={group.id} className="impact-group" data-distance={group.id} aria-label={group.label}>
+              <h3>
+                {group.label} <span className="impact-note">{group.items.length}</span>
+              </h3>
+              <ul>
+                {group.items.map((item) => {
+                  const endpointSelected = selection?.endpoint === item.endpoint;
+                  const pressed = endpointSelected && (item.dependent ? selection?.dependent === item.dependent : !selection?.dependent);
+                  return (
+                    <li key={`${item.endpoint}:${item.dependent ?? ''}`} className="impact-item">
+                      <button
+                        type="button"
+                        className={item.dependent ? 'impact-dependent-button' : 'impact-endpoint'}
+                        data-finding={item.name}
+                        aria-pressed={pressed}
+                        title={item.path}
+                        onClick={() => onSelect(item.dependent ? { endpoint: item.endpoint, dependent: item.dependent } : { endpoint: item.endpoint })}
+                      >
+                        <span className="finding-name">{item.name}</span> <span className="impact-tag">{item.reason}</span>
+                      </button>
+                      <button type="button" className="impact-focus" aria-label={`Show ${item.name} on the map`} onClick={() => onFocus(item.path)}>
+                        Show on map
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
           {report.findings.map((finding) => {
             const endpointSelected = selection?.endpoint === finding.changed.id;
             return (
-              <li key={finding.id} className="impact-finding">
-                <button
-                  type="button"
-                  className="impact-endpoint"
-                  aria-pressed={endpointSelected && !selection?.dependent}
-                  onClick={() => onSelect({ endpoint: finding.changed.id })}
-                >
-                  <span className="impact-tag impact-tag-direct">Direct change</span>{' '}
-                  <span className="finding-name">{finding.changed.name}</span>{' '}
-                  <span className="finding-scope">{finding.changed.scope === 'symbol' ? 'symbol' : 'file-level'}</span>
-                </button>
-                {finding.traversal === 'unavailable' && <p className="impact-note">{finding.reason}</p>}
-                {finding.dependents.length > 0 && (
-                  <ul aria-label={`Dependents of ${finding.changed.name}`}>
-                    {finding.dependents.map((dependent) => (
-                      <li key={dependent.node.id}>
-                        <button
-                          type="button"
-                          className="impact-dependent-button"
-                          data-finding={dependent.node.name}
-                          aria-pressed={endpointSelected && selection?.dependent === dependent.node.id}
-                          title={dependent.node.path}
-                          onClick={() => onSelect({ endpoint: finding.changed.id, dependent: dependent.node.id })}
-                        >
-                          <span className="finding-name">{dependent.node.name}</span>{' '}
-                          <span className="impact-tag">{effectNote(dependent.hops)}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+              <div key={finding.id} className="impact-finding">
+                {finding.traversal === 'unavailable' && (
+                  <p className="impact-note">
+                    {finding.changed.name}: {finding.reason}
+                  </p>
                 )}
                 {finding.traversal === 'indexed' && finding.dependents.length === 0 && (
-                  <p className="impact-note">No dependents found within {plural(finding.depth, 'hop')} of the indexed files.</p>
+                  <p className="impact-note">
+                    No dependents of {finding.changed.name} found within {plural(finding.depth, 'hop')} of the indexed files.
+                  </p>
                 )}
                 {finding.hidden.reason.map((reason) => (
                   <p key={reason} className="impact-note">
@@ -243,10 +268,10 @@ export function ImpactPanel({
                     Expand to {report.depth.max} hops
                   </button>
                 )}
-              </li>
+              </div>
             );
           })}
-        </ul>
+        </div>
         <div className="impact-detail">
           {resolved?.dependent ? (
             <>
