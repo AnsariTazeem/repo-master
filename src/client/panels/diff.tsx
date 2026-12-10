@@ -8,7 +8,7 @@ import {
 } from '../api.ts';
 import { buildFileGraph, fileGraphLayout, fileGraphNodeX, fileGraphWidth, isSelectKey, scrollRowIntoView } from '../file-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
-import { statusLabels } from '../format.ts';
+import { shortRevision, statusLabels } from '../format.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { Skeleton } from './states.tsx';
 
@@ -17,11 +17,11 @@ export function Comparison({ merge }: { merge: MergeRecord }) {
     <dl className="comparison" aria-label="Pinned comparison">
       <dt>Before</dt>
       <dd>
-        <code>{merge.before}</code>
+        <code title="Revision before the merge">{shortRevision(merge.before)}</code>
       </dd>
       <dt>Landed</dt>
       <dd>
-        <code>{merge.landed}</code>
+        <code title="Revision after the merge">{shortRevision(merge.landed)}</code>
       </dd>
     </dl>
   );
