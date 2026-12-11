@@ -1,4 +1,4 @@
-import { prepareRepository } from '../git/index.ts';
+import { directoryBytes, prepareRepository } from '../git/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
 import { type GithubClient, GithubError, ImportFailure, type ImportStatus, resolveLanding } from '../repositories/index.ts';
 import { isStoreBusy, releaseLockedJob, type ImportCursor, type ImportJob, type Store } from '../store/index.ts';
@@ -80,6 +80,20 @@ export function createImporter({
 }: ImporterOptions): Importer {
   const backoffAt = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
 
+  /** Records the size of one repository's Git data; only that repository's directory is read. */
+  async function measure(repositoryId: number, path: string) {
+    try {
+      store.setGitBytes(repositoryId, await directoryBytes(path));
+    } catch (error) {
+      if (isStoreBusy(error)) throw error;
+    }
+  }
+
+  /** Measures repositories stored before sizes were tracked. */
+  async function backfillSizes() {
+    for (const repository of store.unmeasuredRepositories()) await measure(repository.id, localRepositoryPath(gitRoot, repository));
+  }
+
   async function importJob(job: ImportJob): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor: ImportCursor } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
     const { owner, name, repositoryId } = job;
     const gitPath = localRepositoryPath(gitRoot, job);
@@ -148,6 +162,7 @@ export function createImporter({
         if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...merge, status: 'failed', reason: failure.reason }))) return 'lost';
       }
     }
+    await measure(repositoryId, gitPath);
     if (retryable && job.attempt < job.maxAttempts) return 'retry';
     return { outcome: 'finished', cursor: advanceCursor(cursor, pulls, older ? 'older' : 'refresh', job.limit) };
   }
@@ -276,6 +291,7 @@ export function createImporter({
     },
     start: (intervalMs) => {
       stopping = false;
+      void backfillSizes().catch(() => undefined);
       timer ??= setInterval(kick, intervalMs);
       timer.unref();
       kick();

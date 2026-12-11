@@ -1,6 +1,5 @@
 import { rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { directoryBytes } from '../git/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
 import { type GithubClient, GithubError, RequestError, findRepository, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
 import type { Store } from '../store/index.ts';
@@ -47,7 +46,7 @@ export function createImportService({
   /** Removes least recently used repositories that have no pending job until the Git data fits the cap. */
   const makeRoom = async (target: { owner: string; name: string }) => {
     if (!maxGitBytes || !gitRoot) return;
-    let used = await directoryBytes(gitRoot);
+    let used = store.gitBytes();
     while (used > maxGitBytes) {
       const victim = store.evictionCandidate(target);
       if (!victim) {
@@ -57,7 +56,7 @@ export function createImportService({
         );
       }
       const path = localRepositoryPath(gitRoot, victim);
-      const size = await directoryBytes(path);
+      const size = store.repositoryGitBytes(victim.owner, victim.name);
       store.removeRepository(victim.owner, victim.name);
       await rm(path, { recursive: true, force: true });
       await rmdir(dirname(path)).catch(() => undefined);

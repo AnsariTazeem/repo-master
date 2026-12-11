@@ -110,6 +110,8 @@ export const migrations = [
    DELETE FROM embedding_units WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
    DELETE FROM embedding_progress WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
    DELETE FROM repositories WHERE id IN (SELECT id ${legacySeedRepositories});`,
+  `ALTER TABLE repositories ADD COLUMN git_bytes INTEGER;
+   ALTER TABLE repositories ADD COLUMN head_revision TEXT;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -221,6 +223,14 @@ export interface Store extends CatalogSource, VisitorCollections {
   evictionCandidate(exclude?: { owner: string; name: string }): { owner: string; name: string } | undefined;
   /** Deletes a repository with its merges, jobs, cursors and graph snapshots. */
   removeRepository(owner: string, name: string): void;
+  /** Records the size of a repository's Git data, measured after a fetch. */
+  setGitBytes(repositoryId: number, bytes: number): void;
+  /** Bytes of Git data tracked across every repository; repositories not yet measured count as zero. */
+  gitBytes(): number;
+  /** Tracked Git data size of one repository. */
+  repositoryGitBytes(owner: string, name: string): number;
+  /** Repositories whose Git data size has never been recorded. */
+  unmeasuredRepositories(): { id: number; owner: string; name: string }[];
   /** Inserts a merge; an existing ready or partial merge is never changed. */
   saveMerge(repositoryId: number, merge: MergeRecord): void;
 }
@@ -628,6 +638,21 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .get(repositoryId);
       return row?.at ? String(row.at) : undefined;
     },
+
+    setGitBytes: (repositoryId, bytes) => {
+      db.prepare('UPDATE repositories SET git_bytes = ? WHERE id = ?').run(Math.max(0, Math.round(bytes)), repositoryId);
+    },
+
+    gitBytes: () => Number(db.prepare('SELECT COALESCE(SUM(git_bytes), 0) AS total FROM repositories').get()?.total ?? 0),
+
+    repositoryGitBytes: (owner, name) =>
+      Number(db.prepare('SELECT COALESCE(git_bytes, 0) AS bytes FROM repositories WHERE owner = ? AND name = ?').get(owner, name)?.bytes ?? 0),
+
+    unmeasuredRepositories: () =>
+      db
+        .prepare('SELECT id, owner, name FROM repositories WHERE git_bytes IS NULL ORDER BY id')
+        .all()
+        .map((row) => ({ id: Number(row.id), owner: String(row.owner), name: String(row.name) })),
 
     saveMerge: (repositoryId, merge) => {
       db.prepare(
