@@ -15,7 +15,7 @@ import { mockGithubFetch } from './support/mock-github.ts';
 
 const env = { ...process.env, GIT_CONFIG_COUNT: '0', GIT_NO_LAZY_FETCH: '1' };
 const gitIn = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env }).trim();
-const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1';
+const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1';
 const identity = { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } };
 
 /** A source repository with a TypeScript helper, a component that uses it, and one squash-merged change. */

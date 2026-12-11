@@ -29,6 +29,8 @@ export interface LandingContext {
   remote: string;
   /** Replaces the default fetch of one pull request's commits, so a caller can fetch many pull requests together. */
   pin?: (request: PinRequest) => Promise<void>;
+  /** Runs a fetch into the repository so it does not overlap other fetches into the same repository. */
+  exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
 /** The two commits of one pull request that must be stored locally, and how much history to fetch. */
@@ -142,7 +144,8 @@ export async function resolveLanding(context: LandingContext, listed: ListedPull
       if (commits <= maxRebaseCommits) {
         const count = commits;
         try {
-          await fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1);
+          const fetch = () => fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1);
+          await (context.exclusive ? context.exclusive(fetch) : fetch());
         } catch {
           throw new ImportFailure(`The commits for PR #${pull.number} could not be fetched.`, true);
         }

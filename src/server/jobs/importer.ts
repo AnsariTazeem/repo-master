@@ -128,6 +128,13 @@ export function createImporter({
     const window = older ? { olderThan: cursor.oldest } : refreshing && since ? { since } : undefined;
     const listLimit = refreshing ? Math.max(job.limit, refreshLimit) : job.limit;
     let retryable = 0;
+    // Fetches into one repository run one at a time while pull requests are resolved concurrently.
+    let fetching: Promise<unknown> = Promise.resolve();
+    const exclusive = <T,>(work: () => Promise<T>): Promise<T> => {
+      const result = fetching.then(work, work);
+      fetching = result.catch(() => undefined);
+      return result;
+    };
     type Stop = 'lost' | { outcome: 'rate-limited'; retryAfterMs: number; reason: string };
     /** Resolves the listed pulls that are not done yet; returns when the job must stop early. */
     const resolve = async (pulls: Awaited<ReturnType<GithubClient['mergedPulls']>>): Promise<Stop | undefined> => {
@@ -178,7 +185,7 @@ export function createImporter({
           if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, lost: true };
           let pin: PinRequest | undefined;
           const landing = await resolveLanding(
-            { github, owner, name, gitPath, remote, pin: async (request) => void (pin = request) },
+            { github, owner, name, gitPath, remote, exclusive, pin: async (request) => void (pin = request) },
             listed,
           );
           return { listed, landing, pin };
@@ -213,7 +220,7 @@ export function createImporter({
         }
         const fetchable = batch.filter((item) => item.landing && item.pin && !item.error);
         const pinFailures = fetchable.length
-          ? await pinBatch({ gitPath, remote }, fetchable.map((item) => item.pin!), () => measure(repositoryId, gitPath))
+          ? await exclusive(() => pinBatch({ gitPath, remote }, fetchable.map((item) => item.pin!), () => measure(repositoryId, gitPath)))
           : new Map<number, ImportFailure>();
         let rateLimit: GithubError | undefined;
         const unresolved: typeof pending = [];
@@ -266,14 +273,19 @@ export function createImporter({
     };
 
     // A small first page lets the first merges appear quickly; the full listing follows.
-    let pulls: Awaited<ReturnType<GithubClient['mergedPulls']>> = [];
+    let pulls: Awaited<ReturnType<GithubClient['mergedPulls']>> | undefined;
     if (listLimit > firstPageSize) {
-      const stop = await resolve(await github.mergedPulls(owner, name, job.branch, firstPageSize, window));
+      const first = await github.mergedPulls(owner, name, job.branch, firstPageSize, window);
+      const stop = await resolve(first);
+      if (stop) return stop;
+      // A short first page of an unfiltered listing already holds every merge.
+      if (!window && first.length < firstPageSize) pulls = first;
+    }
+    if (!pulls) {
+      pulls = await github.mergedPulls(owner, name, job.branch, listLimit, window);
+      const stop = await resolve(pulls);
       if (stop) return stop;
     }
-    pulls = await github.mergedPulls(owner, name, job.branch, listLimit, window);
-    const stop = await resolve(pulls);
-    if (stop) return stop;
     await measure(repositoryId, gitPath);
     if (retryable && job.attempt < job.maxAttempts) return 'retry';
     return { outcome: 'finished', cursor: advanceCursor(cursor, pulls, older ? 'older' : 'refresh', job.limit) };
