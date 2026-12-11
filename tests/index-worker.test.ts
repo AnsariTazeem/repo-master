@@ -1,7 +1,8 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { createGithubClient } from '../src/server/repositories/github.ts';
 import { createImporter } from '../src/server/jobs/importer.ts';
@@ -154,6 +155,105 @@ test('queued jobs survive a restart and run once the worker starts again', async
   const worker = createIndexWorker({ store: second, gitRoot: repo.root });
   await worker.drain();
   deepStrictEqual(states(second), ['indexed']);
+});
+
+test('a competing SQLite writer does not consume an indexing attempt', async (context) => {
+  const repo = createMergeRepo(context, { 'util.ts': util }, { 'util.ts': util.replace('return 1;', 'return 2;') });
+  const directory = mkdtempSync(join(tmpdir(), 'repo-master-writer-'));
+  const path = join(directory, 'store.db');
+  const store = openStore(path, [repo.repository([[7, 0, 1]])]);
+  const otherWriter = new DatabaseSync(path);
+  context.after(() => {
+    otherWriter.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const { repositoryId } = store.enqueueImport({ owner: 'acme', name: 'app', defaultBranch: 'main' }, 0);
+  const { jobId } = store.enqueueIndex(repositoryId, 7, 0);
+  const worker = createIndexWorker({ store, gitRoot: repo.root });
+  otherWriter.exec('BEGIN IMMEDIATE');
+  strictEqual(await worker.runOnce(), false);
+  otherWriter.exec('ROLLBACK');
+  strictEqual(store.jobState(jobId)?.attempts, 0);
+  strictEqual(await worker.runOnce(), true);
+  strictEqual(store.jobState(jobId)?.attempts, 1);
+  deepStrictEqual(states(store), ['indexed']);
+});
+
+test('a transient lock after claiming does not spend the final indexing attempt', async (context) => {
+  const repo = createMergeRepo(context, { 'util.ts': util }, { 'util.ts': util.replace('return 1;', 'return 2;') });
+  const directory = mkdtempSync(join(tmpdir(), 'repo-master-running-writer-'));
+  const path = join(directory, 'store.db');
+  const store = openStore(path, [repo.repository([[7, 0, 1]])]);
+  const otherWriter = new DatabaseSync(path);
+  context.after(() => {
+    otherWriter.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const { repositoryId } = store.enqueueImport({ owner: 'acme', name: 'app', defaultBranch: 'main' }, 0);
+  const { jobId } = store.enqueueIndex(repositoryId, 7, 0, 1);
+  let time = 0;
+  const worker = createIndexWorker({
+    store: {
+      ...store,
+      claimIndexJob(now, leaseMs) {
+        const job = store.claimIndexJob(now, leaseMs);
+        if (job && time === 0) {
+          otherWriter.exec('BEGIN IMMEDIATE');
+          setTimeout(() => otherWriter.exec('ROLLBACK'), 2_100);
+        }
+        return job;
+      },
+    },
+    gitRoot: repo.root,
+    now: () => time,
+    retryDelayMs: 100,
+  });
+  strictEqual(await worker.runOnce(), true);
+  deepStrictEqual(store.jobState(jobId), { status: 'queued', attempts: 0 });
+  time += 100;
+  strictEqual(await worker.runOnce(), true);
+  strictEqual(store.jobState(jobId)?.attempts, 1);
+  deepStrictEqual(states(store), ['indexed']);
+});
+
+test('a SQLite backup and Git copy recover an expired indexing attempt', async (context) => {
+  const repo = createMergeRepo(context, { 'util.ts': util }, { 'util.ts': util.replace('return 1;', 'return 2;') });
+  const directory = mkdtempSync(join(tmpdir(), 'repo-master-restore-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'source.db');
+  const restoredPath = join(directory, 'restored.db');
+  const store = openStore(path, [repo.repository([[7, 0, 1]])]);
+  try {
+    const { repositoryId } = store.enqueueImport({ owner: 'acme', name: 'app', defaultBranch: 'main' }, 0);
+    const { jobId } = store.enqueueIndex(repositoryId, 7, 0);
+    const abandoned = store.claimIndexJob(0, 100);
+    ok(abandoned);
+    const reader = new DatabaseSync(path, { readOnly: true });
+    try {
+      await backup(reader, restoredPath);
+    } finally {
+      reader.close();
+    }
+    const gitRoot = join(directory, 'git');
+    cpSync(repo.root, gitRoot, { recursive: true });
+    const restored = openStore(restoredPath, []);
+    try {
+      strictEqual(restored.jobState(jobId)?.status, 'running');
+      const worker = createIndexWorker({ store: restored, gitRoot, now: () => 101 });
+      strictEqual(await worker.runOnce(), true);
+      strictEqual(restored.jobState(jobId)?.attempts, 2);
+      deepStrictEqual(states(restored), ['indexed']);
+      ok(restored.graph.findSnapshot({ repository: 'acme/app', commit: repo.commits[1] }));
+      strictEqual(restored.completeJob(abandoned), false);
+      strictEqual(store.jobState(jobId)?.status, 'running');
+    } finally {
+      restored.close();
+    }
+  } finally {
+    store.close();
+  }
 });
 
 test('reads the worker count setting', () => {
