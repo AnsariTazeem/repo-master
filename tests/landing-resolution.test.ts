@@ -59,8 +59,9 @@ test('fetches only the needed commits', async (context) => {
   const { remote, gitPath, resolve } = setup(context);
   await resolve('squash');
   const count = execFileSync('git', ['-C', gitPath, 'rev-list', '--all', '--count'], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
-  strictEqual(count, '2');
-  strictEqual(Number(remote.git('rev-list', '--all', '--count')) > 2, true);
+  // The commits of the pull request's own branch are kept, not the whole history.
+  strictEqual(Number(count) <= 5, true);
+  strictEqual(Number(remote.git('rev-list', '--all', '--count')) > Number(count), true);
 });
 
 test('reports a retryable failure when the commits cannot be fetched', async (context) => {

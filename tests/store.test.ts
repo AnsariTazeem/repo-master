@@ -95,7 +95,9 @@ test('removes legacy seeded collections while preserving explicitly imported rep
   original.add('visitor', imported.owner, imported.name);
   original.close();
   const previous = new DatabaseSync(path);
-  previous.exec(`PRAGMA user_version = ${migrations.length - 1}`);
+  // The seeded-collection cleanup is the migration before the Git size and head columns.
+  previous.exec('ALTER TABLE repositories DROP COLUMN git_bytes; ALTER TABLE repositories DROP COLUMN head_revision;');
+  previous.exec(`PRAGMA user_version = ${migrations.length - 2}`);
   previous.close();
 
   const upgraded = openStore(path);
