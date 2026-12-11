@@ -16,11 +16,24 @@ export function isApiRequest(request: FastifyRequest): boolean {
   return request.routeOptions.url?.startsWith('/api/') || request.url.startsWith('/api/');
 }
 
+const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const forwardedHeaders = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'x-origin-secret'];
+
+/** A health check made on the server itself, not relayed by a proxy. */
+export function isLocalHealthCheck(request: FastifyRequest): boolean {
+  const path = request.url.split('?', 1)[0];
+  return (
+    path === '/api/health' &&
+    loopback.has(request.socket.remoteAddress ?? '') &&
+    forwardedHeaders.every((name) => request.headers[name] === undefined)
+  );
+}
+
 export function applySecurity(app: FastifyInstance, originSecret?: string) {
   if (originSecret) {
     const expected = Buffer.from(originSecret);
     app.addHook('onRequest', async (request, reply) => {
-      if (!isApiRequest(request)) return;
+      if (!isApiRequest(request) || isLocalHealthCheck(request)) return;
       const header = request.headers['x-origin-secret'];
       const received = typeof header === 'string' ? Buffer.from(header) : undefined;
       if (!received || received.length !== expected.length || !timingSafeEqual(received, expected)) {
