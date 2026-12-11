@@ -45,7 +45,13 @@ export async function createSyntheticMonorepo({ packages = 40, filesPerPackage =
   const dir = mkdtempSync(join(tmpdir(), 'repo-master-monorepo-'));
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } }).trim();
   git('init', '--quiet', '--initial-branch=main');
-  for (const [key, value] of [['user.name', 'Fixture'], ['user.email', 'fixture@example.invalid'], ['commit.gpgsign', 'false']]) git('config', key, value);
+  for (const [key, value] of [
+    ['user.name', 'Fixture'],
+    ['user.email', 'fixture@example.invalid'],
+    ['commit.gpgsign', 'false'],
+    ['uploadpack.allowFilter', 'true'],
+    ['uploadpack.allowAnySHA1InWant', 'true'],
+  ]) git('config', key, value);
 
   const child = spawn('git', ['-C', dir, 'fast-import', '--quiet'], { stdio: ['pipe', 'ignore', 'pipe'] });
   let failure = '';
@@ -97,8 +103,25 @@ export async function createSyntheticMonorepo({ packages = 40, filesPerPackage =
 
   const landed = git('rev-parse', 'main');
   const before = git('rev-parse', 'main~1');
+  /** GitHub REST routes for one merged pull request that landed the second commit. */
+  const routes = (owner: string, name: string, number = 1): Record<string, unknown> => ({
+    [`/repos/${owner}/${name}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1`]: [
+      { number, merged_at: '2026-02-01T00:00:00Z', title: 'Change one package' },
+    ],
+    [`/repos/${owner}/${name}/pulls/${number}`]: {
+      html_url: `https://github.com/${owner}/${name}/pull/${number}`,
+      merged_at: '2026-02-01T00:00:00Z',
+      commits: 1,
+      merge_commit_sha: landed,
+      base: { sha: before },
+      head: { sha: landed },
+    },
+    [`/repos/${owner}/${name}/pulls/${number}/commits?per_page=100`]: [{ sha: landed, parents: [{ sha: before }], commit: { message: 'Change one package' } }],
+    [`/repos/${owner}/${name}/commits/${landed}`]: { sha: landed, parents: [{ sha: before }], commit: { message: 'Change one package' } },
+  });
   return {
     dir,
+    routes,
     before,
     landed,
     git,

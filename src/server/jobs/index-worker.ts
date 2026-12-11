@@ -11,6 +11,8 @@ export interface IndexWorkerOptions {
   gitRoot: string;
   /** Jobs indexed at the same time. */
   concurrency?: number;
+  /** Most indexing jobs one visitor's imports may have running at once; 0 means no limit. */
+  perVisitor?: number;
   /** Time before an attempt stops at its next indexing checkpoint and is retried or failed. */
   jobTimeoutMs?: number;
   leaseMs?: number;
@@ -53,6 +55,7 @@ export function createIndexWorker({
   store,
   gitRoot,
   concurrency = defaultWorkerCount,
+  perVisitor = 0,
   jobTimeoutMs = defaultJobTimeoutMs,
   leaseMs = 120_000,
   retryDelayMs = 5_000,
@@ -145,7 +148,7 @@ export function createIndexWorker({
     if (stopping) return undefined;
     let job: IndexJob | undefined;
     try {
-      job = store.claimIndexJob(now(), leaseMs);
+      job = store.claimIndexJob(now(), leaseMs, { perVisitor });
     } catch (error) {
       if (isStoreBusy(error)) return undefined;
       throw error;

@@ -8,6 +8,7 @@ import type { SieUsageEntry } from './sie/index.ts';
 import { createSemanticService, embedSettings } from './embeddings/index.ts';
 import { isStoreBusy, openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
+import { defaultWorkspaceBudget } from './packages/index.ts';
 
 const config = loadConfig();
 const clientRoot = resolve(import.meta.dirname, '../client');
@@ -26,8 +27,16 @@ const semantic = createSemanticService({
   settings: embedSettings(config, usage),
   chunkCap: config.embeddings.chunkCap,
 });
-const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers, embed: semantic.embed }) : undefined;
-const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
+const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers, perVisitor: config.queue.indexJobsPerVisitor, embed: semantic.embed }) : undefined;
+const importer = createImporter({
+  store,
+  github,
+  gitRoot,
+  onIndexQueued: () => indexWorker?.pump(),
+  concurrency: config.queue.concurrency,
+  perVisitor: config.queue.importsPerVisitor,
+  budget: { repositoryMs: config.queue.repositoryMs, mergeMs: config.queue.mergeMs },
+});
 const app = createApp({
   store,
   originSecret: config.originSecret,
@@ -35,6 +44,8 @@ const app = createApp({
   imports: createImportService({ store, github, importer, gitRoot, limits: config.imports }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
+  mapNodeCap: config.tree.mapNodes,
+  workspaceBudget: { ...defaultWorkspaceBudget, maxFiles: config.tree.maxFiles, timeMs: config.tree.timeMs },
   graph: store.graph,
   rerank: { usage },
   semantic: semantic.search,
