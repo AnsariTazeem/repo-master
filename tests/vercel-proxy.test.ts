@@ -157,8 +157,12 @@ test('bounds the forwarded call and returns 504 on timeout', async () => {
 
 test('passes the visitor cookie to the backend and the new cookie back to the browser', async () => {
   reply = () =>
-    new Response('{}', { headers: { 'set-cookie': 'repo_master_visitor=abc; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax' } });
+    new Response('{}', { headers: {
+      'cache-control': 'public, max-age=60',
+      'set-cookie': 'repo_master_visitor=abc; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax',
+    } });
   const response = await proxy(new Request('https://site.example/api/repositories', { headers: { cookie: 'repo_master_visitor=abc' } }));
   assert.equal(new Headers(calls[0].init.headers).get('cookie'), 'repo_master_visitor=abc');
   assert.match(response!.headers.get('set-cookie') ?? '', /^repo_master_visitor=abc;.*HttpOnly.*SameSite=Lax/);
+  assert.equal(response!.headers.get('cache-control'), 'private, no-store');
 });

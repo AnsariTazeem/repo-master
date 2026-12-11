@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 
 /** Largest accepted request body, in bytes. */
@@ -11,9 +12,20 @@ export const securityHeaders = {
   'x-frame-options': 'DENY',
 } as const;
 
-/** Adds the security headers to every response. */
-export function applySecurity(app: FastifyInstance) {
-  app.addHook('onSend', async (_request, reply) => {
+export function applySecurity(app: FastifyInstance, originSecret?: string) {
+  if (originSecret) {
+    const expected = Buffer.from(originSecret);
+    app.addHook('onRequest', async (request, reply) => {
+      if (!request.url.startsWith('/api/')) return;
+      const header = request.headers['x-origin-secret'];
+      const received = typeof header === 'string' ? Buffer.from(header) : undefined;
+      if (!received || received.length !== expected.length || !timingSafeEqual(received, expected)) {
+        return reply.code(403).send({ error: 'Backend access is restricted' });
+      }
+    });
+  }
+  app.addHook('onSend', async (request, reply) => {
     reply.headers(securityHeaders);
+    if (request.url.startsWith('/api/')) reply.header('cache-control', 'private, no-store');
   });
 }

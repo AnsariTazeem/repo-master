@@ -23,6 +23,22 @@ test('sends security headers on successful, failed and unknown routes', async (c
   }
 });
 
+test('keeps API replies private and restricts a configured backend to its proxy', async (context) => {
+  const server = createApp({ catalog: [], originSecret: 'proxy-test' });
+  context.after(() => server.close());
+  for (const value of [undefined, 'wrong-test', 'proxy-test']) {
+    const response = await server.inject({
+      url: '/api/health',
+      headers: value ? { 'x-origin-secret': value } : {},
+    });
+    strictEqual(response.statusCode, value === 'proxy-test' ? 200 : 403);
+    strictEqual(response.headers['cache-control'], 'private, no-store');
+  }
+  const publicPage = await server.inject({ url: '/' });
+  strictEqual(publicPage.statusCode, 404);
+  strictEqual(publicPage.headers['cache-control'], undefined);
+});
+
 test('rejects an oversized request body with 413', async (context) => {
   const response = await app(context).inject({
     method: 'POST',

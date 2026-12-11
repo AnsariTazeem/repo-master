@@ -12,6 +12,7 @@ import type { RankOptions } from './retrieval/index.ts';
 import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
+  originSecret?: string;
   /** Directory holding read-only local Git data; missing data is reported as unavailable. */
   gitRoot?: string;
   /** In-memory repositories, mainly for tests. Ignored when `store` is given. */
@@ -42,6 +43,7 @@ export interface AppOptions {
 
 export function createApp({
   clientRoot,
+  originSecret,
   gitRoot,
   catalog = defaultCatalog,
   store,
@@ -57,7 +59,7 @@ export function createApp({
   visitors,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
-  applySecurity(app);
+  applySecurity(app, originSecret);
   registerErrorHandler(app);
   if (visitors) registerVisitors(app);
   const source: CatalogSource = store ?? { repositories: () => catalog };

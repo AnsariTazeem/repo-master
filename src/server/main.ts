@@ -30,6 +30,7 @@ const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, con
 const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
 const app = createApp({
   store,
+  originSecret: config.originSecret,
   github,
   imports: createImportService({ store, github, importer, gitRoot, limits: config.imports }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
