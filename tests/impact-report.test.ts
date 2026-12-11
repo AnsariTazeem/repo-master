@@ -1,3 +1,4 @@
+import { fixtureCatalog } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -159,7 +160,7 @@ test('a merge of .js and .jsx files gets symbol findings and dependents', async 
 });
 
 test('reports unavailable when no local Git data exists', async (context) => {
-  const app = createApp({ gitRoot: join(tmpdir(), 'repo-master-missing-root') });
+  const app = createApp({ gitRoot: join(tmpdir(), 'repo-master-missing-root'), catalog: fixtureCatalog });
   context.after(() => app.close());
   const response = await app.inject('/api/repositories/cli/cli/merges/15238/impact');
   strictEqual(response.json().state, 'unavailable');

@@ -1,6 +1,6 @@
 import fastifyStatic from '@fastify/static';
 import fastify from 'fastify';
-import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, defaultCatalog, isIndexing, useRepository } from './repositories/index.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
@@ -12,6 +12,7 @@ import type { RankOptions } from './retrieval/index.ts';
 import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
+  originSecret?: string;
   /** Directory holding read-only local Git data; missing data is reported as unavailable. */
   gitRoot?: string;
   /** In-memory repositories, mainly for tests. Ignored when `store` is given. */
@@ -42,8 +43,9 @@ export interface AppOptions {
 
 export function createApp({
   clientRoot,
+  originSecret,
   gitRoot,
-  catalog = defaultCatalog,
+  catalog = [],
   store,
   imports,
   github,
@@ -57,7 +59,7 @@ export function createApp({
   visitors,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
-  applySecurity(app);
+  applySecurity(app, originSecret);
   registerErrorHandler(app);
   if (visitors) registerVisitors(app);
   const source: CatalogSource = store ?? { repositories: () => catalog };

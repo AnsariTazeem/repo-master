@@ -19,9 +19,9 @@ const maxEntries = 200;
 
 /** Keeps the action logs of the most recent answers in memory. */
 export function createChatLogs() {
-  const entries = new Map<string, ChatLog>();
+  const entries = new Map<string, { log: ChatLog; visitorId?: string }>();
   return {
-    record(answer: ChatAnswer, durationMs: number): ChatLog {
+    record(answer: ChatAnswer, durationMs: number, visitorId?: string): ChatLog {
       const log: ChatLog = {
         id: randomUUID(),
         createdAt: new Date().toISOString(),
@@ -34,10 +34,13 @@ export function createChatLogs() {
         citations: answer.citations,
         unverified: answer.unverified,
       };
-      entries.set(log.id, log);
+      entries.set(log.id, { log, visitorId });
       if (entries.size > maxEntries) entries.delete(entries.keys().next().value!);
       return log;
     },
-    read: (id: string) => entries.get(id),
+    read(id: string, visitorId?: string): ChatLog | undefined {
+      const entry = entries.get(id);
+      return entry && entry.visitorId === visitorId ? entry.log : undefined;
+    },
   };
 }

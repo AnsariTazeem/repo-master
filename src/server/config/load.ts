@@ -56,6 +56,8 @@ function parsePort(value: string | undefined): number {
 export interface Config {
   host: string;
   port: number;
+  /** Shared value presented by the reverse proxy when this API is private to that proxy. */
+  originSecret?: string;
   /** Absolute path of the SQLite database. */
   databasePath: string;
   /** Absolute path of the directory that holds local Git data. */
@@ -81,6 +83,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     host: env.HOST ?? '127.0.0.1',
     port: parsePort(env.PORT),
+    originSecret: env.ORIGIN_SECRET || undefined,
     databasePath: resolve(env.REPO_MASTER_DATA ?? defaultDatabasePath),
     gitRoot: resolve(env.REPO_MASTER_GIT_ROOT ?? defaultGitRoot),
     workers: workerCount(env.REPO_MASTER_WORKERS),

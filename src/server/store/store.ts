@@ -2,14 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { defaultDatabasePath } from '../config/index.ts';
 import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
 import { type SieUsageStore, createSieUsageStore, sieUsageMigration } from '../sie/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
-import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
+import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
+
+// The previous startup seeded these records with active status. An import sets the tracked branch and records a job.
+const legacySeedRepositories = `FROM repositories
+  WHERE status = 'active' AND branch IS NULL
+  AND NOT EXISTS (SELECT 1 FROM import_jobs WHERE repository_id = repositories.id AND kind = 'import')`;
 
 export const migrations = [
   `CREATE TABLE repositories (
@@ -100,6 +106,10 @@ export const migrations = [
   `ALTER TABLE visitors ADD COLUMN active_at INTEGER;`,
   sieUsageMigration,
   embeddingMigration,
+  `DELETE FROM graph_snapshots WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM embedding_units WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM embedding_progress WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM repositories WHERE id IN (SELECT id ${legacySeedRepositories});`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -184,6 +194,12 @@ export interface Store extends CatalogSource, VisitorCollections {
   completeJob(job: JobLease): boolean;
   retryJob(job: JobLease, reason: string, runAfter: number): boolean;
   failJob(job: JobLease, reason: string): boolean;
+  /** Returns a leased job to the queue without consuming an attempt. */
+  releaseJob(job: JobLease, runAfter: number): boolean;
+  /** Commits related import writes together only while the attempt owns its lease. */
+  writeImport(job: ImportJob, write: () => void): boolean;
+  /** Publishes the imported merge and its index job together; undefined if the lease was lost. */
+  publishImportedMerge(job: ImportJob, merge: MergeRecord, now: number): { created: boolean } | undefined;
   /** Queues indexing for an imported merge unless a job for it is pending or finished. */
   enqueueIndex(repositoryId: number, number: number, now: number, maxAttempts?: number): { jobId: number; created: boolean };
   /** Leases the next due indexing job; an expired lease is taken over with a new token. */
@@ -209,12 +225,17 @@ export interface Store extends CatalogSource, VisitorCollections {
   saveMerge(repositoryId: number, merge: MergeRecord): void;
 }
 
-export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = defaultCatalog): Store {
+export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = []): Store {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-  migrate(db);
-  seedCatalog(db, seed);
+  const db = new DatabaseSync(path, { timeout: 500 });
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    migrate(db);
+    if (seed.length) seedCatalog(db, seed);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 
   const graph = createGraphStore(db);
   const embeddings = createEmbeddingStore(db);
@@ -274,7 +295,25 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   };
   const owned = "id = ? AND status = 'running' AND attempt_token = ?";
 
-  return {
+  const ownsJob = (job: JobLease) => Boolean(db.prepare(`SELECT id FROM import_jobs WHERE ${owned}`).get(job.id, job.token));
+  const enqueueIndex = (repositoryId: number, number: number, now: number, maxAttempts = defaultIndexAttempts) => {
+    const known = db
+      .prepare(
+        `SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'index' AND merge_number = ?
+         AND status IN ('queued', 'running', 'done') ORDER BY id LIMIT 1`,
+      )
+      .get(repositoryId, number);
+    if (known) return { jobId: Number(known.id), created: false };
+    const inserted = db
+      .prepare(
+        `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
+         VALUES (?, '', 0, 'queued', ?, ?, 'index', ?)`,
+      )
+      .run(repositoryId, maxAttempts, now, number);
+    return { jobId: Number(inserted.lastInsertRowid), created: true };
+  };
+
+  const store: Store = {
     graph,
     sieUsage: createSieUsageStore(db),
     embeddings,
@@ -433,23 +472,32 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .prepare(`UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL WHERE ${owned}`)
         .run(reason, job.id, job.token).changes > 0,
 
-    enqueueIndex: (repositoryId, number, now, maxAttempts = defaultIndexAttempts) =>
+    releaseJob: (job, runAfter) =>
       transaction(() => {
-        const known = db
-          .prepare(
-            `SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'index' AND merge_number = ?
-             AND status IN ('queued', 'running', 'done') ORDER BY id LIMIT 1`,
-          )
-          .get(repositoryId, number);
-        if (known) return { jobId: Number(known.id), created: false };
-        const inserted = db
-          .prepare(
-            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
-             VALUES (?, '', 0, 'queued', ?, ?, 'index', ?)`,
-          )
-          .run(repositoryId, maxAttempts, now, number);
-        return { jobId: Number(inserted.lastInsertRowid), created: true };
+        const released = db.prepare(
+          `UPDATE import_jobs SET status = 'queued', run_after = ?, attempts = attempts - 1,
+           attempt_token = NULL, lease_expires_at = NULL WHERE ${owned} RETURNING kind, repository_id`,
+        ).get(runAfter, job.id, job.token);
+        if (released?.kind === 'import') store.setRepositoryStatus(Number(released.repository_id), 'queued');
+        return Boolean(released);
       }),
+
+    writeImport: (job, write) =>
+      transaction(() => {
+        if (!ownsJob(job)) return false;
+        write();
+        return true;
+      }),
+
+    publishImportedMerge: (job, merge, now) =>
+      transaction(() => {
+        if (!ownsJob(job)) return undefined;
+        store.saveMerge(job.repositoryId, merge);
+        return enqueueIndex(job.repositoryId, merge.number, now);
+      }),
+
+    enqueueIndex: (repositoryId, number, now, maxAttempts) =>
+      transaction(() => enqueueIndex(repositoryId, number, now, maxAttempts)),
 
     claimIndexJob: (now, leaseMs) =>
       transaction(() => {
@@ -490,8 +538,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
     publishIndex: (job, snapshots, outcome) =>
       transaction(() => {
-        const current = db.prepare(`SELECT id FROM import_jobs WHERE ${owned}`).get(job.id, job.token);
-        if (!current) return false;
+        if (!ownsJob(job)) return false;
         for (const snapshot of snapshots) graph.publishSnapshot(snapshot);
         db.prepare(
           `UPDATE import_jobs SET status = 'done', outcome = ?, failure_reason = NULL, progress_done = progress_total,
@@ -607,20 +654,47 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       );
     },
   };
+  return store;
+}
+
+export function isStoreBusy(error: unknown): boolean {
+  if (!(error instanceof Error) || !('code' in error) || error.code !== 'ERR_SQLITE_ERROR') return false;
+  if (!('errcode' in error) || typeof error.errcode !== 'number') return false;
+  // SQLite puts the primary result code in the low byte, including for extended BUSY and LOCKED codes.
+  const code = error.errcode & 0xff;
+  return code === 5 || code === 6;
+}
+
+/** Tries to return a job while its lease is still valid after SQLite contention. */
+export async function releaseLockedJob(store: Store, job: JobLease, runAfter: number, leaseMs: number): Promise<void> {
+  const deadline = performance.now() + leaseMs;
+  do {
+    try {
+      store.releaseJob(job, runAfter);
+      return;
+    } catch (error) {
+      if (!isStoreBusy(error)) throw error;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await delay(Math.min(remaining, 500));
+  } while (performance.now() < deadline);
 }
 
 function migrate(db: DatabaseSync) {
-  const current = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
-  for (let version = current; version < migrations.length; version += 1) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
+  const versionStatement = db.prepare('PRAGMA user_version');
+  const current = () => Number(versionStatement.get()?.user_version ?? 0);
+  if (current() >= migrations.length) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // A second process may have migrated while we waited for the write lock.
+    for (let version = current(); version < migrations.length; version += 1) {
       db.exec(migrations[version]);
       db.exec(`PRAGMA user_version = ${version + 1}`);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
     }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 }
 

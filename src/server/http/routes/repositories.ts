@@ -24,7 +24,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
   });
 
   app.get('/api/repositories', (request) => {
-    const members = visitors && request.visitorId ? visitors.members(request.visitorId) : undefined;
+    const members = visitors ? (request.visitorId ? visitors.members(request.visitorId) : new Set<string>()) : undefined;
     return { repositories: listRepositories(source).filter((repository) => !members || members.has(repositoryId(repository))).map(summarize) };
   });
 
