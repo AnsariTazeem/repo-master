@@ -11,6 +11,8 @@ const summarize = (repository: RepositoryRecord) => ({
   defaultBranch: repository.defaultBranch,
   status: !repository.status || repository.status === 'active' ? 'ready' : repository.status,
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
+  ...(repository.headRevision ? { headRevision: repository.headRevision } : {}),
+  ...(repository.status === 'browsable' && repository.mergeProgress ? { mergeProgress: repository.mergeProgress } : {}),
 });
 
 export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage }: RouteContext) {

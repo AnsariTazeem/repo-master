@@ -4,6 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createApp } from '../src/server/app.ts';
 import { readTreeLevel } from '../src/server/git/index.ts';
 import { createImporter } from '../src/server/jobs/importer.ts';
 import { localRepositoryPath } from '../src/server/merges/index.ts';
@@ -58,7 +59,7 @@ function setup(context: Context, options: { pulls?: number; concurrency?: number
 test('the repository is browsable at the branch head before any merge is resolved', async (context) => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
-  const { remote, work, importer, enqueue, repository, github } = setup(context, { listing: () => gate });
+  const { remote, work, store, importer, enqueue, repository, github } = setup(context, { listing: () => gate });
   enqueue();
   importer.kick();
   for (let i = 0; i < 400 && repository().status !== 'browsable'; i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
@@ -67,6 +68,11 @@ test('the repository is browsable at the branch head before any merge is resolve
   strictEqual(early.headRevision, remote.head());
   strictEqual(early.merges.length, 0);
   strictEqual(github.stats.pullCalls.length, 0);
+  const app = createApp({ store, gitRoot: work });
+  context.after(() => app.close());
+  const listed = (await app.inject('/api/repositories')).json().repositories[0];
+  strictEqual(listed.status, 'browsable');
+  strictEqual(listed.headRevision, remote.head());
   const tree = await readTreeLevel(localRepositoryPath(work, early), early.headRevision!, '');
   strictEqual(tree.state, 'ok');
   ok(tree.state === 'ok' && tree.tree.entries.some((entry) => entry.name === 'README.md'));

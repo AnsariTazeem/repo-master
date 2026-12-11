@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { listMergePage, readInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { isPending, plural } from '../format.ts';
 import { indexNote } from '../indexing.ts';
-import { mergeProgress, waitingForGithub } from '../state-view.ts';
+import { loadingMerges, mergeProgress, waitingForGithub } from '../state-view.ts';
 import { ProgressBar, Skeleton } from './states.tsx';
 import { mergeRowHeight, mergeRows, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../merge-list.ts';
 
@@ -208,7 +208,12 @@ export function MergedPrs({
 
   return (
     <div className="merged-prs">
-      {pending && rows.length > 0 && <ProgressBar {...indexing} label="Indexing merged PRs" />}
+      {repository.status === 'browsable' && (
+        <p role="status" className="merge-loading">
+          {loadingMerges(repository.mergeProgress)}…
+        </p>
+      )}
+      {pending && repository.status !== 'browsable' && rows.length > 0 && <ProgressBar {...indexing} label="Indexing merged PRs" />}
       {pending && waitingForGithub(repository.failureReason) && (
         <p role="status" className="merge-waiting">
           {waitingForGithub(repository.failureReason)}. Merged PRs resume importing automatically.
