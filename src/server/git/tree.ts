@@ -20,7 +20,12 @@ export interface TreeLevel {
   entries: TreeEntry[];
   /** Entries in the directory, including those left out of `entries`. */
   total: number;
+  /** Entries after this page that were not returned. */
   omitted: number;
+  /** Position of the first entry returned; present when it is not the start. */
+  offset?: number;
+  /** Where the next page starts; present when entries remain. */
+  nextOffset?: number;
 }
 
 export type TreeResult =
@@ -30,7 +35,15 @@ export type TreeResult =
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Reads one directory level of a pinned commit from its Git trees, with a file count per subtree. */
-export async function readTreeLevel(repository: string, revision: string, path: string): Promise<TreeResult> {
+export async function readTreeLevel(
+  repository: string,
+  revision: string,
+  path: string,
+  { offset = 0, limit = maxTreeEntries }: { offset?: number; limit?: number } = {},
+): Promise<TreeResult> {
+  if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > maxTreeEntries) {
+    return { state: 'invalid', error: `Offset must be a whole number and limit a whole number from 1 to ${maxTreeEntries}` };
+  }
   if (!commitPattern.test(revision)) {
     return { state: 'invalid', error: 'The revision must be a full lowercase commit ID' };
   }
@@ -78,7 +91,7 @@ export async function readTreeLevel(repository: string, revision: string, path: 
   const sorted = entries.sort(
     (a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || byName(a.name, b.name),
   );
-  const shown = sorted.slice(0, maxTreeEntries);
+  const shown = sorted.slice(offset, offset + limit);
   try {
     const directories = shown.filter((entry) => entry.kind === 'directory');
     for (let start = 0; start < directories.length; start += countConcurrency) {
@@ -98,7 +111,9 @@ export async function readTreeLevel(repository: string, revision: string, path: 
       path,
       entries: shown,
       total: sorted.length,
-      omitted: Math.max(0, sorted.length - maxTreeEntries),
+      omitted: Math.max(0, sorted.length - offset - shown.length),
+      ...(offset ? { offset } : {}),
+      ...(sorted.length > offset + shown.length ? { nextOffset: offset + shown.length } : {}),
     },
   };
 }
