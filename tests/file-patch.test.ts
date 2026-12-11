@@ -1,12 +1,13 @@
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { parseHunks } from '../src/server/merges/file-patch.ts';
-import { defaultCatalog, type RepositoryRecord } from '../src/server/repositories/catalog.ts';
+import { type RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 
 const numbered = (count: number, edits: Record<number, string> = {}) =>
@@ -149,8 +150,8 @@ test('parses hunk headers without a count', () => {
   deepStrictEqual(hunk.lines.map((line) => line.kind), ['remove', 'add']);
 });
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
-const fixturePresent = existsSync(localRepositoryPath(gitRoot, defaultCatalog[0]));
+const gitRoot = fixtureGitRoot;
+const fixturePresent = existsSync(localRepositoryPath(gitRoot, fixtureCatalog[0]));
 
 test(
   'Rocket.Chat #40991 useOpenRoom.ts hunks match git diff',
@@ -159,7 +160,7 @@ test(
     const app = createApp({ gitRoot });
     context.after(() => app.close());
     const path = 'apps/meteor/client/views/room/hooks/useOpenRoom.ts';
-    const [merge] = defaultCatalog[0].merges;
+    const [merge] = fixtureCatalog[0].merges;
 
     const body = (
       await app.inject(`/api/repositories/RocketChat/Rocket.Chat/merges/40991/files?path=${encodeURIComponent(path)}`)
@@ -168,7 +169,7 @@ test(
 
     const expected = execFileSync(
       'git',
-      ['-C', localRepositoryPath(gitRoot, defaultCatalog[0]), 'diff', '--no-ext-diff', '--no-textconv', '--unified=3', merge.before, merge.landed, '--', path],
+      ['-C', localRepositoryPath(gitRoot, fixtureCatalog[0]), 'diff', '--no-ext-diff', '--no-textconv', '--unified=3', merge.before, merge.landed, '--', path],
       { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: '0' } },
     );
     const lines = expected.split('\n');

@@ -1,3 +1,4 @@
+import { fixtureCatalog, fixtureGitRoot } from '../tests/support/repository-fixtures.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadConfig } from '../src/server/config/index.ts';
@@ -5,7 +6,6 @@ import { createSemanticService, embedSettings } from '../src/server/embeddings/i
 import { localGitPath } from '../src/server/merges/index.ts';
 import type { SieCallOptions } from '../src/server/sie/index.ts';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { maxCandidates } from '../src/server/retrieval/baseline.ts';
 import type { LabeledQuestionResult, LabeledReport } from '../src/server/retrieval/compare.ts';
 import { scoreQuestion, type RetrievalFixture } from '../src/server/retrieval/fixture-eval.ts';
@@ -31,9 +31,9 @@ export interface FixtureEvalOptions {
  * ranker reads the same candidate pool: the first `maxCandidates` baseline results of each question.
  */
 export async function evaluateFixture(options: FixtureEvalOptions): Promise<LabeledReport> {
-  const gitRoot = resolve(options.gitRoot ?? loadConfig().gitRoot);
+  const gitRoot = resolve(options.gitRoot ?? fixtureGitRoot);
   const fixture = JSON.parse(readFileSync(resolve(options.fixturePath ?? 'tests/fixtures/retrieval-questions.json'), 'utf8')) as RetrievalFixture;
-  const store = openStore(':memory:', defaultCatalog);
+  const store = openStore(':memory:', fixtureCatalog);
   const config = loadConfig();
   const semantic =
     options.ranker === 'hybrid'
@@ -53,7 +53,7 @@ export async function evaluateFixture(options: FixtureEvalOptions): Promise<Labe
       if (semantic && !embedded.has(merge.landed)) {
         // Embedding the landed revision is setup, so it is not part of the question's latency.
         embedded.add(merge.landed);
-        const repository = defaultCatalog.find((candidate) => `${candidate.owner}/${candidate.name}` === merge.repository)!;
+        const repository = fixtureCatalog.find((candidate) => `${candidate.owner}/${candidate.name}` === merge.repository)!;
         const repositoryPath = localGitPath(gitRoot, repository)!;
         // A lexical request first, so the merge's revisions are indexed the way a live request indexes them.
         await app.inject({ method: 'POST', url: '/api/retrieve', payload: { repository: merge.repository, merge: question.merge, question: question.question, ranker: 'baseline' } });

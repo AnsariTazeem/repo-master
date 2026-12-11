@@ -7,9 +7,6 @@ import { importView, waitingForGithub } from '../state-view.ts';
 import { useWorkspace, workspaceStore } from '../store.ts';
 import { ThemeToggle } from './shell.tsx';
 
-/** The built-in repository offered as the sample workspace. */
-export const sampleRepositoryUrl = 'https://github.com/RocketChat/Rocket.Chat';
-
 /** Short status text for a repository card. */
 export function repositoryStatusLabel(repository: Pick<RepositorySummary, 'status' | 'failureReason'>): string {
   const view = importView(repository);
@@ -19,7 +16,7 @@ export function repositoryStatusLabel(repository: Pick<RepositorySummary, 'statu
   return 'Import failed';
 }
 
-type Attempt = { phase: 'sending' | 'error'; target?: 'url' | 'sample'; error?: string };
+type Attempt = { phase: 'sending' } | { phase: 'error'; error?: string };
 
 const valuePoints = [
   { Icon: Network, title: 'See the structure', text: 'Browse the whole repository as a map of folders and files.' },
@@ -86,25 +83,21 @@ export function StartPage({
     window.setTimeout(() => onOpen(id), 180);
   };
 
-  const send = async (url: string, target: 'url' | 'sample', branchName: string) => {
-    setAttempt({ phase: 'sending', target });
-    try {
-      const added = await addRepository(url, branchName);
-      onAdded();
-      open(added.id);
-    } catch (error) {
-      setAttempt({ phase: 'error', target, error: error instanceof Error ? error.message : undefined });
-    }
-  };
-
-  const submit = (event?: FormEvent) => {
+  const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (busy) return;
     setTouched(true);
     const result = parseRepositoryInput(value);
     if (!result.ok) return input.current?.focus();
     if (known) return open(known.id);
-    void send(result.url, 'url', branch.trim());
+    setAttempt({ phase: 'sending' });
+    try {
+      const added = await addRepository(result.url, branch.trim());
+      onAdded();
+      open(added.id);
+    } catch (error) {
+      setAttempt({ phase: 'error', error: error instanceof Error ? error.message : undefined });
+    }
   };
 
   const remove = async (repository: RepositorySummary) => {
@@ -121,8 +114,6 @@ export function StartPage({
   };
 
   const failure = attempt?.phase === 'error' ? classifyStartFailure(attempt.error) : undefined;
-  const retry = () => (attempt?.target === 'sample' ? send(sampleRepositoryUrl, 'sample', '') : submit());
-
   return (
     <div className={`start-shell${leaving ? ' is-leaving' : ''}`}>
       <header className="start-header">
@@ -182,8 +173,8 @@ export function StartPage({
                   />
                 )}
               </details>
-              <button type="submit" className="start-primary" disabled={busy} aria-busy={busy && attempt?.target === 'url'}>
-                {busy && attempt?.target === 'url' ? (
+              <button type="submit" className="start-primary" disabled={busy} aria-busy={busy}>
+                {busy ? (
                   <>
                     <LoaderCircle size={14} className="spin" aria-hidden="true" /> Opening…
                   </>
@@ -196,25 +187,11 @@ export function StartPage({
               <div className={`start-failure failure-${failure.kind}`} role="alert">
                 <strong>{failure.title}</strong>
                 <p>{failure.detail}</p>
-                <button type="button" onClick={retry}>
+                <button type="button" onClick={() => void submit()}>
                   Try again
                 </button>
               </div>
             )}
-            <div className="start-divider" role="presentation" />
-            <div className="start-sample">
-              <h2>Explore the sample workspace</h2>
-              <p>Try the graph, merge history, and source evidence with a ready-made repository.</p>
-              <button type="button" className="start-secondary" disabled={busy} onClick={() => send(sampleRepositoryUrl, 'sample', '')}>
-                {busy && attempt?.target === 'sample' ? (
-                  <>
-                    <LoaderCircle size={14} className="spin" aria-hidden="true" /> Opening…
-                  </>
-                ) : (
-                  'Open demo repository'
-                )}
-              </button>
-            </div>
           </div>
         </section>
         <ul className="start-values" aria-label="What you can do">

@@ -1,3 +1,4 @@
+import { fixtureCatalog } from './repository-fixtures.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -25,7 +26,7 @@ export function buildClient(): { directory: string; remove(): void } {
 
 /** The real application over the pinned Rocket.Chat fixture, with a stand-in for GitHub and per-visitor collections. */
 export async function startWorkflowApp(clientRoot: string, gitRoot: string): Promise<WorkflowApp> {
-  const store = openStore(':memory:');
+  const store = openStore(':memory:', fixtureCatalog);
   const { fetch } = mockGithubFetch({
     '/repos/RocketChat/Rocket.Chat': { name: 'Rocket.Chat', default_branch: 'develop', owner: { login: 'RocketChat' } },
   });

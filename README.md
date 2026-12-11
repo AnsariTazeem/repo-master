@@ -109,14 +109,14 @@ An import fetches only the commits each merge needs, as commits and trees withou
 ```sh
 npm ci
 npx playwright-core install chromium
-npm run examples:prepare  # fetch and index the reference merges
+npm run fixture:fetch     # fetch pinned commits for the integration tests
 npm run verify            # typecheck, tests and build
 npm run check:clean-start # start from an empty data directory and check the server
 ```
 
 On Linux, use `npx playwright-core install --with-deps chromium` if Chromium's system libraries are missing.
 
-The reference merges are pinned merges from public repositories used by the test suite and the clean-start check. The clean-start check calls GitHub to add a repository as a new visitor.
+The integration tests use pinned public commits in a separate fixture directory. The clean-start check uses empty temporary storage and needs no GitHub access.
 
 ## License
 

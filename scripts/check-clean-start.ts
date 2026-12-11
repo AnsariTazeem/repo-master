@@ -1,23 +1,26 @@
-// Starts from an empty data directory: prepares the reference merges, starts the server, then checks
-// /api/health and one merge inventory. Uses REPO_MASTER_GIT_ROOT and REPO_MASTER_FETCH_BASE when set.
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+// Starts the built server with empty storage and verifies the application's initial state.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import { inheritedEnvironment, loadConfig } from '../src/server/config/index.ts';
-import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dataDir = mkdtempSync(join(tmpdir(), 'repo-master-clean-start-'));
-const env = { ...inheritedEnvironment(), REPO_MASTER_DATA: join(dataDir, 'repo-master.db'), HOST: '127.0.0.1', PORT: '0' };
+const gitRoot = join(dataDir, 'git');
+const databasePath = join(dataDir, 'repo-master.db');
+const env = {
+  ...inheritedEnvironment(),
+  REPO_MASTER_DATA: databasePath,
+  REPO_MASTER_GIT_ROOT: gitRoot,
+  HOST: '127.0.0.1',
+  PORT: '0',
+};
 
 let stop: (() => Promise<void>) | undefined;
 try {
-  const prepared = spawnSync(process.execPath, ['scripts/prepare-examples.ts'], { cwd: root, env, stdio: 'inherit' });
-  if (prepared.error) throw prepared.error;
-  if (prepared.status !== 0) throw new Error('examples:prepare failed.');
-
   const server = spawn(process.execPath, ['dist/server/main.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = new Promise<number | null>((done) => server.once('close', done));
   stop = async () => {
@@ -33,7 +36,7 @@ try {
   const output = createInterface({ input: server.stdout });
   output.on('line', (line) => process.stdout.write(`${line}\n`));
   const base = await new Promise<string>((ready, reject) => {
-    const timer = setTimeout(() => reject(new Error('The server did not start in time.')), 10_000);
+    const timer = setTimeout(() => reject(new Error('The server did not start in time.')), 60_000);
     server.once('error', reject);
     server.once('close', (code) => {
       clearTimeout(timer);
@@ -50,32 +53,28 @@ try {
   const headers = new Headers();
   const { originSecret } = loadConfig(env);
   if (originSecret) headers.set('x-origin-secret', originSecret);
-  const request = (path: string, init?: RequestInit) => fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(15_000), ...init });
+  const request = (path: string) => fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(15_000) });
 
   const page = await request('/');
   if (!page.ok || !page.headers.get('content-type')?.includes('text/html')) throw new Error('The built application did not serve its HTML.');
   const health = await request('/api/health');
   if (!health.ok || (await health.json()).status !== 'ok') throw new Error(`Unexpected health response (${health.status}).`);
 
-  const repository = defaultCatalog[0];
-  const merge = repository.merges[0];
-  const repositoryName = `${repository.owner}/${repository.name}`;
-  const inventoryPath = `/api/repositories/${repositoryName}/merges/${merge.number}/inventory`;
-  if ((await request(inventoryPath)).status !== 404) throw new Error('A new visitor could read a repository outside their collection.');
-  headers.set('content-type', 'application/json');
-  const added = await request('/api/repositories', { method: 'POST', body: JSON.stringify({ url: `https://github.com/${repositoryName}` }) });
-  const cookie = added.headers.getSetCookie()[0]?.split(';', 1)[0];
-  if (added.status !== 202 || !cookie) throw new Error(`Could not add the reference repository (${added.status}).`);
-  headers.delete('content-type');
-  headers.set('cookie', cookie);
-  const response = await request(inventoryPath);
-  const inventory = (await response.json()) as { state?: string; files?: unknown[] };
-  if (!response.ok || inventory.state !== 'available' || !inventory.files?.length) {
-    throw new Error(`Inventory for ${repository.owner}/${repository.name}#${merge.number} is not available.`);
-  }
+  const response = await request('/api/repositories');
+  const list = (await response.json()) as { repositories?: unknown[] };
+  if (!response.ok || !Array.isArray(list.repositories) || list.repositories.length) throw new Error('A new visitor did not start with an empty collection.');
+  if (existsSync(gitRoot)) throw new Error('The server created Git data before a repository was submitted.');
   await stop();
   stop = undefined;
-  process.stdout.write(`Clean start OK: health ok, ${inventory.files.length} changed files in ${repositoryName}#${merge.number}.\n`);
+  const database = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    if (database.prepare('SELECT COUNT(*) AS total FROM repositories').get()?.total !== 0) {
+      throw new Error('The server stored repository data before a repository was submitted.');
+    }
+  } finally {
+    database.close();
+  }
+  process.stdout.write('Clean start OK: application healthy, empty collection, no Git data.\n');
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

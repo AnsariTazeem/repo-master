@@ -1,14 +1,14 @@
 // Integration checks against the public fixtures. Populate them with `npm run fixture:fetch`.
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog, repositoryId } from '../src/server/repositories/catalog.ts';
+import { repositoryId } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath, type MergeInventory } from '../src/server/merges/inventory.ts';
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const gitRoot = fixtureGitRoot;
 
 const cases = [
   { repository: 'RocketChat/Rocket.Chat', merge: 43647, paths: 7 },
@@ -16,7 +16,7 @@ const cases = [
 ];
 
 for (const { repository: id, merge: number, paths } of cases) {
-  const repository = defaultCatalog.find((candidate) => repositoryId(candidate) === id)!;
+  const repository = fixtureCatalog.find((candidate) => repositoryId(candidate) === id)!;
   const merge = repository.merges.find((candidate) => candidate.number === number)!;
   const path = localRepositoryPath(gitRoot, repository);
 

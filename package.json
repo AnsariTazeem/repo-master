@@ -19,7 +19,6 @@
     "index": "node scripts/index-revision.ts",
     "inspect:merge": "node scripts/inspect-merge.ts",
     "fixture:fetch": "node scripts/fetch-fixture.ts",
-    "examples:prepare": "node scripts/prepare-examples.ts",
     "check:clean-start": "npm run build --silent && node scripts/check-clean-start.ts"
   },
   "dependencies": {

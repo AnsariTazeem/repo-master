@@ -1,6 +1,6 @@
 import fastifyStatic from '@fastify/static';
 import fastify from 'fastify';
-import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, defaultCatalog, isIndexing, useRepository } from './repositories/index.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
@@ -45,7 +45,7 @@ export function createApp({
   clientRoot,
   originSecret,
   gitRoot,
-  catalog = defaultCatalog,
+  catalog = [],
   store,
   imports,
   github,

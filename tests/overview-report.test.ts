@@ -1,8 +1,9 @@
+import { fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
@@ -106,7 +107,7 @@ test('overview is unavailable without local Git data and unknown merges are reje
 });
 
 // Integration checks against the public fixtures. Populate them with `npm run fixture:fetch`.
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const gitRoot = fixtureGitRoot;
 
 async function fixtureOverview(context: TestContext, path: string) {
   const store = openStore(':memory:', []);

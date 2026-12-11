@@ -8,9 +8,14 @@ import { type GraphStore, type PublishInput, createGraphStore, graphMigration } 
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
 import { type SieUsageStore, createSieUsageStore, sieUsageMigration } from '../sie/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
-import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
+import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
+
+// The previous startup seeded these records with active status. An import sets the tracked branch and records a job.
+const legacySeedRepositories = `FROM repositories
+  WHERE status = 'active' AND branch IS NULL
+  AND NOT EXISTS (SELECT 1 FROM import_jobs WHERE repository_id = repositories.id AND kind = 'import')`;
 
 export const migrations = [
   `CREATE TABLE repositories (
@@ -101,6 +106,10 @@ export const migrations = [
   `ALTER TABLE visitors ADD COLUMN active_at INTEGER;`,
   sieUsageMigration,
   embeddingMigration,
+  `DELETE FROM graph_snapshots WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM embedding_units WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM embedding_progress WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM repositories WHERE id IN (SELECT id ${legacySeedRepositories});`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -216,7 +225,7 @@ export interface Store extends CatalogSource, VisitorCollections {
   saveMerge(repositoryId: number, merge: MergeRecord): void;
 }
 
-export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = defaultCatalog): Store {
+export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = []): Store {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path, { timeout: 500 });
   try {

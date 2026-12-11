@@ -1,14 +1,19 @@
 // Browser check of the whole workflow against the public Rocket.Chat #40991 fixture. Populate it with `npm run fixture:fetch`.
+import { fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, type Page } from 'playwright-core';
 import { horizontalScroll, lowContrastText, overlappingControls } from './support/page-checks.ts';
 import { buildClient, startWorkflowApp, type WorkflowApp } from './support/workflow-app.ts';
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const gitRoot = fixtureGitRoot;
 const shots = process.env.REPO_MASTER_SCREENSHOTS;
+const submitRepository = async (page: Page) => {
+  await page.getByLabel('Public GitHub URL').fill('https://github.com/RocketChat/Rocket.Chat');
+  await page.getByRole('button', { name: 'Open repository', exact: true }).click();
+};
 const repositoryUrl = '/?repository=RocketChat%2FRocket.Chat';
 const hash = /\b[0-9a-f]{8,40}\b/;
 const placeholders = /lorem|undefined|\bnull\b|NaN|\[object|TODO|placeholder/i;
@@ -106,7 +111,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     strictEqual(await page.getByLabel('Public GitHub URL').getAttribute('aria-invalid'), 'true');
     await check('bad address');
 
-    await page.getByRole('button', { name: 'Open demo repository' }).click();
+    await submitRepository(page);
     const navigation = page.getByRole('complementary', { name: 'Repository navigation' });
     await navigation.getByRole('button', { name: 'apps', exact: true }).waitFor();
     const map = page.locator('.map3d[data-ready="true"]');
@@ -375,7 +380,7 @@ test('each visitor sees only their own repositories', async () => {
   const second = await visitor();
   try {
     await first.page.goto(app.url);
-    await first.page.getByRole('button', { name: 'Open demo repository' }).click();
+    await submitRepository(first.page);
     await first.page.getByRole('combobox', { name: 'Repository' }).waitFor();
     await first.page.getByPlaceholder('Ask a question about the code').fill('hi');
     await first.page.getByPlaceholder('Ask a question about the code').press('Enter');
@@ -411,7 +416,7 @@ for (const viewport of [
     try {
       await page.goto(app.url);
       await check('start page');
-      await page.getByRole('button', { name: 'Open demo repository' }).click();
+      await submitRepository(page);
       await page.getByRole('combobox', { name: 'Repository' }).waitFor();
       await check('repository');
       await page.goto(app.url + repositoryUrl + '&merge=40991');
@@ -448,7 +453,7 @@ test('dark theme and reduced motion keep the start page readable', async () => {
     await page.goto(app.url);
     await page.getByRole('button', { name: /Switch to (dark|light) theme/ }).waitFor();
     await check('start page');
-    await page.getByRole('button', { name: 'Open demo repository' }).click();
+    await submitRepository(page);
     await page.getByRole('combobox', { name: 'Repository' }).waitFor();
     await check('repository');
   } finally {

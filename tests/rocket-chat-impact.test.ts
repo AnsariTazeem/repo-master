@@ -1,12 +1,12 @@
 // Integration check against the public Rocket.Chat and GitHub CLI fixtures. Populate them with `npm run fixture:fetch`.
+import { fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
 import { openStore } from '../src/server/store/store.ts';
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const gitRoot = fixtureGitRoot;
 const room = 'apps/meteor/client/views/room';
 
 test('Rocket.Chat #40991 impact reaches RoomRoute and both openers within two hops with evidenced paths', async (context) => {

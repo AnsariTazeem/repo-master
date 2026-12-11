@@ -1,6 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { type BlobFetchReport, fetchBlobs, inspectLandedChanges, runGit } from '../git/index.ts';
-import { type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
+import { type BlobFetchReport, fetchBlobs, runGit } from '../git/index.ts';
 import { buildGraph } from './build-graph.ts';
 import { loadAdapters } from './languages/index.ts';
 import type { GraphStore, PublishInput, SnapshotRecord } from './graph-store.ts';
@@ -28,18 +27,8 @@ export interface IndexRevisionResult {
   created: boolean;
 }
 
-/** Paths changed by a commit: the catalog comparison for a known landed merge, otherwise the diff to its first parent. */
-export async function readChangedPaths(
-  repositoryPath: string,
-  repository: string,
-  commit: string,
-  catalog: RepositoryRecord[] = defaultCatalog,
-): Promise<string[]> {
-  const merge = catalog
-    .find((record) => `${record.owner}/${record.name}` === repository)
-    ?.merges.find((record) => record.landed === commit);
-  if (merge) return (await inspectLandedChanges(repositoryPath, merge.before, commit)).files.filter((file) => file.status !== 'D').map((file) => file.path);
-
+/** Paths changed by a commit compared to its first parent, or to the empty tree at the root. */
+export async function readChangedPaths(repositoryPath: string, commit: string): Promise<string[]> {
   const flags = ['--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '--diff-filter=ACMRT', '-z'];
   const output = await runGit(repositoryPath, ['diff', ...flags, `${commit}^1`, commit, '--']).catch(() =>
     runGit(repositoryPath, ['diff-tree', '--root', '--no-commit-id', '-r', ...flags, commit, '--']),
@@ -64,7 +53,7 @@ export async function buildRevisionSnapshot(
 
   const started = performance.now();
   const revisionPaths = await listRevisionFiles(repositoryPath, commit);
-  const changedPaths = options.changedPaths ?? (await readChangedPaths(repositoryPath, repository, commit));
+  const changedPaths = options.changedPaths ?? (await readChangedPaths(repositoryPath, commit));
   const scope = selectScope(revisionPaths, changedPaths, options.fileBudget ?? defaultFileBudget);
   const sourcePaths = scope.files.filter(isSourcePath);
   const fetched = options.blobs ?? (await fetchBlobs(repositoryPath, sourcePaths.map((path) => ({ commit, path }))));

@@ -1,12 +1,12 @@
 // Integration check against the public Rocket.Chat and GitHub CLI fixtures. Populate them with `npm run fixture:fetch`.
+import { fixtureGitRoot } from './support/repository-fixtures.ts';
 import { ok, strictEqual } from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import type { ChatAnswer } from '../src/server/chat/answer.ts';
 import { openStore } from '../src/server/store/store.ts';
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const gitRoot = fixtureGitRoot;
 const saved = process.env.SIE_API_KEY;
 beforeEach(() => delete process.env.SIE_API_KEY);
 afterEach(() => {

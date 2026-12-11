@@ -1,14 +1,13 @@
 // Integration check against the public Rocket.Chat fixture. Populate it with `npm run fixture:fetch`.
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual } from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
-const fixturePresent = existsSync(localRepositoryPath(gitRoot, defaultCatalog[0]));
+const gitRoot = fixtureGitRoot;
+const fixturePresent = existsSync(localRepositoryPath(gitRoot, fixtureCatalog[0]));
 
 test(
   'Rocket.Chat #40991 inventory matches the known landed files',
