@@ -93,8 +93,8 @@ test('merges resolve with bounded concurrency and a bounded number of fetches', 
   strictEqual(repository().merges.every((merge) => merge.status === 'ready' && merge.basis === 'squash'), true);
   ok(github.stats.peak <= 4, `peak ${github.stats.peak}`);
   ok(github.stats.peak >= 2, `peak ${github.stats.peak}`);
-  // One fetch for the branch head and one per batch of ten pull requests.
-  ok(fetches() <= 5, `${fetches()} fetches`);
+  // One fetch for the branch head and one per group of merges that are resolved together, far fewer than 30.
+  ok(fetches() <= 12, `${fetches()} fetches`);
   ok(fetches() >= 2);
 });
 
@@ -124,4 +124,18 @@ test('an import interrupted while resolving merges resumes with the merges still
   strictEqual(repository().merges.length, 30);
   deepStrictEqual([...github.stats.pullCalls].sort((a, b) => a - b), Array.from({ length: 27 }, (_, index) => index + 1));
   strictEqual(repository().merges.find((merge) => merge.number === 30)?.landed, 'c'.repeat(40));
+});
+
+test('a small first page is listed before the full listing', async (context) => {
+  const { importer, enqueue, github } = setup(context, { concurrency: 4 });
+  const limits: number[] = [];
+  const original = github.client.mergedPulls;
+  github.client.mergedPulls = (...args) => {
+    limits.push(args[3]);
+    return original(...args);
+  };
+  enqueue();
+  await importer.drain();
+  strictEqual(limits[0], 10);
+  ok(limits.length >= 2 && limits[1] > 10);
 });
