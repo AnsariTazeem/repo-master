@@ -13,7 +13,7 @@ test(
   'Rocket.Chat #40991 inventory matches the known landed files',
   { skip: fixturePresent ? false : 'Rocket.Chat fixture missing; run `npm run fixture:fetch`' },
   async (context) => {
-    const app = createApp({ gitRoot });
+    const app = createApp({ gitRoot, catalog: fixtureCatalog });
     context.after(() => app.close());
 
     const response = await app.inject('/api/repositories/RocketChat/Rocket.Chat/merges/40991/inventory');

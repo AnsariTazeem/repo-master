@@ -1,5 +1,5 @@
 // Integration check against the public Rocket.Chat and GitHub CLI fixtures. Populate them with `npm run fixture:fetch`.
-import { fixtureGitRoot } from './support/repository-fixtures.ts';
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { ok, strictEqual } from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
@@ -16,7 +16,7 @@ afterEach(() => {
 
 async function ask(context: { after: (fn: () => Promise<void> | void) => void }, repository: string, merge: number, question: string) {
   const store = openStore(':memory:', []);
-  const app = createApp({ gitRoot, graph: store.graph });
+  const app = createApp({ gitRoot, catalog: fixtureCatalog, graph: store.graph });
   context.after(async () => {
     await app.close();
     store.close();

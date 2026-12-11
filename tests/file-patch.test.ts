@@ -157,7 +157,7 @@ test(
   'Rocket.Chat #40991 useOpenRoom.ts hunks match git diff',
   { skip: fixturePresent ? false : 'Rocket.Chat fixture missing; run `npm run fixture:fetch`' },
   async (context) => {
-    const app = createApp({ gitRoot });
+    const app = createApp({ gitRoot, catalog: fixtureCatalog });
     context.after(() => app.close());
     const path = 'apps/meteor/client/views/room/hooks/useOpenRoom.ts';
     const [merge] = fixtureCatalog[0].merges;

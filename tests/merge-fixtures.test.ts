@@ -24,7 +24,7 @@ for (const { repository: id, merge: number, paths } of cases) {
     `${id} #${number} inventory lists exactly ${paths} paths matching git diff`,
     { skip: existsSync(path) ? false : `${id} fixture missing; run \`npm run fixture:fetch\`` },
     async (context) => {
-      const app = createApp({ gitRoot });
+      const app = createApp({ gitRoot, catalog: fixtureCatalog });
       context.after(() => app.close());
 
       const expected = execFileSync(

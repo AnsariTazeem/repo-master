@@ -1,4 +1,4 @@
-import { fixtureGitRoot } from './support/repository-fixtures.ts';
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -99,7 +99,7 @@ test('overview of a docs-only change needs no symbols', async (context) => {
 });
 
 test('overview is unavailable without local Git data and unknown merges are rejected', async (context) => {
-  const app = createApp({});
+  const app = createApp({ catalog: fixtureCatalog });
   context.after(() => app.close());
   const unavailable = (await app.inject('/api/repositories/RocketChat/Rocket.Chat/merges/40991/overview')).json() as { state: string; reason: string };
   strictEqual(unavailable.state, 'unavailable');
@@ -111,7 +111,7 @@ const gitRoot = fixtureGitRoot;
 
 async function fixtureOverview(context: TestContext, path: string) {
   const store = openStore(':memory:', []);
-  const app = createApp({ gitRoot, graph: store.graph });
+  const app = createApp({ gitRoot, catalog: fixtureCatalog, graph: store.graph });
   context.after(async () => {
     await app.close();
     store.close();

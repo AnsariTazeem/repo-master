@@ -1,5 +1,5 @@
 // Integration check against the public Rocket.Chat and GitHub CLI fixtures. Populate them with `npm run fixture:fetch`.
-import { fixtureGitRoot } from './support/repository-fixtures.ts';
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
@@ -11,7 +11,7 @@ const room = 'apps/meteor/client/views/room';
 
 test('Rocket.Chat #40991 impact reaches RoomRoute and both openers within two hops with evidenced paths', async (context) => {
   const store = openStore(':memory:', []);
-  const app = createApp({ gitRoot, graph: store.graph });
+  const app = createApp({ gitRoot, catalog: fixtureCatalog, graph: store.graph });
   context.after(async () => {
     await app.close();
     store.close();
@@ -50,7 +50,7 @@ test('Rocket.Chat #40991 impact reaches RoomRoute and both openers within two ho
 
 test('GitHub CLI #15238 impact has symbol findings for its changed Go functions with an evidenced dependent', async (context) => {
   const store = openStore(':memory:', []);
-  const app = createApp({ gitRoot, graph: store.graph });
+  const app = createApp({ gitRoot, catalog: fixtureCatalog, graph: store.graph });
   context.after(async () => {
     await app.close();
     store.close();
