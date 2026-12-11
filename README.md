@@ -63,6 +63,8 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `PORT` | `3001` | Port the server listens on. |
 | `REPO_MASTER_DATA` | `.cache/data/repo-master.db` | Path of the SQLite database. |
 | `REPO_MASTER_GIT_ROOT` | `.cache/git` | Directory for local Git data. |
+| `REPO_MASTER_WORKERS` | `1` | Indexing jobs the API process runs concurrently. Use `0` when running the worker separately. |
+| `ORIGIN_SECRET` | unset | When set, API requests must carry this value in the `x-origin-secret` header. |
 | `REPO_MASTER_FETCH_BASE` | `https://github.com/` | Remote prefix used when fetching pinned revisions. |
 | `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
 | `REPO_MASTER_FETCH_FILES` | `4000` | Largest number of files fetched for one merge. |
@@ -105,12 +107,16 @@ An import fetches only the commits each merge needs, as commits and trees withou
 ## Development and testing
 
 ```sh
-npm run verify            # typecheck, tests and build
+npm ci
+npx playwright-core install chromium
 npm run examples:prepare  # fetch and index the reference merges
+npm run verify            # typecheck, tests and build
 npm run check:clean-start # start from an empty data directory and check the server
 ```
 
-The reference merges are pinned merges from public repositories used by the test suite and the clean-start check.
+On Linux, use `npx playwright-core install --with-deps chromium` if Chromium's system libraries are missing.
+
+The reference merges are pinned merges from public repositories used by the test suite and the clean-start check. The clean-start check calls GitHub to add a repository as a new visitor.
 
 ## License
 

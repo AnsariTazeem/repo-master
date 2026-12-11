@@ -1,14 +1,11 @@
 // Browser check of the whole workflow against the public Rocket.Chat #40991 fixture. Populate it with `npm run fixture:fetch`.
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
+import { chromium } from 'playwright-core';
 import { horizontalScroll, lowContrastText, overlappingControls } from './support/page-checks.ts';
 import { buildClient, startWorkflowApp, type WorkflowApp } from './support/workflow-app.ts';
-
-// The browser driver is a development tool that is not part of the package dependencies.
-const { chromium } = createRequire(import.meta.url)('playwright-core');
 
 const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
 const shots = process.env.REPO_MASTER_SCREENSHOTS;
@@ -46,13 +43,16 @@ async function settle(page: any) {
 let app: WorkflowApp;
 let removeClient: () => void;
 let browser: any;
+const hostedKey = process.env.SIE_API_KEY;
 before(async () => {
+  delete process.env.SIE_API_KEY;
   const client = buildClient();
   removeClient = client.remove;
   app = await startWorkflowApp(client.directory, gitRoot);
   browser = await chromium.launch();
 });
 after(async () => {
+  if (hostedKey !== undefined) process.env.SIE_API_KEY = hostedKey;
   await browser?.close();
   await app?.close();
   removeClient?.();
