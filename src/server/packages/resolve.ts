@@ -15,6 +15,8 @@ export interface PackageResolver {
   packageOf(file: string): WorkspacePackage | undefined;
   /** The package a specifier written in `file` points at, when it is another workspace package. */
   resolve(file: string, specifier: string): WorkspacePackage | undefined;
+  /** Repository paths, without extension, a non-relative specifier written in `file` may name; empty for outside packages. */
+  locate(file: string, specifier: string): string[];
   /** Packages a package depends on through TypeScript project references. */
   references(path: string): string[];
 }
@@ -80,6 +82,17 @@ export function createResolver(packages: readonly WorkspacePackage[], tsconfigs:
   }
   aliases.sort((a, b) => b.prefix.length - a.prefix.length);
 
+  const locate = (file: string, specifier: string): string[] => {
+    if (specifier.startsWith('.')) return [];
+    const alias = aliases.find((candidate) => (candidate.wildcard ? specifier.startsWith(candidate.prefix) && specifier.endsWith(candidate.suffix) : specifier === candidate.prefix));
+    if (alias) return [normalize(alias.target + (alias.wildcard ? `/${specifier.slice(alias.prefix.length, specifier.length - alias.suffix.length)}` : ''))];
+    const name = nameList.find((candidate) => specifier === candidate || specifier.startsWith(`${candidate}/`));
+    if (!name) return [];
+    const dir = names.get(name)!.path;
+    const sub = specifier.slice(name.length + 1);
+    return sub ? [`${dir}/src/${sub}`, `${dir}/${sub}`] : [`${dir}/src/index`, `${dir}/index`, `${dir}/src/main`, `${dir}/lib/index`];
+  };
+
   const resolve = (file: string, specifier: string): WorkspacePackage | undefined => {
     const own = packageOf(file);
     let target: WorkspacePackage | undefined;
@@ -98,7 +111,7 @@ export function createResolver(packages: readonly WorkspacePackage[], tsconfigs:
     return target && target !== own ? target : undefined;
   };
 
-  return { packageOf, resolve, references: (path) => [...(references.get(path) ?? [])] };
+  return { packageOf, resolve, locate, references: (path) => [...(references.get(path) ?? [])] };
 }
 
 /** Module specifiers a source file imports. */

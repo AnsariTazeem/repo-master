@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { inheritedEnvironment } from '../config/index.ts';
-import { commitPattern, missingBlobIds, requireCommit, runGit, treeBlobs } from '../git/index.ts';
+import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
 import { adapterConfigured } from './languages/index.ts';
 
 export const defaultFileBudget = 600;
@@ -11,14 +11,14 @@ export const sourceExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '
 /** Paths whose symbols the indexer reads: TypeScript and JavaScript, and the languages with an adapter. */
 export const isSourcePath = (path: string) => sourceExtensions.some((extension) => path.endsWith(extension)) || adapterConfigured(path) !== undefined;
 
-/** Lists every blob path of a commit straight from Git objects. */
+/** Most files and longest time spent listing one revision's tree. */
+const listingLimits = { limit: 2_000_000, timeoutMs: 120_000 };
+
+/** Lists the blob paths of a commit straight from Git objects, streamed so a very large tree is never buffered whole. */
 export async function listRevisionFiles(repository: string, commit: string): Promise<string[]> {
   if (!commitPattern.test(commit)) throw new Error('Revision must be a full lowercase Git commit ID');
   await requireCommit(repository, commit);
-  const output = await runGit(repository, ['ls-tree', '-r', '--full-tree', '-z', '--name-only', commit], {
-    maxBuffer: 512 * 1024 * 1024,
-  });
-  return output.toString('utf8').split('\0').filter(Boolean);
+  return (await streamTreePaths(repository, commit, listingLimits)).paths;
 }
 
 export interface RevisionBlob {
@@ -99,15 +99,26 @@ export interface IndexScope {
   /** Files that matched the neighbourhood but did not fit in the budget. */
   omitted: number;
   fileBudget: number;
+  /** Files left out by the budget, per package, largest first; only present for workspace repositories. */
+  omittedByPackage?: Array<{ package: string; files: number }>;
+}
+
+/** What the scope needs to know about a monorepo's packages. */
+export interface ScopePackages {
+  /** Directory of the package containing a path. */
+  packageOf(path: string): string | undefined;
+  /** Directories of the packages that depend on the given ones. */
+  dependents(packages: readonly string[]): string[];
 }
 
 const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 
 /**
  * Picks the files to index: changed files, their directory siblings, then the files of nearby
- * ancestor directories and their immediate subdirectories, stopping at the budget.
+ * ancestor directories and their immediate subdirectories, stopping at the budget. With package information the
+ * remaining source files of the changed packages come after that, then those of the packages that depend on them.
  */
-export function selectScope(allPaths: string[], changedPaths: string[], fileBudget = defaultFileBudget): IndexScope {
+export function selectScope(allPaths: string[], changedPaths: string[], fileBudget = defaultFileBudget, packages?: ScopePackages): IndexScope {
   if (!Number.isInteger(fileBudget) || fileBudget < 1) throw new Error('File budget must be a positive integer');
   const present = new Set(allPaths);
   const byDirectory = new Map<string, string[]>();
@@ -136,11 +147,32 @@ export function selectScope(allPaths: string[], changedPaths: string[], fileBudg
     }
   }
 
+  if (packages) {
+    const sources = [...allPaths].filter(isSourcePath).sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1));
+    const touched = [...new Set(changed.map((path) => packages.packageOf(path)).filter((path): path is string => path !== undefined))].sort();
+    const addPackages = (selected: readonly string[]) => {
+      const wanted = new Set(selected);
+      for (const path of sources) {
+        const owner = packages.packageOf(path);
+        if (owner !== undefined && wanted.has(owner)) ordered.push(path);
+      }
+    };
+    addPackages(touched);
+    addPackages(packages.dependents(touched));
+  }
   const unique = [...new Set(ordered)];
+  const left = new Map<string, number>();
+  if (packages) {
+    for (const path of unique.slice(fileBudget)) {
+      const owner = packages.packageOf(path) ?? '';
+      left.set(owner, (left.get(owner) ?? 0) + 1);
+    }
+  }
   return {
     directories,
     files: unique.slice(0, fileBudget),
     omitted: Math.max(0, unique.length - fileBudget),
     fileBudget,
+    ...(packages ? { omittedByPackage: [...left.entries()].map(([name, files]) => ({ package: name, files })).sort((a, b) => b.files - a.files || (a.package < b.package ? -1 : 1)) } : {}),
   };
 }
