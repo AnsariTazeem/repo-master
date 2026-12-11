@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 /** Largest accepted request body, in bytes. */
 export const maxBodyBytes = 16 * 1024;
@@ -12,11 +12,15 @@ export const securityHeaders = {
   'x-frame-options': 'DENY',
 } as const;
 
+export function isApiRequest(request: FastifyRequest): boolean {
+  return request.routeOptions.url?.startsWith('/api/') || request.url.startsWith('/api/');
+}
+
 export function applySecurity(app: FastifyInstance, originSecret?: string) {
   if (originSecret) {
     const expected = Buffer.from(originSecret);
     app.addHook('onRequest', async (request, reply) => {
-      if (!request.url.startsWith('/api/')) return;
+      if (!isApiRequest(request)) return;
       const header = request.headers['x-origin-secret'];
       const received = typeof header === 'string' ? Buffer.from(header) : undefined;
       if (!received || received.length !== expected.length || !timingSafeEqual(received, expected)) {
@@ -26,6 +30,6 @@ export function applySecurity(app: FastifyInstance, originSecret?: string) {
   }
   app.addHook('onSend', async (request, reply) => {
     reply.headers(securityHeaders);
-    if (request.url.startsWith('/api/')) reply.header('cache-control', 'private, no-store');
+    if (isApiRequest(request)) reply.header('cache-control', 'private, no-store');
   });
 }
