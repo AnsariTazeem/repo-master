@@ -27,7 +27,7 @@ const semantic = createSemanticService({
   chunkCap: config.embeddings.chunkCap,
 });
 const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers, embed: semantic.embed }) : undefined;
-const importer = createImporter({ store, github, gitRoot, onIndexQueued: () => indexWorker?.pump() });
+const importer = createImporter({ store, github, gitRoot, mergeConcurrency: config.imports.mergeConcurrency, onIndexQueued: () => indexWorker?.pump() });
 const app = createApp({
   store,
   originSecret: config.originSecret,

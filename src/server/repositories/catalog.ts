@@ -34,7 +34,7 @@ export interface MergeIndex {
 /** True while a merge waits for or undergoes background indexing. */
 export const isIndexing = (merge: MergeRecord) => merge.index?.status === 'inventory-ready' || merge.index?.status === 'indexing';
 
-export const importStatuses = ['queued', 'importing', 'ready', 'partial', 'failed'] as const;
+export const importStatuses = ['queued', 'importing', 'browsable', 'ready', 'partial', 'failed'] as const;
 export type ImportStatus = (typeof importStatuses)[number];
 
 export const mergeBases = ['merge-commit', 'squash', 'rebase', 'submitted-patch'] as const;
@@ -48,6 +48,10 @@ export interface RepositoryRecord {
   /** Tracked branch when it differs from the default branch. */
   branch?: string;
   failureReason?: string;
+  /** Tip of the tracked branch once it is fetched; the tree and the map can be read at this revision. */
+  headRevision?: string;
+  /** Merged pull requests resolved so far out of those listed. */
+  mergeProgress?: { done: number; total: number };
   /** True while older merged pull requests remain to be imported for the tracked branch. */
   olderAvailable?: boolean;
   merges: MergeRecord[];

@@ -11,6 +11,7 @@ const unready = (merge: MergeRecord) => merge.status === 'queued' || merge.statu
 const mergeNotes: Record<NonNullable<MergeRecord['status']>, string> = {
   queued: 'Queued',
   importing: 'Importing…',
+  browsable: 'Queued',
   failed: 'Import failed',
   partial: 'Submitted patch',
   ready: 'Ready',

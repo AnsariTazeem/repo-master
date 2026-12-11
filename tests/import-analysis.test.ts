@@ -204,6 +204,7 @@ test('a rate limit keeps the merges queued with the reset time, then the retry i
     gitRoot: work,
     remoteUrl: () => landing.path,
     now: () => clock.value,
+    mergeConcurrency: 1,
   });
   store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, clock.value);
 
@@ -216,7 +217,7 @@ test('a rate limit keeps the merges queued with the reset time, then the retry i
     ok(merge.reason?.includes(resetIso), merge.reason);
     ok(!merge.reason?.includes('secret-token'));
   }
-  strictEqual(waiting.status, 'queued');
+  strictEqual(waiting.status, 'browsable');
   strictEqual(await importer.runOnce(), false);
 
   clock.value = resetSeconds * 1000;
@@ -250,14 +251,14 @@ test('an import pauses before the budget runs out and resumes after the reset', 
     return response;
   }) as typeof fetch;
   const github = createGithubClient({ fetch: withBudget, budget: createRateBudget({ now: () => clock.value }) });
-  const importer = createImporter({ store, github, gitRoot: work, remoteUrl: () => landing.path, now: () => clock.value });
+  const importer = createImporter({ store, github, gitRoot: work, remoteUrl: () => landing.path, now: () => clock.value, mergeConcurrency: 1 });
   store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, clock.value);
 
   await importer.runOnce();
   const requests = mock.calls.length;
   strictEqual(requests, 2, 'the import stops at the reserve instead of failing mid-way');
   const waiting = store.repositories()[0];
-  strictEqual(waiting.status, 'queued');
+  strictEqual(waiting.status, 'browsable');
   ok(waiting.failureReason?.includes(new Date(resetSeconds * 1000).toISOString()), waiting.failureReason);
   ok(waiting.merges.some((merge) => merge.status === 'queued' && /rate limit/.test(merge.reason ?? '')));
   strictEqual(waiting.merges.some((merge) => merge.status === 'failed'), false);

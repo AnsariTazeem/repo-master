@@ -26,7 +26,7 @@ test('defaults apply to an empty environment', () => {
   strictEqual(config.workers, 1);
   deepStrictEqual(config.fetch, { maxBytes: 64 * 1024 * 1024, maxFiles: 4000 });
   deepStrictEqual(config.limits, { importPerHour: 20, chatPerMinute: 30, chatPerDay: 200, overviewPerDay: 40, trustProxy: undefined });
-  deepStrictEqual(config.imports, { maxGitBytes: 20 * 1024 ** 3, maxRepositories: 50, allowedOwners: [], maxPerVisitor: 20 });
+  deepStrictEqual(config.imports, { maxGitBytes: 20 * 1024 ** 3, maxRepositories: 50, allowedOwners: [], maxPerVisitor: 20, mergeConcurrency: 4 });
   strictEqual(config.sie.apiKey, undefined);
 });
 

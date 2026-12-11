@@ -7,6 +7,7 @@ export const defaultGitRoot = '.cache/git';
 export const defaultWorkerCount = 1;
 export const maxWorkerCount = 8;
 export const defaultCollectionLimit = 20;
+export const defaultMergeConcurrency = 4;
 export const defaultFetchLimits = { maxBytes: 64 * 1024 * 1024, maxFiles: 4000 };
 export const defaultSieModel = 'Qwen/Qwen3-Reranker-0.6B';
 export const defaultSieEmbedModel = 'BAAI/bge-m3';
@@ -70,7 +71,7 @@ export interface Config {
   indexBudget?: number;
   fetch: { maxBytes: number; maxFiles: number };
   github: { token?: string };
-  imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number };
+  imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number; mergeConcurrency: number };
   limits: { importPerHour: number; chatPerMinute: number; chatPerDay: number; overviewPerDay: number; trustProxy?: string };
   sie: { apiKey?: string; model: string; embedModel: string; baseUrl: string };
   /** Semantic index: most embedded chunks kept per repository and texts sent per embedding call. */
@@ -99,6 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxRepositories: parseLimit(env.REPO_MASTER_MAX_REPOS) ?? 50,
       allowedOwners: parseAllowedOwners(env.REPO_MASTER_ALLOWED_OWNERS),
       maxPerVisitor: parseLimit(env.REPO_MASTER_COLLECTION_LIMIT) ?? defaultCollectionLimit,
+      mergeConcurrency: Math.min(positiveInteger(env.REPO_MASTER_MERGE_CONCURRENCY, defaultMergeConcurrency), 16),
     },
     limits: {
       importPerHour: parseLimit(env.REPO_MASTER_IMPORT_LIMIT) ?? 20,

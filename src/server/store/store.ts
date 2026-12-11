@@ -223,6 +223,10 @@ export interface Store extends CatalogSource, VisitorCollections {
   evictionCandidate(exclude?: { owner: string; name: string }): { owner: string; name: string } | undefined;
   /** Deletes a repository with its merges, jobs, cursors and graph snapshots. */
   removeRepository(owner: string, name: string): void;
+  /** Records the fetched tip of the tracked branch and makes the repository browsable. */
+  setBrowsable(repositoryId: number, headRevision: string): void;
+  /** True when the repository's branch tip is known. */
+  hasHead(repositoryId: number): boolean;
   /** Records the size of a repository's Git data, measured after a fetch. */
   setGitBytes(repositoryId: number, bytes: number): void;
   /** Bytes of Git data tracked across every repository; repositories not yet measured count as zero. */
@@ -250,7 +254,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   const graph = createGraphStore(db);
   const embeddings = createEmbeddingStore(db);
   const selectRepositories = db.prepare(
-    'SELECT id, owner, name, default_branch, branch, status, failure_reason FROM repositories ORDER BY owner, name',
+    'SELECT id, owner, name, default_branch, branch, status, failure_reason, head_revision FROM repositories ORDER BY owner, name',
   );
   const selectMerges = db.prepare(
     'SELECT number, url, before, landed, basis, merged_at, title, author, status, reason, label FROM merges WHERE repository_id = ? ORDER BY number',
@@ -338,15 +342,20 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           .all()
           .map((row) => Number(row.id)),
       );
-      return selectRepositories.all().map((row) => ({
+      return selectRepositories.all().map((row) => {
+        const merges = withIndex(row.id as number, selectMerges.all(row.id as number));
+        const settled = merges.filter(([merge]) => ['ready', 'partial', 'failed'].includes(String(merge.status))).length;
+        return {
         owner: String(row.owner),
         name: String(row.name),
         defaultBranch: String(row.default_branch),
         status: String(row.status),
         ...(row.branch ? { branch: String(row.branch) } : {}),
         ...(row.failure_reason ? { failureReason: String(row.failure_reason) } : {}),
+        ...(row.head_revision ? { headRevision: String(row.head_revision) } : {}),
+        ...(merges.length ? { mergeProgress: { done: settled, total: merges.length } } : {}),
         ...(olderRepositories.has(Number(row.id)) ? { olderAvailable: true } : {}),
-        merges: withIndex(row.id as number, selectMerges.all(row.id as number)).map(([merge, index]) => ({
+        merges: merges.map(([merge, index]) => ({
           number: Number(merge.number),
           url: String(merge.url),
           before: String(merge.before),
@@ -360,7 +369,8 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           ...(merge.label ? { label: String(merge.label) } : {}),
           ...(index ? { index } : {}),
         })),
-      }));
+        };
+      });
     },
     close: () => db.close(),
 
@@ -459,7 +469,9 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           now + leaseMs,
           row.id as number,
         );
-        db.prepare("UPDATE repositories SET status = 'importing' WHERE id = ?").run(row.repository_id as number);
+        db.prepare("UPDATE repositories SET status = CASE WHEN head_revision IS NULL THEN 'importing' ELSE 'browsable' END WHERE id = ?").run(
+          row.repository_id as number,
+        );
         return toJob(row, token);
       }),
 
@@ -638,6 +650,12 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .get(repositoryId);
       return row?.at ? String(row.at) : undefined;
     },
+
+    setBrowsable: (repositoryId, headRevision) => {
+      db.prepare("UPDATE repositories SET head_revision = ?, status = 'browsable', failure_reason = NULL WHERE id = ?").run(headRevision, repositoryId);
+    },
+
+    hasHead: (repositoryId) => Boolean(db.prepare('SELECT 1 FROM repositories WHERE id = ? AND head_revision IS NOT NULL').get(repositoryId)),
 
     setGitBytes: (repositoryId, bytes) => {
       db.prepare('UPDATE repositories SET git_bytes = ? WHERE id = ?').run(Math.max(0, Math.round(bytes)), repositoryId);
