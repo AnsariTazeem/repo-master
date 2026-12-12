@@ -35,11 +35,14 @@ export interface ImportBudget {
 class MergeTimeout extends Error {}
 
 /** Resolves with the work, or rejects with `MergeTimeout` once the time limit passes. */
-function within<T>(work: Promise<T>, ms: number): Promise<T> {
+function within<T>(work: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
   if (!ms) return work;
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new MergeTimeout()), ms);
+    timer = setTimeout(() => {
+      onTimeout();
+      reject(new MergeTimeout());
+    }, ms);
   });
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
@@ -116,6 +119,11 @@ export function createImporter({
   budget = {},
 }: ImporterOptions): Importer {
   const { repositoryMs = 0, mergeMs = 0 } = budget;
+  /** Work that was aborted at its time limit and has not ended yet. */
+  const abandoned = new Set<Promise<unknown>>();
+  const settleAbandoned = async () => {
+    while (abandoned.size) await Promise.allSettled([...abandoned]);
+  };
   const backoffAt = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
 
   /** Records the size of one repository's Git data; only that repository's directory is read. */
@@ -223,10 +231,13 @@ export function createImporter({
           if (limited) return { listed, deadline, error: limited };
           if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, deadline, lost: true };
           let pin: PinRequest | undefined;
-          const landing = await within(
-            resolveLanding({ github, owner, name, gitPath, remote, exclusive, pin: async (request) => void (pin = request) }, listed),
-            mergeMs,
-          );
+          const controller = new AbortController();
+          const work = resolveLanding({ github, owner, name, gitPath, remote, exclusive, signal: controller.signal, pin: async (request) => void (pin = request) }, listed);
+          const landing = await within(work, mergeMs, () => {
+            controller.abort();
+            const ending = work.then(() => undefined, () => undefined).finally(() => abandoned.delete(ending));
+            abandoned.add(ending);
+          });
           return { listed, deadline, landing, pin };
         } catch (error) {
           if (error instanceof GithubError && error.status === 429) limited ??= error;
@@ -460,6 +471,7 @@ export function createImporter({
       while (!stopping && await runOnce());
     };
     await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
+    await settleAbandoned();
   }
 
   let running: Promise<void> | undefined;
@@ -489,7 +501,10 @@ export function createImporter({
     drain,
     kick,
     idle: async () => {
-      while (running) await running;
+      do {
+        while (running) await running;
+        await settleAbandoned();
+      } while (running);
     },
     start: (intervalMs) => {
       stopping = false;

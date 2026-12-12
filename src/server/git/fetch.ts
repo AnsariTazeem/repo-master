@@ -2,8 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { runGit } from './run-git.ts';
 
-async function git(repository: string, remote: string | undefined, args: string[], timeout = 15_000) {
-  const stdout = await runGit(repository, args, { network: { remote }, maxBuffer: 8 * 1024 * 1024, timeout });
+async function git(repository: string, remote: string | undefined, args: string[], timeout = 15_000, signal?: AbortSignal) {
+  const stdout = await runGit(repository, args, { network: { remote }, maxBuffer: 8 * 1024 * 1024, timeout, signal });
   return stdout.toString('utf8');
 }
 
@@ -30,8 +30,8 @@ const fetchArguments = (depth: number, wanted: WantedCommit[]) => [
  * Fetches only the named commits with a bounded history depth, as commits and trees without file contents.
  * File contents are fetched later, only for the files a merge reads.
  */
-export async function fetchCommits(path: string, remote: string, wanted: WantedCommit[], depth: number): Promise<void> {
-  await git(path, remote, fetchArguments(depth, wanted), 180_000);
+export async function fetchCommits(path: string, remote: string, wanted: WantedCommit[], depth: number, signal?: AbortSignal): Promise<void> {
+  await git(path, remote, fetchArguments(depth, wanted), 180_000, signal);
 }
 
 /** Ref that keeps the fetched tip of the tracked branch reachable. */
@@ -81,8 +81,8 @@ export interface ChainCommit {
 }
 
 /** Follows first parents from a commit, newest first. */
-export async function firstParentChain(path: string, revision: string, count: number): Promise<ChainCommit[]> {
-  const output = await git(path, undefined, ['log', '--first-parent', '-z', `--max-count=${count}`, '--format=%H%x1f%s', revision, '--']);
+export async function firstParentChain(path: string, revision: string, count: number, signal?: AbortSignal): Promise<ChainCommit[]> {
+  const output = await git(path, undefined, ['log', '--first-parent', '-z', `--max-count=${count}`, '--format=%H%x1f%s', revision, '--'], 15_000, signal);
   return output
     .split('\0')
     .filter(Boolean)
