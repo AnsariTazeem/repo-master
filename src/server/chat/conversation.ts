@@ -7,7 +7,7 @@ import type { RepositoryRecord, MergeRecord } from '../repositories/index.ts';
 import { loadConfig } from '../config/index.ts';
 import { chatCompletion, type ChatCallOptions, type ChatMessage, type SieBudget, type SieCache, type SieUsageSink, type TokenLimits } from '../sie/index.ts';
 import { answerQuestion, type ActionStep, type AnswerOptions, type ChatAnswer, type ChatScope, type Citation } from './answer.ts';
-import { checkSafety, redact, routeMessage, type Route } from './screen.ts';
+import { checkSafety, redact, redactByRules, routeMessage, type Route } from './screen.ts';
 import { createCitations, maxToolRounds, runTool, snippetText, toolSpecs, type ToolScope } from './tools.ts';
 
 export const limits = { historyTurns: 12, turnChars: 1500, promptChars: 15_000, evidenceChars: 7000, toolChars: 2200 };
@@ -133,8 +133,28 @@ function evidenceMarkdown(answer: ChatAnswer): string {
   return [...lines, ...(notes.length ? ['', ...notes] : [])].join('\n');
 }
 
-/** Runs one message to completion, sending events as they happen. Never throws. */
+/** Runs one message to completion, sending events as they happen. Never throws. The returned log has personal data and secrets removed from every string. */
 export async function runChat(input: ChatInput, services: ChatServices, emit: (event: ChatEvent) => void, signal?: AbortSignal): Promise<AgentOutcome> {
+  const outcome = await runSteps(input, services, emit, signal);
+  const screen = { usage: services.usage, cache: services.cache, ...services.call };
+  const { answer } = outcome;
+  // One redaction call covers every logged string; each is kept on one line so the result splits back.
+  const texts = [...answer.actions.map((action) => action.outcome), ...answer.unverified, answer.ranker.reason ?? ''].map((text) => text.replace(/\s+/g, ' '));
+  let cleaned: string[];
+  try {
+    cleaned = (await redact(texts.join('\n'), screen)).split('\n');
+    if (cleaned.length !== texts.length) throw new Error('mismatch');
+  } catch {
+    cleaned = texts.map(redactByRules);
+  }
+  const actions = answer.actions.map((action, at): ActionStep => ({ step: action.step, outcome: cleaned[at] }));
+  const unverified = answer.unverified.map((_, at) => cleaned[answer.actions.length + at]);
+  const reason = cleaned[cleaned.length - 1];
+  const ranker = answer.ranker.reason ? { ...answer.ranker, reason } : answer.ranker;
+  return { mode: outcome.mode, answer: { ...answer, actions, unverified, ranker } };
+}
+
+async function runSteps(input: ChatInput, services: ChatServices, emit: (event: ChatEvent) => void, signal?: AbortSignal): Promise<AgentOutcome> {
   const { question, repositoryId, merge, path, revision } = input;
   const config = loadConfig().sie;
   const scope: ChatScope = { repository: repositoryId, revision, ...(merge ? { merge: merge.number } : {}), ...(path ? { path } : {}) };

@@ -258,3 +258,17 @@ test('rejects a malformed conversation', async (context) => {
   const reply = await app.inject({ method: 'POST', url: '/api/chat', payload: { repository: 'acme/app', question: 'hi', messages: [{ role: 'system', content: 'x' }] } });
   strictEqual(reply.statusCode, 400);
 });
+
+test('keeps personal data and keys out of every logged tool step', async (context) => {
+  const { ask, app } = setup(context);
+  model.script = [
+    { toolCalls: [{ name: 'search_code', arguments: { query: 'jane.doe@example.com sk-abcdef1234567890abcd' } }] },
+    { text: 'Nothing found.' },
+  ];
+  const { events } = await ask('Where is loadRoom used?');
+  ok(events.some((event) => event.type === 'tool'));
+  const logged = JSON.stringify((await app.inject(`/api/chat/${events.at(-1)!.id}/log`)).json());
+  ok(!logged.includes('jane.doe'));
+  ok(!logged.includes('sk-abcdef'));
+  ok(logged.includes('Searched code for'));
+});
