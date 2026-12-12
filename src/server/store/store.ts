@@ -235,7 +235,7 @@ export interface EmbedJob {
   token: string;
 }
 
-/** Waiting and running counts of one job kind, with how long the oldest due job has waited. */
+/** Waiting and running counts of one job kind. A job whose lease expired counts as due, not running. */
 export interface QueueCounts {
   /** Jobs waiting to run, due or not. */
   queued: number;
@@ -857,11 +857,13 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       const counts = (kind: 'index' | 'embed'): QueueCounts => {
         const row = db
           .prepare(
-            `SELECT SUM(status = 'queued') AS queued, SUM(status = 'queued' AND run_after <= ?) AS due,
-               SUM(status = 'running') AS running, MIN(CASE WHEN status = 'queued' AND run_after <= ? THEN run_after END) AS oldest
+            `SELECT SUM(status = 'queued') AS queued,
+               SUM((status = 'queued' AND run_after <= ?) OR (status = 'running' AND lease_expires_at <= ?)) AS due,
+               SUM(status = 'running' AND lease_expires_at > ?) AS running,
+               MIN(CASE WHEN status = 'queued' AND run_after <= ? THEN run_after END) AS oldest
              FROM import_jobs WHERE kind = ?`,
           )
-          .get(now, now, kind);
+          .get(now, now, now, now, kind);
         return {
           queued: Number(row?.queued ?? 0),
           due: Number(row?.due ?? 0),

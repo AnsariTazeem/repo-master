@@ -257,10 +257,10 @@ test('a SQLite backup and Git copy recover an expired indexing attempt', async (
 });
 
 test('reads the worker count setting', () => {
-  strictEqual(workerCount(undefined), 1);
+  strictEqual(workerCount(undefined), 2);
   strictEqual(workerCount('3'), 3);
   strictEqual(workerCount('0'), 0);
   strictEqual(workerCount('99'), 8);
-  strictEqual(workerCount('many'), 1);
-  strictEqual(workerCount('-2'), 1);
+  strictEqual(workerCount('many'), 2);
+  strictEqual(workerCount('-2'), 2);
 });

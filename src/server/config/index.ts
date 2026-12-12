@@ -7,6 +7,7 @@ export {
   defaultGitRoot,
   defaultChatPerDay,
   defaultChunkCap,
+  defaultDailyEmbedTokens,
   defaultEmbedBatch,
   defaultOverviewPerDay,
   defaultSieEmbedModel,
