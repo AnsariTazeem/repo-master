@@ -24,8 +24,12 @@ export interface RepositorySummary {
   owner: string;
   name: string;
   defaultBranch: string;
-  status: 'queued' | 'importing' | 'ready' | 'partial' | 'failed';
+  status: 'queued' | 'importing' | 'browsable' | 'ready' | 'partial' | 'failed';
   failureReason?: string;
+  /** Tip of the tracked branch once fetched; the tree and the map read it. */
+  headRevision?: string;
+  /** Merged pull requests resolved so far out of those listed, while they load. */
+  mergeProgress?: { done: number; total: number };
   /** Place in the import queue while the import waits, starting at 1. */
   queuePosition?: number;
 }
@@ -64,9 +68,11 @@ export const listMergePage = (
 export const findMerge = (repository: RepositorySummary, number: number, signal: AbortSignal) =>
   listMergePage(repository, signal, { q: `#${number}`, limit: 1 }).then((page) => page.merges.find((merge) => merge.number === number));
 
-/** The default branch head the import knows: the landed commit of the newest recorded merge. */
+/** The branch head the import fetched, or for older imports the landed commit of the newest recorded merge. */
 export const readHeadRevision = (repository: RepositorySummary, signal: AbortSignal) =>
-  listMergePage(repository, signal, { limit: 5 }).then((page) => headRevision(page.merges));
+  repository.headRevision
+    ? Promise.resolve(repository.headRevision)
+    : listMergePage(repository, signal, { limit: 5 }).then((page) => headRevision(page.merges));
 
 export const requestOlderMerges = async (repository: RepositorySummary) => {
   const response = await fetch(`${repositoryPath(repository)}/merges/older`, { method: 'POST' });

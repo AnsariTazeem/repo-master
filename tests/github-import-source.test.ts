@@ -44,7 +44,7 @@ test('validates branch names', () => {
 test('reads identity, default branch and recent merged pulls from the GitHub API', async () => {
   const { fetch, calls } = mockGithubFetch({
     '/repos/acme/widgets': { name: 'widgets', private: false, default_branch: 'trunk', owner: { login: 'Acme' } },
-    '/repos/acme/widgets/pulls?state=closed&base=trunk&sort=updated&direction=desc&per_page=100&page=1': [
+    '/repos/acme/widgets/pulls?state=closed&base=trunk&sort=updated&direction=desc&per_page=10&page=1': [
       { number: 1, merged_at: '2026-01-01T00:00:00Z' },
       { number: 2, merged_at: null },
       { number: 3, merged_at: '2026-01-03T00:00:00Z' },

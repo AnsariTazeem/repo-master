@@ -3,5 +3,6 @@ export { findMerge, findRepository, isIndexing, listRepositories, repositoryId, 
 export type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from './catalog.ts';
 export { GithubError, createGithubClient, tokenNotice } from './github.ts';
 export type { GithubClient } from './github.ts';
-export { ImportFailure, resolveLanding } from './landing.ts';
+export type { PinRequest } from './landing.ts';
+export { ImportFailure, pinBatch, resolveLanding } from './landing.ts';
 export { RequestError, parseBranch, parseRepositoryUrl } from './repository-url.ts';

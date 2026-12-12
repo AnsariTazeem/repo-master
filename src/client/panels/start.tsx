@@ -8,7 +8,7 @@ import { useWorkspace, workspaceStore } from '../store.ts';
 import { ThemeToggle } from './shell.tsx';
 
 /** Short status text for a repository card. */
-export function repositoryStatusLabel(repository: Pick<RepositorySummary, 'status' | 'failureReason'>): string {
+export function repositoryStatusLabel(repository: Pick<RepositorySummary, 'status' | 'failureReason' | 'mergeProgress'>): string {
   const view = importView(repository);
   if (view.kind === 'ready') return repository.status === 'partial' ? 'Partly imported' : 'Ready';
   if (view.kind === 'pending') return view.stage;

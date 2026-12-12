@@ -47,7 +47,8 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - Impact traversal walks the graph from changed symbols up to a fixed depth. Each dependent comes with the evidenced path that reaches it.
 - Retrieval ranks evidence for a question using exact matches, keyword matches and graph neighbours.
 - When `SIE_API_KEY` is set, the ranked evidence can be reranked with Superlinked SIE. Without it, the keyword ranking is used.
-- After a merge is indexed, the background worker embeds the symbols and code chunks of its landed revision with `BAAI/bge-m3` (dense and sparse outputs). Vectors are stored in SQLite by content hash, so unchanged code is never embedded twice, and the number of chunks per repository is capped. Search then fuses the keyword matches with the nearest dense neighbours and the sparse matches by reciprocal rank fusion before the rerank. Until embeddings finish, or when SIE is unavailable, search uses the keyword ranking and the rerank alone.
+- Embedding is a separate, lowest-priority background job. It starts for a repository only after a visitor uses chat or search on it, goes through the newest merges first, runs only when no index job is due, and covers the symbols and code chunks of the landed revision with `BAAI/bge-m3` (dense and sparse outputs) within the packages the merge changed. Vectors are stored in SQLite by content hash, so unchanged code is never embedded twice, the chunks per merge are capped, and all visitors share a daily token budget; when it is used up, embedding pauses until the next UTC day and search uses the keyword ranking.
+- Index jobs take turns across repositories and visitors. A merge that is opened or asked about moves to the front, the newest five merges of a new repository are indexed up front and the rest when opened or when the queue is idle. A watchdog restarts the claim loop when jobs are due and none has run for 60 seconds, and every job logs one line when it starts and one when it finishes or fails. Search then fuses the keyword matches with the nearest dense neighbours and the sparse matches by reciprocal rank fusion before the rerank. Until embeddings finish, or when SIE is unavailable, search uses the keyword ranking and the rerank alone.
 - Answers cite the evidence they use, and each answer has an action log that lists the steps taken.
 
 ## Command line
@@ -63,7 +64,7 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `PORT` | `3001` | Port the server listens on. |
 | `REPO_MASTER_DATA` | `.cache/data/repo-master.db` | Path of the SQLite database. |
 | `REPO_MASTER_GIT_ROOT` | `.cache/git` | Directory for local Git data. |
-| `REPO_MASTER_WORKERS` | `1` | Indexing jobs the API process runs concurrently. Use `0` when running the worker separately. |
+| `REPO_MASTER_WORKERS` | `2` | Indexing jobs the API process runs concurrently. Use `0` when running the worker separately. |
 | `ORIGIN_SECRET` | unset | When set, API requests must carry this value in the `x-origin-secret` header. A health check made on the server itself is exempt. |
 | `REPO_MASTER_FETCH_BASE` | `https://github.com/` | Remote prefix used when fetching pinned revisions. |
 | `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
@@ -82,14 +83,15 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
 | `SIE_EMBED_MODEL` | `BAAI/bge-m3` | Model used to embed code and questions. |
 | `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking and embedding. |
-| `REPO_MASTER_EMBED_CHUNK_CAP` | `2000` | Most embedded symbols and chunks kept per revision of a repository. |
+| `REPO_MASTER_EMBED_CHUNK_CAP` | `300` | Most embedded symbols and chunks kept per merge. |
+| `REPO_MASTER_EMBED_DAILY_TOKENS` | `200000` | Input tokens all visitors together may embed per UTC day. |
 | `REPO_MASTER_EMBED_BATCH` | `16` | Texts sent to SIE in one embedding call (at most 128). |
 | `REPO_MASTER_CHAT_DAILY_LIMIT` | `200` | Chat messages one visitor may send per day. |
 | `REPO_MASTER_OVERVIEW_DAILY_LIMIT` | `40` | Overviews one visitor may generate per day. |
 
 ## API
 
-- `GET /api/health` returns the server status, `github: { authenticated, remaining, resetAt }` (whether a token is configured, the API calls left in the current window and when it resets) and `sie: { creditsToday }`, the SIE credits charged on the current UTC day. The token itself is never returned.
+- `GET /api/health` returns the server status, `github: { authenticated, remaining, resetAt }` (whether a token is configured, the API calls left in the current window and when it resets) `sie: { creditsToday }`, the SIE credits charged on the current UTC day, `index` and `embed` (`queued`, `running`, `oldestWaitSeconds`) for the background queues, and `embeddingTokens: { today, dailyLimit }`. The token itself is never returned.
 - `GET /api/repositories` lists repositories.
 - `POST /api/repositories` imports a repository from a GitHub URL and optional branch.
 - `GET /api/repositories/:owner/:name/merges` lists the merges of a repository.

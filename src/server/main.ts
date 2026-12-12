@@ -3,9 +3,9 @@ import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
 import { createGithubClient, tokenNotice } from './repositories/index.ts';
-import { createImportService, createImporter, createIndexWorker } from './jobs/index.ts';
+import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker } from './jobs/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
-import { createSemanticService, embedSettings } from './embeddings/index.ts';
+import { createSemanticService, dailyEmbedBudget, embedSettings } from './embeddings/index.ts';
 import { isStoreBusy, openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 import { defaultWorkspaceBudget } from './packages/index.ts';
@@ -21,22 +21,28 @@ const usage = {
     console.info(JSON.stringify({ event: 'sie-call', ...entry }));
   },
 };
+// Embedding calls are summarised once per job by the embedding worker, so they are recorded without a line each.
+const embedUsage = { record: (entry: SieUsageEntry) => store.sieUsage.record(entry) };
 const semantic = createSemanticService({
   embeddings: store.embeddings,
   graph: store.graph,
-  settings: embedSettings(config, usage),
+  settings: embedSettings(config, embedUsage, dailyEmbedBudget(store, config.embeddings.dailyTokens)),
   chunkCap: config.embeddings.chunkCap,
 });
-const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers, perVisitor: config.queue.indexJobsPerVisitor, embed: semantic.embed }) : undefined;
+const embedWorker =
+  config.workers > 0 ? createEmbedWorker({ store, gitRoot, embed: semantic.embed, dailyTokens: config.embeddings.dailyTokens }) : undefined;
+const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers, perVisitor: config.queue.indexJobsPerVisitor }) : undefined;
 const importer = createImporter({
   store,
   github,
   gitRoot,
+  mergeConcurrency: config.imports.mergeConcurrency,
   onIndexQueued: () => indexWorker?.pump(),
   concurrency: config.queue.concurrency,
   perVisitor: config.queue.importsPerVisitor,
   budget: { repositoryMs: config.queue.repositoryMs, mergeMs: config.queue.mergeMs },
 });
+const queue = createQueueHooks({ store, dailyEmbedTokens: config.embeddings.dailyTokens, onPrioritized: () => indexWorker?.pump() });
 const app = createApp({
   store,
   originSecret: config.originSecret,
@@ -50,6 +56,7 @@ const app = createApp({
   rerank: { usage },
   semantic: semantic.search,
   sieUsage: store.sieUsage,
+  queue,
   backgroundIndexing: true,
   limits: config.limits,
   visitors: store,
@@ -70,8 +77,9 @@ app.addHook('onClose', async () => {
   clearInterval(pruning);
   importer.stop();
   indexWorker?.stop();
+  embedWorker?.stop();
   try {
-    await Promise.all([importer.idle(), indexWorker?.idle()]);
+    await Promise.all([importer.idle(), indexWorker?.idle(), embedWorker?.idle()]);
   } finally {
     store.close();
   }
@@ -89,6 +97,7 @@ try {
   process.on('SIGTERM', close);
   importer.start(5_000);
   indexWorker?.start(2_000);
+  embedWorker?.start(5_000);
   process.stdout.write(`Repo Master listening at ${address}\n`);
   process.stdout.write(`${tokenNotice(!!github.status?.().authenticated)}\n`);
 } catch (error) {

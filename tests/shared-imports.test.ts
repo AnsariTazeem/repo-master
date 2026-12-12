@@ -36,12 +36,16 @@ after(() => {
   rmSync(gitRoot, { recursive: true, force: true });
 });
 
+const smallMerges = [
+  { number: 1, merged_at: '2026-02-01T00:00:00Z' },
+  { number: 2, merged_at: '2026-02-02T00:00:00Z' },
+];
+
 function smallRoutes(name: string) {
   const routes = small.routes('acme', name);
-  routes[`/repos/acme/${name}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1`] = [
-    { number: 1, merged_at: '2026-02-01T00:00:00Z' },
-    { number: 2, merged_at: '2026-02-02T00:00:00Z' },
-  ];
+  // Register both page sizes: the importer fetches a small first page then the full listing.
+  routes[`/repos/acme/${name}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1`] = smallMerges;
+  routes[`/repos/acme/${name}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1`] = smallMerges;
   return routes;
 }
 

@@ -4,14 +4,16 @@ import { resolve } from 'node:path';
 
 export const defaultDatabasePath = '.cache/data/repo-master.db';
 export const defaultGitRoot = '.cache/git';
-export const defaultWorkerCount = 1;
+export const defaultWorkerCount = 2;
 export const maxWorkerCount = 8;
 export const defaultCollectionLimit = 20;
+export const defaultMergeConcurrency = 4;
 export const defaultFetchLimits = { maxBytes: 64 * 1024 * 1024, maxFiles: 4000 };
 export const defaultSieModel = 'Qwen/Qwen3-Reranker-0.6B';
 export const defaultSieEmbedModel = 'BAAI/bge-m3';
-export const defaultChunkCap = 2000;
+export const defaultChunkCap = 300;
 export const defaultEmbedBatch = 16;
+export const defaultDailyEmbedTokens = 200_000;
 export const defaultChatPerDay = 200;
 export const defaultOverviewPerDay = 40;
 export const defaultSieUrl = 'https://api.superlinked.com';
@@ -73,15 +75,15 @@ export interface Config {
   indexBudget?: number;
   fetch: { maxBytes: number; maxFiles: number };
   github: { token?: string };
-  imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number };
+  imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number; mergeConcurrency: number };
   limits: { importPerHour: number; chatPerMinute: number; chatPerDay: number; overviewPerDay: number; trustProxy?: string };
   sie: { apiKey?: string; model: string; embedModel: string; baseUrl: string };
   /** Job queue: imports run at once, per-visitor running limits, and time limits per repository import and per merge. */
   queue: { concurrency: number; importsPerVisitor: number; indexJobsPerVisitor: number; repositoryMs: number; mergeMs: number };
   /** Reading one revision's tree: most files, longest listing time, and most nodes in the package map. */
   tree: { maxFiles: number; timeMs: number; mapNodes: number };
-  /** Semantic index: most embedded chunks kept per repository and texts sent per embedding call. */
-  embeddings: { chunkCap: number; batchSize: number };
+  /** Semantic index: most embedded chunks kept per merge, texts sent per embedding call, and input tokens per UTC day for all visitors. */
+  embeddings: { chunkCap: number; batchSize: number; dailyTokens: number };
 }
 
 /** Builds the settings from an environment; defaults apply to unset values and invalid values are rejected where noted. */
@@ -106,6 +108,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxRepositories: parseLimit(env.REPO_MASTER_MAX_REPOS) ?? 50,
       allowedOwners: parseAllowedOwners(env.REPO_MASTER_ALLOWED_OWNERS),
       maxPerVisitor: parseLimit(env.REPO_MASTER_COLLECTION_LIMIT) ?? defaultCollectionLimit,
+      mergeConcurrency: Math.min(positiveInteger(env.REPO_MASTER_MERGE_CONCURRENCY, defaultMergeConcurrency), 16),
     },
     limits: {
       importPerHour: parseLimit(env.REPO_MASTER_IMPORT_LIMIT) ?? 20,
@@ -135,6 +138,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     embeddings: {
       chunkCap: positiveInteger(env.REPO_MASTER_EMBED_CHUNK_CAP, defaultChunkCap),
       batchSize: Math.min(positiveInteger(env.REPO_MASTER_EMBED_BATCH, defaultEmbedBatch), 128),
+      dailyTokens: positiveInteger(env.REPO_MASTER_EMBED_DAILY_TOKENS, defaultDailyEmbedTokens),
     },
   };
 }
