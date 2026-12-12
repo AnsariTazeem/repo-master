@@ -11,6 +11,7 @@ import type { SemanticSearch } from './embeddings/index.ts';
 import type { DailyBudget, SieUsageStore } from './sie/index.ts';
 import type { SummaryService } from './summary/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
+import type { QueueHooks } from './jobs/index.ts';
 import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
@@ -45,6 +46,8 @@ export interface AppOptions {
   summaries?: SummaryService;
   /** Site-wide daily generation budget that `/api/health` reports against. */
   sieBudget?: DailyBudget;
+  /** Background job queue hooks: priority for merges in use, embedding on use, and the health report. */
+  queue?: QueueHooks;
   /** Per-client request limits for a public deployment; without them requests are not limited. */
   limits?: RateLimitSettings;
   /** Gives each visitor a private collection of repositories; without it every request sees every repository. */
@@ -69,6 +72,7 @@ export function createApp({
   sieUsage,
   summaries,
   sieBudget,
+  queue,
   limits,
   visitors,
 }: AppOptions = {}) {
@@ -81,7 +85,10 @@ export function createApp({
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
   const awaitingIndex = (repository: RepositoryRecord, merge: MergeRecord) => {
     if (!backgroundIndexing) return undefined;
-    if (isIndexing(merge)) return indexingState(repository, merge);
+    if (isIndexing(merge)) {
+      queue?.prioritize(repository.owner, repository.name, merge.number);
+      return indexingState(repository, merge);
+    }
     if (merge.index?.status === 'failed') return unavailableMerge(repository, { ...merge, reason: merge.index.reason });
     return undefined;
   };
@@ -101,6 +108,7 @@ export function createApp({
     sieUsage,
     summaries,
     sieBudget,
+    queue,
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
     visitors,

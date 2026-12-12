@@ -2,7 +2,7 @@
 export { fetchBlobs, fetchLimits, missingBlobIds, treeBlobs } from './blob-fetch.ts';
 export type { BlobFetchReport, FetchLimits, SkippedBlob, WantedBlob } from './blob-fetch.ts';
 export { directoryBytes } from './disk-usage.ts';
-export { fetchCommits, firstParentChain, prepareRepository } from './fetch.ts';
+export { branchHeadRef, fetchBranchHead, fetchCommits, fetchMissingCommits, firstParentChain, prepareRepository, presentCommits } from './fetch.ts';
 export { countLandedLines, countLandedLinesByPath, inspectLandedChanges } from './landed-changes.ts';
 export type { ChangedPath } from './landed-changes.ts';
 export { commitPattern, requireCommit, runGit, runGitSync } from './run-git.ts';

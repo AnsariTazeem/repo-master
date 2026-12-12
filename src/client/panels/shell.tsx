@@ -229,7 +229,7 @@ export function WorkspaceHeader({
           {repositories.map((candidate) => (
             <option key={candidate.id} value={candidate.id}>
               {candidate.id} · {candidate.defaultBranch}
-              {candidate.status === 'ready' ? '' : ` · ${(candidate.status === 'queued' && waitingForGithub(candidate.failureReason)) || candidate.status}`}
+              {candidate.status === 'ready' ? '' : ` · ${(candidate.status === 'queued' && waitingForGithub(candidate.failureReason)) || (candidate.status === 'browsable' ? 'loading merges' : candidate.status)}`}
             </option>
           ))}
           <option value={addValue}>Add repository…</option>

@@ -110,3 +110,8 @@ test('says when a rate-limited import is waiting for GitHub', () => {
   strictEqual(waitingForGithub('Some commits could not be fetched.'), undefined);
   strictEqual(waitingForGithub(undefined), undefined);
 });
+
+test('a browsable repository reports how many merges have loaded', () => {
+  deepStrictEqual(importView({ status: 'browsable' }), { kind: 'pending', stage: 'Loading merges' });
+  deepStrictEqual(importView({ status: 'browsable', mergeProgress: { done: 3, total: 30 } }), { kind: 'pending', stage: 'Loading merges (3 of 30)' });
+});

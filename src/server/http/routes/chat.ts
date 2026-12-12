@@ -8,7 +8,7 @@ import { repositoryId } from '../../repositories/index.ts';
 import { isMergeNumber, isQuestion, isRankerChoice, isRevision, parseRepositoryName, questionError, rankerError } from '../../retrieval/index.ts';
 import type { RouteContext } from '../context.ts';
 
-export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, chatLogs, awaitingIndex }: RouteContext) {
+export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, chatLogs, awaitingIndex, queue }: RouteContext) {
   app.post<{
     Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
   }>('/api/chat', { preHandler: [limiter.guard('chat'), limiter.guard('chatDaily')] }, async (request) => {
@@ -27,6 +27,8 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
     if (!repository) throw new AppError('not-found', 'Unknown repository');
     const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
     if (mergeNumber !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
+    queue?.requestEmbedding(repository.owner, repository.name);
+    if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
     const revision = merge?.landed ?? body.revision ?? repository.merges.at(-1)?.landed;
     if (!revision) throw new AppError('invalid', 'A revision or a merged pull request is required');
 

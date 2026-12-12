@@ -19,7 +19,7 @@ function setup(context: { after(fn: () => void): void }, overrides: Record<strin
   const routes: Record<string, unknown> = {
     '/repos/acme/widgets': { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } },
     '/repos/acme/widgets/branches/release': {},
-    '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1': Object.values(remote.pulls).map(
+    '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1': Object.values(remote.pulls).map(
       (pull) => ({ number: pull.number, merged_at: `2026-02-0${pull.number}T00:00:00Z` }),
     ),
     ...remote.routes('acme', 'widgets'),
@@ -143,7 +143,7 @@ test('shows why an import failed and recovers on retry', async (context) => {
 });
 
 test('fails with the provider reason after bounded retries', async (context) => {
-  const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1';
+  const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1';
   const { app, store, importer, post, calls } = setup(context, { [listing]: { status: 502 } });
   await post({ url });
   await importer.idle();
@@ -156,7 +156,7 @@ test('fails with the provider reason after bounded retries', async (context) => 
 });
 
 test('stops retrying at once when the repository is not found', async (context) => {
-  const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1';
+  const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1';
   const { app, importer, post, calls } = setup(context, { [listing]: { status: 404 } });
   await post({ url });
   await importer.idle();
@@ -166,7 +166,7 @@ test('stops retrying at once when the repository is not found', async (context) 
 
 test('tracks a requested branch', async (context) => {
   const { app, importer, post } = setup(context, {
-    '/repos/acme/widgets/pulls?state=closed&base=release&sort=updated&direction=desc&per_page=100&page=1': [],
+    '/repos/acme/widgets/pulls?state=closed&base=release&sort=updated&direction=desc&per_page=10&page=1': [],
   });
   const response = await post({ url, branch: 'release' });
   strictEqual(response.json().repository.branch, 'release');

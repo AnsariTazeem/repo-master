@@ -144,7 +144,7 @@ test('searches by number, title and author text', async (context) => {
 });
 
 test('the GitHub listing reads title and author and honours the window', async () => {
-  const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1';
+  const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1';
   const pull = (number: number, day: number) => ({
     number,
     title: `Change ${number}`,

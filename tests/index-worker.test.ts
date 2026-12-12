@@ -38,7 +38,7 @@ test('queues indexing for every merge an import makes usable', async (context) =
   });
   const routes = {
     '/repos/acme/widgets': { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } },
-    '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1': Object.values(remote.pulls).map(
+    '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1': Object.values(remote.pulls).map(
       (pull) => ({ number: pull.number, merged_at: `2026-02-0${pull.number}T00:00:00Z` }),
     ),
     ...remote.routes('acme', 'widgets'),
@@ -257,10 +257,10 @@ test('a SQLite backup and Git copy recover an expired indexing attempt', async (
 });
 
 test('reads the worker count setting', () => {
-  strictEqual(workerCount(undefined), 1);
+  strictEqual(workerCount(undefined), 2);
   strictEqual(workerCount('3'), 3);
   strictEqual(workerCount('0'), 0);
   strictEqual(workerCount('99'), 8);
-  strictEqual(workerCount('many'), 1);
-  strictEqual(workerCount('-2'), 1);
+  strictEqual(workerCount('many'), 2);
+  strictEqual(workerCount('-2'), 2);
 });

@@ -8,10 +8,25 @@ export interface EmbedItem {
   text: string;
 }
 
+/** Daily allowance of input tokens shared by every visitor. */
+export interface EmbedBudget {
+  /** Tokens left today; zero or less when the allowance is used up. */
+  remaining(): number;
+  /** Records tokens sent. */
+  spend(tokens: number): void;
+}
+
 export interface EmbedSettings extends SieCallOptions {
   model: string;
   batchSize: number;
+  /** When set, no batch is sent that would take the day past its allowance. */
+  budget?: EmbedBudget;
 }
+
+export const budgetUsedUp = 'The daily embedding budget is used up';
+
+/** Rough input size of a text in tokens, used to count the budget before a call is made. */
+export const estimateTokens = (text: string) => Math.ceil(text.length / 4);
 
 export type EmbedOutcome =
   | { status: 'ok'; vectors: Map<string, Vector> }
@@ -59,6 +74,8 @@ export async function embedItems(
   onBatch?.(unique.length - missing.length, unique.length);
   for (let start = 0; start < missing.length; start += settings.batchSize) {
     const batch = missing.slice(start, start + settings.batchSize);
+    const tokens = batch.reduce((sum, item) => sum + estimateTokens(item.text), 0);
+    if (settings.budget && settings.budget.remaining() < tokens) return { status: 'unavailable', reason: budgetUsedUp, vectors };
     const call = await callSie(
       'encode',
       settings.model,
@@ -70,6 +87,7 @@ export async function embedItems(
     const parsed = Array.isArray(replied) && replied.length === batch.length ? replied.map(parseVector) : undefined;
     if (!parsed || parsed.some((vector) => !vector)) return { status: 'unavailable', reason: 'SIE returned an invalid embedding', vectors };
     const entries = batch.map((item, index) => ({ hash: item.hash, vector: parsed[index]! }));
+    settings.budget?.spend(tokens);
     store.putVectors(settings.model, kind, entries);
     for (const { hash, vector } of entries) vectors.set(hash, vector);
     onBatch?.(unique.length - missing.length + start + batch.length, unique.length);

@@ -12,9 +12,11 @@ const describe = (repository: RepositoryRecord) => ({
   defaultBranch: repository.defaultBranch,
   status: !repository.status || repository.status === 'active' ? 'ready' : repository.status,
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
+  ...(repository.headRevision ? { headRevision: repository.headRevision } : {}),
+  ...(repository.status === 'browsable' && repository.mergeProgress ? { mergeProgress: repository.mergeProgress } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, queue }: RouteContext) {
   const summarize = (repository: RepositoryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -36,6 +38,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
           outputTokens: Math.max(0, budget.outputTokens - today.outputTokens),
         },
       },
+      ...(queue ? queue.health() : {}),
     };
   });
 

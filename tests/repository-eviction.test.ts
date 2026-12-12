@@ -25,7 +25,8 @@ function setup(context: { after(fn: () => void): void }, maxGitBytes: number) {
   const service = createImportService({ store, github, importer: { kick() {} } as never, gitRoot: root, limits: { maxGitBytes } });
   /** Stores a repository with Git data of the given size, last used at the given time. */
   const seed = (owner: string, name: string, bytes: number, usedAt: number, pending = false) => {
-    store.enqueueImport({ owner, name, defaultBranch: 'main' }, usedAt);
+    const { repositoryId } = store.enqueueImport({ owner, name, defaultBranch: 'main' }, usedAt);
+    store.setGitBytes(repositoryId, bytes);
     if (!pending) store.completeJob(store.claimJob(usedAt, 1000)!);
     mkdirSync(join(root, owner, `${name}.git`), { recursive: true });
     writeFileSync(join(root, owner, `${name}.git`, 'pack'), Buffer.alloc(bytes));

@@ -104,21 +104,23 @@ export async function createSyntheticMonorepo({ packages = 40, filesPerPackage =
   const landed = git('rev-parse', 'main');
   const before = git('rev-parse', 'main~1');
   /** GitHub REST routes for one merged pull request that landed the second commit. */
-  const routes = (owner: string, name: string, number = 1): Record<string, unknown> => ({
-    [`/repos/${owner}/${name}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1`]: [
-      { number, merged_at: '2026-02-01T00:00:00Z', title: 'Change one package' },
-    ],
-    [`/repos/${owner}/${name}/pulls/${number}`]: {
-      html_url: `https://github.com/${owner}/${name}/pull/${number}`,
-      merged_at: '2026-02-01T00:00:00Z',
-      commits: 1,
-      merge_commit_sha: landed,
-      base: { sha: before },
-      head: { sha: landed },
-    },
-    [`/repos/${owner}/${name}/pulls/${number}/commits?per_page=100`]: [{ sha: landed, parents: [{ sha: before }], commit: { message: 'Change one package' } }],
-    [`/repos/${owner}/${name}/commits/${landed}`]: { sha: landed, parents: [{ sha: before }], commit: { message: 'Change one package' } },
-  });
+  const routes = (owner: string, name: string, number = 1): Record<string, unknown> => {
+    const listing = [{ number, merged_at: '2026-02-01T00:00:00Z', title: 'Change one package' }];
+    return {
+      [`/repos/${owner}/${name}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1`]: listing,
+      [`/repos/${owner}/${name}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1`]: listing,
+      [`/repos/${owner}/${name}/pulls/${number}`]: {
+        html_url: `https://github.com/${owner}/${name}/pull/${number}`,
+        merged_at: '2026-02-01T00:00:00Z',
+        commits: 1,
+        merge_commit_sha: landed,
+        base: { sha: before },
+        head: { sha: landed },
+      },
+      [`/repos/${owner}/${name}/pulls/${number}/commits?per_page=100`]: [{ sha: landed, parents: [{ sha: before }], commit: { message: 'Change one package' } }],
+      [`/repos/${owner}/${name}/commits/${landed}`]: { sha: landed, parents: [{ sha: before }], commit: { message: 'Change one package' } },
+    };
+  };
   return {
     dir,
     routes,

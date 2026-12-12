@@ -19,11 +19,10 @@ export interface IndexWorkerOptions {
   /** Delay before the first retry; it doubles with each attempt. */
   retryDelayMs?: number;
   now?: () => number;
-  /**
-   * Runs after a merge's index is published, in the slot of the job that queued it, for the landed revision.
-   * It must not throw to the worker's caller; a failure leaves the merge indexed and search lexical.
-   */
-  embed?: (target: { repository: string; repositoryPath: string; commit: string }) => Promise<unknown>;
+  /** Receives one structured line per job start, finish and failure; defaults to the server log. */
+  log?: (line: Record<string, unknown>) => void;
+  /** Time with due jobs and none running after which the claim loop is restarted. */
+  watchdogMs?: number;
 }
 
 export interface IndexWorker {
@@ -35,6 +34,11 @@ export interface IndexWorker {
   start(intervalMs: number): void;
   /** Claims due jobs up to the concurrency limit without waiting for them. */
   pump(): void;
+  /**
+   * Restarts the claim loop when jobs have been due, with none running, for the watchdog time. Runs on its own timer
+   * once started; returns whether it restarted the loop.
+   */
+  watchdog(): boolean;
   /** Resolves when no claimed job is running. */
   idle(): Promise<void>;
   stop(): void;
@@ -43,6 +47,7 @@ export interface IndexWorker {
 import { defaultWorkerCount, maxWorkerCount } from '../config/index.ts';
 export { defaultWorkerCount, maxWorkerCount, workerCount } from '../config/index.ts';
 export const defaultJobTimeoutMs = 10 * 60_000;
+export const defaultWatchdogMs = 60_000;
 const steps = 4;
 
 class Superseded extends Error {}
@@ -60,9 +65,18 @@ export function createIndexWorker({
   leaseMs = 120_000,
   retryDelayMs = 5_000,
   now = Date.now,
-  embed,
+  log = (line) => console.info(JSON.stringify(line)),
+  watchdogMs = defaultWatchdogMs,
 }: IndexWorkerOptions): IndexWorker {
   const limit = Math.max(1, Math.min(concurrency, maxWorkerCount));
+  /** Snapshots being built now, so two merges that share a revision build it once. */
+  const building = new Map<string, ReturnType<typeof buildRevisionSnapshot>>();
+  const buildShared = (options: Parameters<typeof buildRevisionSnapshot>[0]) => {
+    const key = `${options.repository}@${options.commit}`;
+    const pending = building.get(key) ?? buildRevisionSnapshot(options).finally(() => building.delete(key));
+    building.set(key, pending);
+    return pending;
+  };
 
   async function index(job: IndexJob, expired: () => boolean) {
     const repository = `${job.owner}/${job.name}`;
@@ -83,7 +97,7 @@ export function createIndexWorker({
     if (files.some((file) => isSourcePath(file.path))) {
       let done = 1;
       for (const commit of [job.landed, job.before]) {
-        const built = await buildRevisionSnapshot({ graph: store.graph, repositoryPath, repository, commit, changedPaths, blobs });
+        const built = await buildShared({ graph: store.graph, repositoryPath, repository, commit, changedPaths, blobs });
         snapshots.push('existing' in built ? { existing: built.existing } : { input: built.input });
         step((done += 1));
       }
@@ -98,18 +112,13 @@ export function createIndexWorker({
     if (!store.publishIndex(job, inputs, outcome)) throw new Superseded();
   }
 
-  /** Embeds the landed revision once the merge is searchable; progress is recorded by the embedder. */
-  async function embedLanded(job: IndexJob) {
-    if (!embed) return;
-    try {
-      await embed({ repository: `${job.owner}/${job.name}`, repositoryPath: localRepositoryPath(gitRoot, job), commit: job.landed });
-    } catch {
-      // The merge stays indexed; search for it stays lexical until a later run embeds it.
-    }
-  }
-
   async function run(job: IndexJob) {
-    const deadline = performance.now() + jobTimeoutMs;
+    const began = performance.now();
+    const deadline = began + jobTimeoutMs;
+    const entry = { repository: `${job.owner}/${job.name}`, merge: job.number, attempt: job.attempt };
+    const finished = (event: string, extra: Record<string, unknown> = {}) =>
+      log({ event, ...entry, durationMs: Math.round(performance.now() - began), ...extra });
+    log({ event: 'index-job-start', ...entry });
     const expired = () => performance.now() >= deadline;
     const heartbeat = setInterval(() => {
       try {
@@ -120,15 +129,19 @@ export function createIndexWorker({
     }, Math.max(1, Math.floor(leaseMs / 3)));
     try {
       await index(job, expired);
-      clearInterval(heartbeat);
-      await embedLanded(job);
+      finished('index-job-finish');
     } catch (error) {
-      if (error instanceof Superseded) return;
+      if (error instanceof Superseded) {
+        finished('index-job-failed', { reason: 'superseded' });
+        return;
+      }
       if (isStoreBusy(error)) {
+        finished('index-job-failed', { reason: 'database busy, job returned to the queue' });
         await releaseLockedJob(store, job, now() + retryDelayMs, leaseMs);
         return;
       }
       const reason = error instanceof TimedOut ? timedOutReason : failedReason;
+      finished('index-job-failed', { reason: error instanceof Error ? error.message.slice(0, 300) : reason, willRetry: job.attempt < job.maxAttempts });
       try {
         if (job.attempt < job.maxAttempts) store.retryJob(job, reason, now() + retryDelayMs * 2 ** (job.attempt - 1));
         else store.failJob(job, reason);
@@ -143,6 +156,9 @@ export function createIndexWorker({
 
   const running = new Set<Promise<void>>();
   let loop: NodeJS.Timeout | undefined;
+  let guard: NodeJS.Timeout | undefined;
+  let loopMs = 2_000;
+  let stalledSince: number | undefined;
   let stopping = false;
   const claim = () => {
     if (stopping) return undefined;
@@ -173,6 +189,36 @@ export function createIndexWorker({
     }
   };
 
+  const startLoop = () => {
+    if (loop) clearInterval(loop);
+    loop = setInterval(pump, loopMs);
+    loop.unref();
+  };
+  const watchdog = () => {
+    if (stopping) return false;
+    let stalled = false;
+    try {
+      const { index } = store.queueCounts(now());
+      stalled = index.due > 0 && index.running === 0;
+    } catch (error) {
+      if (!isStoreBusy(error)) console.error('Could not check the indexing queue.', error);
+      return false;
+    }
+    if (!stalled) {
+      stalledSince = undefined;
+      return false;
+    }
+    stalledSince ??= now();
+    if (now() - stalledSince < watchdogMs) return false;
+    stalledSince = undefined;
+    log({ event: 'index-watchdog-restart', reason: 'Index jobs were due and none was running.', waitedMs: watchdogMs });
+    // Claims that were started but never settled are dropped so they cannot hold the slots.
+    running.clear();
+    startLoop();
+    pump();
+    return true;
+  };
+
   const runOnce = async () => {
     const active = claim();
     if (!active) return false;
@@ -186,19 +232,24 @@ export function createIndexWorker({
       while (await runOnce());
     },
     pump,
+    watchdog,
     idle: async () => {
       while (running.size) await Promise.allSettled(running);
     },
     start: (intervalMs) => {
       stopping = false;
-      loop ??= setInterval(pump, intervalMs);
-      loop.unref();
+      loopMs = intervalMs;
+      if (!loop) startLoop();
+      guard ??= setInterval(watchdog, Math.max(1_000, Math.min(10_000, Math.floor(watchdogMs / 4))));
+      guard.unref();
       pump();
     },
     stop: () => {
       stopping = true;
       if (loop) clearInterval(loop);
+      if (guard) clearInterval(guard);
       loop = undefined;
+      guard = undefined;
     },
   };
 }
