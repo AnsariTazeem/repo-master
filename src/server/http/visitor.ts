@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { isVisitorId, newVisitorId, visitorCookie, visitorIdFromCookie } from '../visitors/index.ts';
+import { isApiRequest } from './security.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -18,7 +19,7 @@ const isSecure = (request: FastifyRequest) => request.protocol === 'https' || St
 export function registerVisitors(app: FastifyInstance) {
   app.decorateRequest('visitorId', undefined);
   app.addHook('onRequest', async (request, reply) => {
-    if (!request.url.startsWith('/api/')) return;
+    if (!isApiRequest(request)) return;
     reply.header('vary', 'cookie');
     const presented = visitorIdFromCookie(request.headers.cookie);
     if (presented && isVisitorId(presented)) {

@@ -37,14 +37,16 @@ export function rateLimitReset(reason?: string): string | undefined {
 const isRateLimited = (reason?: string) => !!reason && /rate limit/i.test(reason);
 
 /** What a person sees for an import: its stage, why it failed, or when a rate limit lifts. */
-export function importView(repository: Pick<RepositorySummary, 'status' | 'failureReason'>): ImportView {
-  const { status, failureReason } = repository;
+export function importView(repository: Pick<RepositorySummary, 'status' | 'failureReason' | 'queuePosition'>): ImportView {
+  const { status, failureReason, queuePosition } = repository;
   if (status === 'failed') return { kind: 'failed', reason: failureReason ?? 'The import failed.' };
   if (isRateLimited(failureReason) && (status === 'queued' || status === 'importing')) {
     const resetAt = rateLimitReset(failureReason);
     return { kind: 'rate-limited', reason: failureReason!, ...(resetAt ? { resetAt } : {}) };
   }
-  if (status === 'queued') return { kind: 'pending', stage: 'Waiting to start' };
+  if (status === 'queued') {
+    return { kind: 'pending', stage: queuePosition && queuePosition > 1 ? `Waiting to start, number ${queuePosition} in the queue` : 'Waiting to start' };
+  }
   if (status === 'importing') return { kind: 'pending', stage: 'Reading merged pull requests' };
   return { kind: 'ready', ...(status === 'partial' && failureReason ? { note: failureReason } : {}) };
 }

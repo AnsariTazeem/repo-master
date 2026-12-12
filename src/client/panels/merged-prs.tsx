@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { listMergePage, readInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
-import { isPending, plural, shortRevision } from '../format.ts';
+import { isPending, plural } from '../format.ts';
 import { indexNote } from '../indexing.ts';
 import { mergeProgress, waitingForGithub } from '../state-view.ts';
 import { ProgressBar, Skeleton } from './states.tsx';
@@ -269,11 +269,6 @@ export function MergedPrs({
                         </span>
                       )}
                     </span>
-                    {!unready(merge) && (
-                      <span className="merge-range">
-                        {shortRevision(merge.before)} → {shortRevision(merge.landed)}
-                      </span>
-                    )}
                     {merge.status === 'failed' && merge.reason && <span className="merge-reason">{merge.reason}</span>}
                   </button>
                 </li>

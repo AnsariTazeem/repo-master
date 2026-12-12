@@ -112,6 +112,11 @@ export interface AnswerOptions {
   semantic?: SemanticSearch;
 }
 
+const greeting = /^\s*(hi|hello|hey|hiya|howdy|good (morning|afternoon|evening)|thanks|thank you|thx)\b[\s!.,?]*$/i;
+
+/** True for a bare greeting or thanks, which asks nothing about the code. */
+export const isGreeting = (question: string) => greeting.test(question);
+
 /**
  * Answers one question from retrieved evidence only. Each sentence names a file and symbol and carries citations
  * that were re-read from the pinned revision; limits on what was verified are listed separately.
@@ -119,6 +124,19 @@ export interface AnswerOptions {
 export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer> {
   const { repository, repositoryPath, question, revision, merge, path, impact, ranker: requested = 'auto' } = options;
   const scope: ChatScope = { repository, revision, ...(merge ? { merge } : {}), ...(path ? { path } : {}) };
+  if (isGreeting(question)) {
+    const text = 'Hello. Ask about a file, a symbol or what a merge changed, and I will answer from the source with cited lines.';
+    return {
+      scope,
+      question,
+      sentences: [{ text, citations: [] }],
+      unverified: [],
+      citations: [],
+      ranker: { requested: requested, used: 'baseline', status: 'ok' },
+      actions: [],
+      candidates: { retrieved: 0, ranked: 0 },
+    };
+  }
   const actions: ActionStep[] = [];
   const unverified = coverageNotes(impact, scope);
   if (merge) {

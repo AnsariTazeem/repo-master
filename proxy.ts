@@ -20,7 +20,7 @@ function backendOrigin(): string | undefined {
 function json(status: number, error: string): Response {
   return new Response(JSON.stringify({ error }), {
     status,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' },
   });
 }
 
@@ -54,6 +54,7 @@ export default async function proxy(request: Request): Promise<Response | undefi
     } as RequestInit);
     const responseHeaders = new Headers(upstream.headers);
     for (const name of responseStrip) responseHeaders.delete(name);
+    responseHeaders.set('cache-control', 'private, no-store');
     return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: responseHeaders });
   } catch (error) {
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {

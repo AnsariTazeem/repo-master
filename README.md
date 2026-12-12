@@ -63,10 +63,20 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `PORT` | `3001` | Port the server listens on. |
 | `REPO_MASTER_DATA` | `.cache/data/repo-master.db` | Path of the SQLite database. |
 | `REPO_MASTER_GIT_ROOT` | `.cache/git` | Directory for local Git data. |
+| `REPO_MASTER_WORKERS` | `1` | Indexing jobs the API process runs concurrently. Use `0` when running the worker separately. |
+| `ORIGIN_SECRET` | unset | When set, API requests must carry this value in the `x-origin-secret` header. A health check made on the server itself is exempt. |
 | `REPO_MASTER_FETCH_BASE` | `https://github.com/` | Remote prefix used when fetching pinned revisions. |
 | `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
 | `REPO_MASTER_FETCH_FILES` | `4000` | Largest number of files fetched for one merge. |
 | `REPO_MASTER_INDEX_BUDGET` | `600` | Maximum number of files `npm run index` reads for one commit. |
+| `REPO_MASTER_IMPORT_CONCURRENCY` | `2` | Repository imports the server runs at the same time (at most 8). |
+| `REPO_MASTER_VISITOR_IMPORTS` | `1` | Imports one visitor may have running at once; waiting imports are served round-robin across visitors. |
+| `REPO_MASTER_VISITOR_INDEX_JOBS` | `1` | Indexing jobs one visitor's imports may have running at once. |
+| `REPO_MASTER_IMPORT_TIME_MS` | `900000` (15 minutes) | Time limit for one import job; merges left over stay queued and the import continues on the next open. |
+| `REPO_MASTER_MERGE_TIME_MS` | `120000` (2 minutes) | Time limit for importing one merged pull request. |
+| `REPO_MASTER_TREE_FILES` | `1000000` | Most files read from one revision's tree for the package map; larger trees are marked partial. |
+| `REPO_MASTER_TREE_TIME_MS` | `60000` | Longest time spent listing one revision's tree for the package map. |
+| `REPO_MASTER_MAP_NODES` | `200` | Most packages shown in the package map; smaller packages are grouped into one block. |
 | `GITHUB_TOKEN` | unset | GitHub API token for imports. Without it GitHub allows 60 API calls per hour; with it, 5,000. The server logs at startup whether a token is configured, never its value. |
 | `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
@@ -108,12 +118,16 @@ An import fetches only the commits each merge needs, as commits and trees withou
 ## Development and testing
 
 ```sh
+npm ci
+npx playwright-core install chromium
+npm run fixture:fetch     # fetch pinned commits for the integration tests
 npm run verify            # typecheck, tests and build
-npm run examples:prepare  # fetch and index the reference merges
 npm run check:clean-start # start from an empty data directory and check the server
 ```
 
-The reference merges are pinned merges from public repositories used by the test suite and the clean-start check.
+On Linux, use `npx playwright-core install --with-deps chromium` if Chromium's system libraries are missing.
+
+The integration tests use pinned public commits in a separate fixture directory. The clean-start check uses empty temporary storage and needs no GitHub access.
 
 ## License
 

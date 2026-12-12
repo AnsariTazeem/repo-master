@@ -23,6 +23,27 @@ test('sends security headers on successful, failed and unknown routes', async (c
   }
 });
 
+test('keeps API replies private and restricts a configured backend to its proxy', async (context) => {
+  const server = createApp({ catalog: [], originSecret: 'proxy-test' });
+  context.after(() => server.close());
+  for (const value of [undefined, 'wrong-test', 'proxy-test']) {
+    const response = await server.inject({
+      url: '/api/health',
+      remoteAddress: '203.0.113.7',
+      headers: value ? { 'x-origin-secret': value } : {},
+    });
+    strictEqual(response.statusCode, value === 'proxy-test' ? 200 : 403);
+    strictEqual(response.headers['cache-control'], 'private, no-store');
+  }
+  // A health check run on the server itself needs no secret; anything relayed or any other route still does.
+  strictEqual((await server.inject({ url: '/api/health', remoteAddress: '127.0.0.1' })).statusCode, 200);
+  strictEqual((await server.inject({ url: '/api/health', remoteAddress: '127.0.0.1', headers: { 'x-real-ip': '203.0.113.7' } })).statusCode, 403);
+  strictEqual((await server.inject({ url: '/api/repositories', remoteAddress: '127.0.0.1' })).statusCode, 403);
+  const publicPage = await server.inject({ url: '/' });
+  strictEqual(publicPage.statusCode, 404);
+  strictEqual(publicPage.headers['cache-control'], undefined);
+});
+
 test('rejects an oversized request body with 413', async (context) => {
   const response = await app(context).inject({
     method: 'POST',

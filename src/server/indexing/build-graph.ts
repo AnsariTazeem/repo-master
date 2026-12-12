@@ -19,11 +19,16 @@ type ModuleResolution =
 const sourceSwaps: Record<string, string[]> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
 const probeExtensions = ['.ts', '.tsx', '.d.ts', '.mts', '.cts', '.js', '.jsx'];
 
+/** Finds the files a package name or path alias points at in a monorepo. */
+export interface WorkspaceLocator {
+  locate(from: string, specifier: string): string[];
+}
+
 /**
  * Builds the graph for a set of files read at one revision. `revisionPaths` lists every path
  * in the revision so references to files outside the indexed scope can be told apart from missing ones.
  */
-export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>): GraphFacts {
+export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>, workspace?: WorkspaceLocator): GraphFacts {
   const inRevision = new Set(revisionPaths);
   const ordered = [...files].sort((left, right) => (left.path < right.path ? -1 : 1));
   const scope = new Set(ordered.map((file) => file.path));
@@ -62,7 +67,7 @@ export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>):
     const key = `${from}\0${specifier}`;
     const known = resolutions.get(key);
     if (known) return known;
-    const result = locateModule(from, specifier, inRevision, scope);
+    const result = locateModule(from, specifier, inRevision, scope, workspace);
     resolutions.set(key, result);
     return result;
   };
@@ -189,18 +194,28 @@ export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>):
   return { nodes, edges, gaps };
 }
 
-function locateModule(from: string, specifier: string, inRevision: Set<string>, scope: Set<string>): ModuleResolution {
-  if (!specifier.startsWith('./') && !specifier.startsWith('../') && specifier !== '.' && specifier !== '..') return { state: 'external' };
+function locateModule(from: string, specifier: string, inRevision: Set<string>, scope: Set<string>, workspace?: WorkspaceLocator): ModuleResolution {
+  const relative = specifier.startsWith('./') || specifier.startsWith('../') || specifier === '.' || specifier === '..';
+  if (!relative) {
+    const bases = workspace?.locate(from, specifier) ?? [];
+    const found = bases.flatMap(moduleCandidates).find((candidate) => inRevision.has(candidate));
+    if (!found) return { state: 'external' };
+    return scope.has(found) ? { state: 'resolved', path: found } : { state: 'out-of-scope' };
+  }
   const base = posix.normalize(posix.join(posix.dirname(from), specifier));
   if (base.startsWith('../') || base === '..') return { state: 'unresolved' };
+  const found = moduleCandidates(base).find((candidate) => inRevision.has(candidate));
+  if (!found) return { state: 'unresolved' };
+  return scope.has(found) ? { state: 'resolved', path: found } : { state: 'out-of-scope' };
+}
+
+/** Files a module path may name, most specific first. */
+function moduleCandidates(base: string): string[] {
   const stem = posix.extname(base);
-  const candidates = [
+  return [
     ...(sourceSwaps[stem] ?? []).map((extension) => base.slice(0, -stem.length) + extension),
     base,
     ...probeExtensions.map((extension) => base + extension),
     ...probeExtensions.map((extension) => `${base}/index${extension}`),
   ];
-  const found = candidates.find((candidate) => inRevision.has(candidate));
-  if (!found) return { state: 'unresolved' };
-  return scope.has(found) ? { state: 'resolved', path: found } : { state: 'out-of-scope' };
 }

@@ -19,6 +19,9 @@ export const defaultDailyInputTokens = 2_000_000;
 export const defaultDailyOutputTokens = 200_000;
 export const defaultSieUrl = 'https://api.superlinked.com';
 
+export const defaultQueue = { concurrency: 2, importsPerVisitor: 1, indexJobsPerVisitor: 1, repositoryMs: 15 * 60_000, mergeMs: 2 * 60_000 };
+export const defaultTree = { maxFiles: 1_000_000, timeMs: 60_000, mapNodes: 200 };
+
 export class ConfigError extends Error {}
 
 /** Reads a limit from an environment value; blank or invalid values mean unset. */
@@ -59,6 +62,8 @@ function parsePort(value: string | undefined): number {
 export interface Config {
   host: string;
   port: number;
+  /** Shared value presented by the reverse proxy when this API is private to that proxy. */
+  originSecret?: string;
   /** Absolute path of the SQLite database. */
   databasePath: string;
   /** Absolute path of the directory that holds local Git data. */
@@ -84,6 +89,10 @@ export interface Config {
     dailyInputTokens: number;
     dailyOutputTokens: number;
   };
+  /** Job queue: imports run at once, per-visitor running limits, and time limits per repository import and per merge. */
+  queue: { concurrency: number; importsPerVisitor: number; indexJobsPerVisitor: number; repositoryMs: number; mergeMs: number };
+  /** Reading one revision's tree: most files, longest listing time, and most nodes in the package map. */
+  tree: { maxFiles: number; timeMs: number; mapNodes: number };
   /** Semantic index: most embedded chunks kept per repository and texts sent per embedding call. */
   embeddings: { chunkCap: number; batchSize: number };
 }
@@ -94,6 +103,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     host: env.HOST ?? '127.0.0.1',
     port: parsePort(env.PORT),
+    originSecret: env.ORIGIN_SECRET || undefined,
     databasePath: resolve(env.REPO_MASTER_DATA ?? defaultDatabasePath),
     gitRoot: resolve(env.REPO_MASTER_GIT_ROOT ?? defaultGitRoot),
     workers: workerCount(env.REPO_MASTER_WORKERS),
@@ -125,6 +135,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       dailyInputTokens: positiveInteger(env.SIE_DAILY_INPUT_TOKENS, defaultDailyInputTokens),
       dailyOutputTokens: positiveInteger(env.SIE_DAILY_OUTPUT_TOKENS, defaultDailyOutputTokens),
       baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
+    },
+    queue: {
+      concurrency: Math.min(positiveInteger(env.REPO_MASTER_IMPORT_CONCURRENCY, defaultQueue.concurrency), maxWorkerCount),
+      importsPerVisitor: positiveInteger(env.REPO_MASTER_VISITOR_IMPORTS, defaultQueue.importsPerVisitor),
+      indexJobsPerVisitor: positiveInteger(env.REPO_MASTER_VISITOR_INDEX_JOBS, defaultQueue.indexJobsPerVisitor),
+      repositoryMs: positiveInteger(env.REPO_MASTER_IMPORT_TIME_MS, defaultQueue.repositoryMs),
+      mergeMs: positiveInteger(env.REPO_MASTER_MERGE_TIME_MS, defaultQueue.mergeMs),
+    },
+    tree: {
+      maxFiles: positiveInteger(env.REPO_MASTER_TREE_FILES, defaultTree.maxFiles),
+      timeMs: positiveInteger(env.REPO_MASTER_TREE_TIME_MS, defaultTree.timeMs),
+      mapNodes: Math.max(2, positiveInteger(env.REPO_MASTER_MAP_NODES, defaultTree.mapNodes)),
     },
     embeddings: {
       chunkCap: positiveInteger(env.REPO_MASTER_EMBED_CHUNK_CAP, defaultChunkCap),

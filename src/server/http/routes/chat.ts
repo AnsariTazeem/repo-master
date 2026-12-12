@@ -48,12 +48,12 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
       rerank,
       semantic,
     });
-    const log = chatLogs.record(answer, Math.round(performance.now() - started));
+    const log = chatLogs.record(answer, Math.round(performance.now() - started), request.visitorId);
     return { id: log.id, ...answer, log: `/api/chat/${log.id}/log` };
   });
 
   app.get<{ Params: { id: string } }>('/api/chat/:id/log', (request) => {
-    const log = chatLogs.read(request.params.id);
+    const log = chatLogs.read(request.params.id, request.visitorId);
     if (!log) throw new AppError('not-found', 'Unknown answer');
     return log;
   });

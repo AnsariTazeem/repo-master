@@ -89,10 +89,10 @@ test('indexes Go and Python sources within the file budget', async (context) => 
 test('derives changed paths from the first parent diff', async (context) => {
   const revision = createRevision({ 'a.ts': 'export const a = 1;\n' });
   context.after(revision.remove);
-  deepStrictEqual(await readChangedPaths(revision.dir, 'acme/app', revision.commit), ['a.ts']);
+  deepStrictEqual(await readChangedPaths(revision.dir, revision.commit), ['a.ts']);
   writeFileSync(join(revision.dir, 'b.ts'), 'export const b = 1;\n');
   revision.git('add', '-A');
   revision.git('commit', '-q', '-m', 'second');
   const head = revision.git('rev-parse', 'HEAD').trim();
-  deepStrictEqual(await readChangedPaths(revision.dir, 'acme/app', head), ['b.ts']);
+  deepStrictEqual(await readChangedPaths(revision.dir, head), ['b.ts']);
 });

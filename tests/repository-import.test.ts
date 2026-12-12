@@ -65,7 +65,7 @@ test('returns a queued repository promptly, then publishes every landed merge', 
   const response = await post({ url });
   strictEqual(response.statusCode, 202);
   deepStrictEqual(response.json(), {
-    repository: { id: 'acme/widgets', owner: 'acme', name: 'widgets', defaultBranch: 'main', branch: 'main', status: 'queued' },
+    repository: { id: 'acme/widgets', owner: 'acme', name: 'widgets', defaultBranch: 'main', branch: 'main', status: 'queued', queuePosition: 1 },
   });
   strictEqual(calls.some((call) => call.url.includes('/pulls?')), false);
 

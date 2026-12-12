@@ -36,3 +36,38 @@ export async function inspectLandedChanges(repository: string, before: string, l
 
   return { before, landed, files };
 }
+
+/** Lines added and removed across a landed range; binary files count as zero. */
+export async function countLandedLines(repository: string, before: string, landed: string) {
+  if (!commitPattern.test(before) || !commitPattern.test(landed)) {
+    throw new Error('Before and landed revisions must be full lowercase Git commit IDs');
+  }
+  const output = decode(await runGit(repository, [
+    'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none', '--numstat', before, landed, '--',
+  ]));
+  let additions = 0;
+  let deletions = 0;
+  for (const line of output.split('\n')) {
+    const [added, removed] = line.split('\t');
+    if (/^\d+$/.test(added ?? '')) additions += Number(added);
+    if (/^\d+$/.test(removed ?? '')) deletions += Number(removed);
+  }
+  return { additions, deletions };
+}
+
+/** Lines added and removed per path across a landed range; binary files count as zero. */
+export async function countLandedLinesByPath(repository: string, before: string, landed: string) {
+  if (!commitPattern.test(before) || !commitPattern.test(landed)) {
+    throw new Error('Before and landed revisions must be full lowercase Git commit IDs');
+  }
+  const output = decode(await runGit(repository, [
+    'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none', '--numstat', '-z', before, landed, '--',
+  ]));
+  const counts: Record<string, { added: number; removed: number }> = {};
+  for (const record of output.split('\0')) {
+    const match = /^(\d+|-)\t(\d+|-)\t(.+)$/s.exec(record);
+    if (!match) continue;
+    counts[match[3]] = { added: Number(match[1]) || 0, removed: Number(match[2]) || 0 };
+  }
+  return counts;
+}

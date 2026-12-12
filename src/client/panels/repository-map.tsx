@@ -22,6 +22,7 @@ export function RepositoryMap({
   onSelectPath,
 }: {
   repository: RepositorySummary;
+  /** Commit whose tree is shown. */
   revision: string;
   files: readonly ChangedPath[];
   directory: string;

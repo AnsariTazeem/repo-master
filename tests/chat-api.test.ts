@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { openStore } from '../src/server/store/store.ts';
+import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
 
 const util = 'export function loadRoom() {\n  return 1;\n}\n';
 const first: Record<string, string> = {
@@ -19,7 +20,7 @@ afterEach(() => {
   else process.env.SIE_API_KEY = saved;
 });
 
-function setup(context: TestContext) {
+function setup(context: TestContext, useCollections = false) {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-chat-api-'));
   context.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, 'acme', 'app.git');
@@ -38,14 +39,21 @@ function setup(context: TestContext) {
   };
   const before = commit(first);
   const landed = commit({ 'lib/util.ts': util.replace('return 1;', 'return 11;') });
-  const store = openStore(':memory:', []);
-  context.after(() => store.close());
   const catalog = [{ owner: 'acme', name: 'app', defaultBranch: 'main', merges: [{ number: 7, url: 'https://github.com/acme/app/pull/7', before, landed }] }];
-  const app = createApp({ gitRoot: root, catalog, graph: store.graph });
-  context.after(() => app.close());
-  const chat = (body: object) =>
-    app.inject({ method: 'POST', url: '/api/chat', payload: { repository: 'acme/app', merge: 7, question: 'What depends on loadRoom?', ...body } });
-  return { app, chat, before, landed };
+  const store = openStore(':memory:', catalog);
+  const app = createApp({ gitRoot: root, store, graph: store.graph, visitors: useCollections ? store : undefined });
+  context.after(async () => {
+    await app.close();
+    store.close();
+  });
+  const chat = (body: object, cookie?: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/chat',
+      payload: { repository: 'acme/app', merge: 7, question: 'What depends on loadRoom?', ...body },
+      headers: cookie ? { cookie } : undefined,
+    });
+  return { app, chat, before, landed, store };
 }
 
 test('answers a merge question with citations and a retrievable action log', async (context) => {
@@ -67,6 +75,23 @@ test('answers a merge question with citations and a retrievable action log', asy
   deepStrictEqual(log.citations, body.citations);
   deepStrictEqual(log.actions.map((action: { step: string }) => action.step), ['impact', 'retrieve', 'rank', 'cite']);
   ok(typeof log.durationMs === 'number' && log.createdAt);
+});
+
+test('only the visitor who asked can read an answer log', async (context) => {
+  const { app, chat, store } = setup(context, true);
+  const addVisitor = () => {
+    const id = newVisitorId();
+    store.add(id, 'acme', 'app');
+    return `${visitorCookieName}=${id}`;
+  };
+  const owner = addVisitor();
+  const other = addVisitor();
+  const answer = await chat({}, owner);
+  strictEqual(answer.statusCode, 200);
+  const url = answer.json().log;
+  strictEqual((await app.inject({ url, headers: { cookie: owner } })).statusCode, 200);
+  strictEqual((await app.inject({ url, headers: { cookie: other } })).statusCode, 404);
+  strictEqual((await app.inject(url)).statusCode, 404);
 });
 
 test('a repository-wide question uses the latest merged revision', async (context) => {

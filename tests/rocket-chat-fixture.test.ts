@@ -1,20 +1,19 @@
 // Integration check against the public Rocket.Chat fixture. Populate it with `npm run fixture:fetch`.
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual } from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
-const fixturePresent = existsSync(localRepositoryPath(gitRoot, defaultCatalog[0]));
+const gitRoot = fixtureGitRoot;
+const fixturePresent = existsSync(localRepositoryPath(gitRoot, fixtureCatalog[0]));
 
 test(
   'Rocket.Chat #40991 inventory matches the known landed files',
   { skip: fixturePresent ? false : 'Rocket.Chat fixture missing; run `npm run fixture:fetch`' },
   async (context) => {
-    const app = createApp({ gitRoot });
+    const app = createApp({ gitRoot, catalog: fixtureCatalog });
     context.after(() => app.close());
 
     const response = await app.inject('/api/repositories/RocketChat/Rocket.Chat/merges/40991/inventory');
@@ -31,6 +30,11 @@ test(
         { status: 'M', path: 'apps/meteor/client/views/room/hooks/useOpenRoom.ts' },
         { status: 'M', path: 'apps/meteor/client/views/room/providers/RoomProvider.tsx' },
       ],
+      lineCounts: {
+        '.changeset/short-mice-cover.md': { added: 5, removed: 0 },
+        'apps/meteor/client/views/room/hooks/useOpenRoom.ts': { added: 16, removed: 1 },
+        'apps/meteor/client/views/room/providers/RoomProvider.tsx': { added: 1, removed: 1 },
+      },
     });
   },
 );
