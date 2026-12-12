@@ -1,19 +1,26 @@
 import fastifyStatic from '@fastify/static';
 import fastify from 'fastify';
-import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, defaultCatalog, isIndexing, useRepository } from './repositories/index.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
 import { createChatLogs, type ChatServices } from './chat/index.ts';
+import type { WorkspaceBudget } from './packages/index.ts';
 import type { VisitorCollections } from './visitors/index.ts';
 import type { SemanticSearch } from './embeddings/index.ts';
 import type { SieUsageStore } from './sie/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
+import type { QueueHooks } from './jobs/index.ts';
 import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
+  originSecret?: string;
   /** Directory holding read-only local Git data; missing data is reported as unavailable. */
   gitRoot?: string;
+  /** Most nodes the package map returns. */
+  mapNodeCap?: number;
+  /** Limits for reading one revision's package structure. */
+  workspaceBudget?: WorkspaceBudget;
   /** In-memory repositories, mainly for tests. Ignored when `store` is given. */
   catalog?: RepositoryRecord[];
   /** Persistent source of repositories and merges. */
@@ -36,6 +43,9 @@ export interface AppOptions {
   sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
   /** Language model services for chat: usage log, daily token budget, result cache, and transport overrides for tests. */
   chat?: ChatServices;
+
+  /** Background job queue hooks: priority for merges in use, embedding on use, and the health report. */
+  queue?: QueueHooks;
   /** Per-client request limits for a public deployment; without them requests are not limited. */
   limits?: RateLimitSettings;
   /** Gives each visitor a private collection of repositories; without it every request sees every repository. */
@@ -44,8 +54,11 @@ export interface AppOptions {
 
 export function createApp({
   clientRoot,
+  originSecret,
   gitRoot,
-  catalog = defaultCatalog,
+  mapNodeCap,
+  workspaceBudget,
+  catalog = [],
   store,
   imports,
   github,
@@ -56,11 +69,13 @@ export function createApp({
   semantic,
   sieUsage,
   chat,
+
+  queue,
   limits,
   visitors,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
-  applySecurity(app);
+  applySecurity(app, originSecret);
   registerErrorHandler(app);
   if (visitors) registerVisitors(app);
   const source: CatalogSource = store ?? { repositories: () => catalog };
@@ -68,7 +83,10 @@ export function createApp({
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
   const awaitingIndex = (repository: RepositoryRecord, merge: MergeRecord) => {
     if (!backgroundIndexing) return undefined;
-    if (isIndexing(merge)) return indexingState(repository, merge);
+    if (isIndexing(merge)) {
+      queue?.prioritize(repository.owner, repository.name, merge.number);
+      return indexingState(repository, merge);
+    }
     if (merge.index?.status === 'failed') return unavailableMerge(repository, { ...merge, reason: merge.index.reason });
     return undefined;
   };
@@ -76,6 +94,8 @@ export function createApp({
   registerRoutes(app, {
     source,
     gitRoot,
+    mapNodeCap,
+    workspaceBudget,
     imports,
     github,
     graph,
@@ -85,6 +105,8 @@ export function createApp({
     semantic,
     sieUsage,
     chat,
+
+    queue,
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
     visitors,

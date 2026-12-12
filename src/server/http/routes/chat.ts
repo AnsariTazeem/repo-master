@@ -24,7 +24,7 @@ function parseHistory(value: unknown): HistoryTurn[] | undefined {
   return turns;
 }
 
-export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, chatLogs, awaitingIndex, chat }: RouteContext) {
+export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, chatLogs, awaitingIndex, chat, queue }: RouteContext) {
   app.post<{
     Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown; messages?: unknown; stream?: unknown } | null;
   }>('/api/chat', { preHandler: [limiter.guard('chat'), limiter.guard('chatDaily')] }, async (request, reply) => {
@@ -43,6 +43,8 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
     if (!repository) throw new AppError('not-found', 'Unknown repository');
     const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
     if (mergeNumber !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
+    queue?.requestEmbedding(repository.owner, repository.name);
+    if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
     const revision = merge?.landed ?? body.revision ?? repository.merges.at(-1)?.landed;
     if (!revision) throw new AppError('invalid', 'A revision or a merged pull request is required');
 
@@ -108,12 +110,12 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
       rerank,
       semantic,
     });
-    const log = chatLogs.record(answer, Math.round(performance.now() - started));
+    const log = chatLogs.record(answer, Math.round(performance.now() - started), request.visitorId);
     return { id: log.id, ...answer, log: `/api/chat/${log.id}/log` };
   });
 
   app.get<{ Params: { id: string } }>('/api/chat/:id/log', (request) => {
-    const log = chatLogs.read(request.params.id);
+    const log = chatLogs.read(request.params.id, request.visitorId);
     if (!log) throw new AppError('not-found', 'Unknown answer');
     return log;
   });

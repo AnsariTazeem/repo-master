@@ -5,13 +5,15 @@ import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
 import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
 
-const summarize = (repository: RepositoryRecord) => ({
+const describe = (repository: RepositoryRecord) => ({
   id: repositoryId(repository),
   owner: repository.owner,
   name: repository.name,
   defaultBranch: repository.defaultBranch,
   status: !repository.status || repository.status === 'active' ? 'ready' : repository.status,
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
+  ...(repository.headRevision ? { headRevision: repository.headRevision } : {}),
+  ...(repository.status === 'browsable' && repository.mergeProgress ? { mergeProgress: repository.mergeProgress } : {}),
 });
 
 /** Today's generation tokens and what is left of the site-wide daily budget. */
@@ -23,18 +25,24 @@ function dailyTokens(budget: NonNullable<RouteContext['chat']>['budget'] & objec
   return { inputToday: used.input, outputToday: used.output, inputRemaining: left.input, outputRemaining: left.output, resetsAt: new Date(Math.floor(Date.now() / 86_400_000 + 1) * 86_400_000).toISOString() };
 }
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, chat }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, chat, queue }: RouteContext) {
+  const summarize = (repository: RepositoryRecord) => {
+    const summary = describe(repository);
+    const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
+    return position ? { ...summary, queuePosition: position } : summary;
+  };
   app.get('/api/health', () => {
     const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
     return {
       status: 'ok',
       github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
       sie: { creditsToday: sieUsage?.creditsToday() ?? 0, ...(chat?.budget ? { tokens: dailyTokens(chat.budget, chat.limits) } : {}) },
+      ...(queue ? queue.health() : {}),
     };
   });
 
   app.get('/api/repositories', (request) => {
-    const members = visitors && request.visitorId ? visitors.members(request.visitorId) : undefined;
+    const members = visitors ? (request.visitorId ? visitors.members(request.visitorId) : new Set<string>()) : undefined;
     return { repositories: listRepositories(source).filter((repository) => !members || members.has(repositoryId(repository))).map(summarize) };
   });
 

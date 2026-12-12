@@ -14,6 +14,8 @@ import {
 
 test('shows the import stage while queued or importing', () => {
   deepStrictEqual(importView({ status: 'queued' }), { kind: 'pending', stage: 'Waiting to start' });
+  deepStrictEqual(importView({ status: 'queued', queuePosition: 1 }), { kind: 'pending', stage: 'Waiting to start' });
+  deepStrictEqual(importView({ status: 'queued', queuePosition: 4 }), { kind: 'pending', stage: 'Waiting to start, number 4 in the queue' });
   deepStrictEqual(importView({ status: 'importing' }), { kind: 'pending', stage: 'Reading merged pull requests' });
 });
 
@@ -107,4 +109,9 @@ test('says when a rate-limited import is waiting for GitHub', () => {
   strictEqual(waitingForGithub('The GitHub API rate limit was reached.'), 'Waiting for GitHub to reset its limit');
   strictEqual(waitingForGithub('Some commits could not be fetched.'), undefined);
   strictEqual(waitingForGithub(undefined), undefined);
+});
+
+test('a browsable repository reports how many merges have loaded', () => {
+  deepStrictEqual(importView({ status: 'browsable' }), { kind: 'pending', stage: 'Loading merges' });
+  deepStrictEqual(importView({ status: 'browsable', mergeProgress: { done: 3, total: 30 } }), { kind: 'pending', stage: 'Loading merges (3 of 30)' });
 });

@@ -3,3 +3,7 @@ export { createImportService } from './import-service.ts';
 export type { ImportService } from './import-service.ts';
 export { createImporter } from './importer.ts';
 export { createIndexWorker } from './index-worker.ts';
+export { createEmbedWorker } from './embed-worker.ts';
+export type { EmbedWorker } from './embed-worker.ts';
+export { createQueueHooks } from './queue-hooks.ts';
+export type { QueueHealth, QueueHooks } from './queue-hooks.ts';

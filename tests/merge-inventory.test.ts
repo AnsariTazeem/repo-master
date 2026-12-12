@@ -80,6 +80,10 @@ test('serves the landed inventory through the Git reader', async (context) => {
       { status: 'A', path: 'added.txt' },
       { status: 'M', path: 'kept.txt' },
     ],
+    lineCounts: {
+      'added.txt': { added: 1, removed: 0 },
+      'kept.txt': { added: 1, removed: 1 },
+    },
   });
 });
 

@@ -24,6 +24,8 @@ export interface FakeSie {
 
 const dims = 512;
 const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+/** The concept of a word; words such as `constructor` must not pick up object prototype members. */
+const conceptOf = (concepts: Concepts, word: string) => (Object.hasOwn(concepts, word) ? concepts[word] : word);
 const hash = (word: string) => [...word].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 100_003, 7);
 
 /** Deterministic dense and sparse vectors: dense dimensions follow concepts, sparse indices follow exact words. */
@@ -31,7 +33,7 @@ export function fakeVectors(text: string, concepts: Concepts) {
   const dense = new Array<number>(dims).fill(0);
   const sparse = new Map<number, number>();
   for (const word of words(text)) {
-    dense[hash(concepts[word] ?? word) % dims] += 1;
+    dense[hash(conceptOf(concepts, word)) % dims] += 1;
     sparse.set(hash(word), (sparse.get(hash(word)) ?? 0) + 1);
   }
   return { dense, sparse: { indices: [...sparse.keys()], values: [...sparse.values()] } };
@@ -70,10 +72,10 @@ export async function startFakeSie(concepts: Concepts = {}): Promise<FakeSie> {
       return send(200, { model: match[2], items, credits_charged: state.creditsPerCall });
     }
     // Score route: rank items by the words they share with the query.
-    const query = new Set(words(body.query?.text ?? '').map((word) => concepts[word] ?? word));
+    const query = new Set(words(body.query?.text ?? '').map((word) => conceptOf(concepts, word)));
     const scores = (body.items ?? []).map((item, index) => ({
       item_id: item.id,
-      score: words(item.text).filter((word) => query.has(concepts[word] ?? word)).length,
+      score: words(item.text).filter((word) => query.has(conceptOf(concepts, word))).length,
       rank: index,
     }));
     return send(200, { scores, credits_charged: state.creditsPerCall });

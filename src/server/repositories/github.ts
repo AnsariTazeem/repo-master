@@ -175,8 +175,10 @@ export function createGithubClient({
       const { olderThan, since } = window;
       const maxPages = olderThan ? 50 : 5;
       const found: MergedPull[] = [];
+      // A small request returns one small page so its first results arrive quickly.
+      const perPage = limit <= 10 ? 10 : 100;
       for (let page = 1; page <= maxPages && found.length < limit; page += 1) {
-        const query = `state=closed&base=${encodeURIComponent(branch)}&sort=updated&direction=desc&per_page=100&page=${page}`;
+        const query = `state=closed&base=${encodeURIComponent(branch)}&sort=updated&direction=desc&per_page=${perPage}&page=${page}`;
         const body = await get(`${repo(owner, name)}/pulls?${query}`);
         if (!Array.isArray(body)) throw bad();
         let recent = false;
@@ -202,7 +204,7 @@ export function createGithubClient({
             headSha: shaOf(object(pull.head ?? {}).sha),
           });
         }
-        if (body.length < 100 || !recent) break;
+        if (body.length < perPage || !recent) break;
       }
       return found.sort((a, b) => b.mergedAt.localeCompare(a.mergedAt) || b.number - a.number).slice(0, limit);
     },

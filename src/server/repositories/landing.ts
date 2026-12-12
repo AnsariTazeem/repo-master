@@ -1,4 +1,4 @@
-import { fetchCommits, firstParentChain, inspectLandedChanges } from '../git/index.ts';
+import { fetchCommits, fetchMissingCommits, firstParentChain, inspectLandedChanges } from '../git/index.ts';
 import type { MergeBasis } from './catalog.ts';
 import type { GithubClient, MergedPull, PullDetail } from './github.ts';
 
@@ -27,6 +27,18 @@ export interface LandingContext {
   /** Bare repository that receives the fetched commits. */
   gitPath: string;
   remote: string;
+  /** Replaces the default fetch of one pull request's commits, so a caller can fetch many pull requests together. */
+  pin?: (request: PinRequest) => Promise<void>;
+  /** Runs a fetch into the repository so it does not overlap other fetches into the same repository. */
+  exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
+}
+
+/** The two commits of one pull request that must be stored locally, and how much history to fetch. */
+export interface PinRequest {
+  number: number;
+  before: string;
+  landed: string;
+  depth: number;
 }
 
 /** Longest rebased sequence that is followed in local history. */
@@ -42,14 +54,61 @@ const refs = (number: number) => ({
 /** A pull request as listed; fields the list lacks are read from the pull request itself only when needed. */
 export type ListedPull = MergedPull & Partial<Pick<PullDetail, 'commits' | 'mergeCommit'>>;
 
-async function pin(context: LandingContext, pull: { number: number }, before: string, landed: string, depth: number) {
-  try {
-    const names = refs(pull.number);
-    await fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: names.landed }, { revision: before, ref: names.before }], depth);
-    await inspectLandedChanges(context.gitPath, before, landed);
-  } catch {
-    throw new ImportFailure(`The commits for PR #${pull.number} could not be fetched.`, true);
+const fetchFailure = (number: number) => new ImportFailure(`The commits for PR #${number} could not be fetched.`, true);
+
+/**
+ * Stores the commits of many pull requests with one `git fetch` per history depth, reusing stored commits,
+ * then checks that each range can be compared. A failed group is retried one pull request at a time so one
+ * unfetchable commit does not hold back the rest. Returns the failure of each pull request that has one.
+ */
+export async function pinBatch(
+  context: Pick<LandingContext, 'gitPath' | 'remote'>,
+  requests: PinRequest[],
+  onFetched?: () => Promise<void> | void,
+): Promise<Map<number, ImportFailure>> {
+  const failures = new Map<number, ImportFailure>();
+  const wantedOf = (request: PinRequest) => [
+    { revision: request.landed, ref: refs(request.number).landed },
+    { revision: request.before, ref: refs(request.number).before },
+  ];
+  const fetchGroup = async (group: PinRequest[], depth: number) => {
+    if (await fetchMissingCommits(context.gitPath, context.remote, group.flatMap(wantedOf), depth)) await onFetched?.();
+  };
+  const depths = [...new Set(requests.map((request) => request.depth))];
+  for (const depth of depths) {
+    const group = requests.filter((request) => request.depth === depth);
+    try {
+      await fetchGroup(group, depth);
+    } catch {
+      if (group.length === 1) {
+        failures.set(group[0].number, fetchFailure(group[0].number));
+        continue;
+      }
+      for (const request of group) {
+        try {
+          await fetchGroup([request], depth);
+        } catch {
+          failures.set(request.number, fetchFailure(request.number));
+        }
+      }
+    }
   }
+  for (const request of requests) {
+    if (failures.has(request.number)) continue;
+    try {
+      await inspectLandedChanges(context.gitPath, request.before, request.landed);
+    } catch {
+      failures.set(request.number, fetchFailure(request.number));
+    }
+  }
+  return failures;
+}
+
+async function pinOne(context: LandingContext, pull: { number: number }, before: string, landed: string, depth: number) {
+  const request = { number: pull.number, before, landed, depth };
+  if (context.pin) return context.pin(request);
+  const failure = (await pinBatch(context, [request])).get(pull.number);
+  if (failure) throw failure;
 }
 
 const sameSubjects = (a: string[], b: string[]) => a.length === b.length && a.every((subject, index) => subject === b[index]);
@@ -72,20 +131,21 @@ export async function resolveLanding(context: LandingContext, listed: ListedPull
   if (landed) {
     const commit = await github.commit(owner, name, landed);
     if (commit.parents.length === 2) {
-      await pin(context, pull, commit.parents[0], landed, 1);
+      await pinOne(context, pull, commit.parents[0], landed, 1);
       return proven(commit.parents[0], 'merge-commit');
     }
     if (commit.parents.length === 1) {
       const [parent] = commit.parents;
       const commits = (await load()).commits;
       if (commits <= 1) {
-        await pin(context, pull, parent, landed, 1);
+        await pinOne(context, pull, parent, landed, 1);
         return proven(parent, 'squash');
       }
       if (commits <= maxRebaseCommits) {
         const count = commits;
         try {
-          await fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1);
+          const fetch = () => fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1);
+          await (context.exclusive ? context.exclusive(fetch) : fetch());
         } catch {
           throw new ImportFailure(`The commits for PR #${pull.number} could not be fetched.`, true);
         }
@@ -93,11 +153,11 @@ export async function resolveLanding(context: LandingContext, listed: ListedPull
         const submitted = (await github.pullCommits(owner, name, pull.number)).map((item) => item.subject);
         const rebased = chain.slice(0, count).reverse().map((item) => item.subject);
         if (chain.length === count + 1 && sameSubjects(rebased, submitted)) {
-          await pin(context, pull, chain[count].sha, landed, count + 1);
+          await pinOne(context, pull, chain[count].sha, landed, count + 1);
           return proven(chain[count].sha, 'rebase');
         }
         if (chain[0]?.subject.endsWith(`(#${pull.number})`)) {
-          await pin(context, pull, parent, landed, 1);
+          await pinOne(context, pull, parent, landed, 1);
           return proven(parent, 'squash');
         }
       }
@@ -106,6 +166,6 @@ export async function resolveLanding(context: LandingContext, listed: ListedPull
 
   const baseSha = listed.baseSha ?? (await load()).baseSha;
   const headSha = listed.headSha ?? (await load()).headSha;
-  await pin(context, pull, baseSha, headSha, 1);
+  await pinOne(context, pull, baseSha, headSha, 1);
   return { before: baseSha, landed: headSha, basis: 'submitted-patch', status: 'partial', label: submittedPatchLabel };
 }

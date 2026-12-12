@@ -1,4 +1,8 @@
-import { deepStrictEqual, notStrictEqual, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, notStrictEqual, strictEqual, throws } from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { findRepository } from '../src/server/repositories/catalog.ts';
 import { openStore } from '../src/server/store/store.ts';
@@ -94,4 +98,48 @@ test('a failed job allows a new import and a ready merge is never overwritten', 
   strictEqual(saved.status, 'ready');
   strictEqual(saved.before, merge.before);
   strictEqual(saved.reason, undefined);
+});
+
+test('resumes an import after failed publication and finalization writes', (context) => {
+  const dir = mkdtempSync(join(tmpdir(), 'repo-master-import-commit-'));
+  const path = join(dir, 'store.db');
+  const db = openStore(path, []);
+  const writer = new DatabaseSync(path);
+  context.after(() => {
+    writer.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { repositoryId, jobId } = db.enqueueImport(request, 0);
+  const expired = db.claimJob(0, 10)!;
+  const job = db.claimJob(10, 10)!;
+  const merge = { number: 1, url: 'https://github.com/acme/widgets/pull/1', before: 'a'.repeat(40), landed: 'b'.repeat(40) };
+  strictEqual(db.publishImportedMerge(expired, merge, 10), undefined);
+  strictEqual(db.writeImport(expired, () => db.setRepositoryStatus(repositoryId, 'ready')), false);
+  writer.exec(`CREATE TRIGGER reject_index BEFORE INSERT ON import_jobs WHEN NEW.kind = 'index'
+               BEGIN SELECT RAISE(ABORT, 'index enqueue interrupted'); END;`);
+  throws(() => db.publishImportedMerge(job, merge, 10), /index enqueue interrupted/);
+  deepStrictEqual([...db.mergeStatuses(repositoryId)], []);
+  strictEqual(db.claimIndexJob(10, 10), undefined);
+  writer.exec('DROP TRIGGER reject_index');
+  strictEqual(db.publishImportedMerge(job, merge, 10)?.created, true);
+  strictEqual(db.claimIndexJob(10, 10)?.number, 1);
+
+  writer.exec(`CREATE TRIGGER reject_ready BEFORE UPDATE ON repositories WHEN NEW.status = 'ready'
+               BEGIN SELECT RAISE(ABORT, 'repository update interrupted'); END;`);
+  const cursor = { newest: { mergedAt: '2026-06-19T13:02:58Z', number: 1 }, exhausted: true };
+  const finish = () => {
+    db.saveImportCursor(repositoryId, job.branch, cursor);
+    db.completeJob(job);
+    db.setRepositoryStatus(repositoryId, 'ready');
+  };
+  throws(() => db.writeImport(job, finish), /repository update interrupted/);
+  strictEqual(db.jobState(jobId)?.status, 'running');
+  strictEqual(findRepository(db, 'acme', 'widgets')?.status, 'importing');
+  strictEqual(db.importCursor(repositoryId, job.branch), undefined);
+  writer.exec('DROP TRIGGER reject_ready');
+  strictEqual(db.writeImport(job, finish), true);
+  strictEqual(db.jobState(jobId)?.status, 'done');
+  strictEqual(findRepository(db, 'acme', 'widgets')?.status, 'ready');
+  deepStrictEqual(db.importCursor(repositoryId, job.branch), cursor);
 });

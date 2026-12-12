@@ -1,4 +1,4 @@
-import type { ImportService } from '../jobs/index.ts';
+import type { ImportService, QueueHooks } from '../jobs/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
 import type { SemanticSearch } from '../embeddings/index.ts';
 import type { SieUsageStore } from '../sie/index.ts';
@@ -6,6 +6,7 @@ import type { RankOptions } from '../retrieval/index.ts';
 import type { ChatServices, createChatLogs } from '../chat/index.ts';
 import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
+import type { WorkspaceBudget } from '../packages/index.ts';
 import type { FastifyRequest } from 'fastify';
 import type { createRateLimiter } from './rate-limit.ts';
 
@@ -13,6 +14,10 @@ import type { createRateLimiter } from './rate-limit.ts';
 export interface RouteContext {
   source: CatalogSource;
   gitRoot?: string;
+  /** Most nodes the package map returns. */
+  mapNodeCap?: number;
+  /** Limits for reading one revision's package structure. */
+  workspaceBudget?: WorkspaceBudget;
   imports?: ImportService;
   github?: Pick<GithubClient, 'status'>;
   graph?: GraphStore;
@@ -25,6 +30,9 @@ export interface RouteContext {
   sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
   /** Language model services for chat: usage log, daily token budget, result cache. */
   chat?: ChatServices;
+
+  /** Background job queue; without it opening or asking about a merge does not change the order of indexing. */
+  queue?: QueueHooks;
   limiter: ReturnType<typeof createRateLimiter>;
   chatLogs: ReturnType<typeof createChatLogs>;
   /** Per-visitor collections; without them every repository is visible to every request. */

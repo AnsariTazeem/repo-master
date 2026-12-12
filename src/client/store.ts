@@ -38,6 +38,8 @@ export interface WorkspaceState extends Selection {
   compactPane: Pane;
   mapView: MapView;
   mapDirectory: string;
+  /** A node the map should focus, set from the Impact report; the counter lets the same node be focused again. */
+  mapFocus?: { path: string; count: number };
   explorerMode: ExplorerMode;
   explorerQuery: string;
   impactSelection?: ImpactSelection;
@@ -50,6 +52,8 @@ export interface WorkspaceState extends Selection {
 export interface WorkspaceActions {
   selectRepository(id: string | undefined): void;
   selectMerge(number: number | undefined): void;
+  /** Leaves the selected merged PR: clears the PR, its file and its report state, so the default branch head is shown. */
+  backToRepository(): void;
   selectPath(path: string | undefined): void;
   /** Opens a landed file in the Diff report. */
   openFile(path: string): void;
@@ -69,6 +73,8 @@ export interface WorkspaceActions {
   setCompactPane(pane: Pane): void;
   setMapView(view: MapView): void;
   setMapDirectory(directory: string): void;
+  /** Focuses a file on the map without opening its Diff. */
+  focusOnMap(path: string): void;
   setExplorerMode(mode: ExplorerMode): void;
   setExplorerQuery(query: string): void;
   setImpactSelection(selection: ImpactSelection | undefined): void;
@@ -115,7 +121,7 @@ export function readPanes(saved: string | null): { left: boolean; right: boolean
 }
 
 /** Selection fields cleared whenever the merge or repository changes. */
-const clearedForMerge = { path: undefined, impactSelection: undefined, impactExpansion: undefined, mapDirectory: '' } as const;
+const clearedForMerge = { path: undefined, impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined } as const;
 
 export function createWorkspaceStore({ selection = {}, storage, prefersLight = false }: StoreOptions = {}) {
   const panes = readPanes(read(storage, panesStorageKey));
@@ -158,6 +164,10 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
           ...(number ? { reportTab: 'overview', dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
         });
       },
+      backToRepository: () => {
+        if (get().merge === undefined) return;
+        set({ merge: undefined, ...clearedForMerge, reportTab: 'overview', explorerQuery: '' });
+      },
       selectPath: (path) => set({ path }),
       openFile: (path) => set({ path, reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }),
       applySelection: (next) => {
@@ -168,7 +178,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
           merge: next.merge,
           path: next.merge ? next.path : undefined,
           ...(next.repository !== current.repository || mergeChanged
-            ? { impactSelection: undefined, impactExpansion: undefined, mapDirectory: '' }
+            ? { impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined }
             : {}),
           ...(next.merge && mergeChanged ? { dockClosed: false } : {}),
           adding: false,
@@ -188,6 +198,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       setCompactPane: (pane) => set({ compactPane: isPane(pane) ? pane : 'map' }),
       setMapView: (mapView) => set({ mapView }),
       setMapDirectory: (mapDirectory) => set({ mapDirectory }),
+      focusOnMap: (path) => set({ mapFocus: { path, count: (get().mapFocus?.count ?? 0) + 1 } }),
       setExplorerMode: (explorerMode) => set({ explorerMode }),
       setExplorerQuery: (explorerQuery) => set({ explorerQuery }),
       setImpactSelection: (impactSelection) => set({ impactSelection }),

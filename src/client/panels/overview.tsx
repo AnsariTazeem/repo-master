@@ -5,17 +5,19 @@ import {
   type OverviewResult,
 } from '../api.ts';
 import { IndexingNotice } from './indexing.tsx';
-import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-view.ts';
+import { initiallyOpenGroups, overviewBudget, overviewStats, overviewSummary, visibleItems } from '../overview-view.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
 import { Skeleton } from './states.tsx';
 
 function OverviewGroups({
   report,
+  fallbackTitle,
   onOpenDiff,
   onSelectPath,
 }: {
   report: OverviewReport;
+  fallbackTitle?: string;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
@@ -26,12 +28,31 @@ function OverviewGroups({
 
   return (
     <div className="overview">
-      <p className="overview-scope">
-        <code>{report.scope}</code> ·{' '}
-        <button type="button" className="count-link" onClick={onOpenDiff}>
-          {plural(report.changedFiles, 'changed file')}
-        </button>
-      </p>
+      <header className="overview-head">
+        <h3 className="overview-title">
+          <span className="overview-number">#{report.merge}</span> {report.title ?? fallbackTitle ?? 'Pull request'}
+        </h3>
+        <p className="overview-labels">
+          <code>{report.baseLabel}</code> → <code>{report.mergeLabel}</code>
+        </p>
+      </header>
+      <p className="overview-summary">{overviewSummary(report)}</p>
+      <dl className="overview-stats" aria-label="Pull request statistics">
+        {overviewStats(report).map((stat) => (
+          <div key={stat.label} className="overview-stat">
+            <dt>{stat.label}</dt>
+            <dd className={stat.tone}>
+              {stat.action ? (
+                <button type="button" className="count-link" onClick={onOpenDiff} title="Open the full inventory in Diff">
+                  {stat.value}
+                </button>
+              ) : (
+                stat.value
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
       {report.groups.length === 0 && <p>The pinned revisions have identical trees.</p>}
       {report.groups.map((group) => {
         const open = toggled[group.id] ?? initiallyOpen.has(group.id);
@@ -95,9 +116,12 @@ function OverviewGroups({
 
 export function OverviewPanel({
   overview,
+  title,
   onOpenDiff,
   onSelectPath,
 }: {
+  /** Title the merge list already shows, used until the report carries one. */
+  title?: string;
   overview?: Loadable<OverviewResult | IndexingState>;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
@@ -122,5 +146,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }

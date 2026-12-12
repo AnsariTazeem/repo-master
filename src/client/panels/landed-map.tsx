@@ -1,173 +1,136 @@
-import type { ReactNode } from 'react';
+import { useMemo } from 'react';
 import { useWorkspace, workspaceStore } from '../store.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
-import {
-  type MergeInventory,
-  type MergeRecord,
-  type RepositorySummary,
-} from '../api.ts';
-import { type Loadable } from '../hooks.ts';
-import { isPending } from '../format.ts';
-import { FileGraphView } from './diff.tsx';
+import { readPackageMap, readTree, type ImpactReport, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
+import { useLoad, type Loadable } from '../hooks.ts';
+import { collectRepositoryFiles } from '../repository-graph.ts';
+import { Map3dView } from './map-3d.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
 import { RepositoryMap } from './repository-map.tsx';
-import { Tabs } from './tabs.tsx';
-import { Skeleton, MergeBanner } from './states.tsx';
+import { PackageMapView } from './package-map.tsx';
+import { usesPackageMap } from '../package-map.ts';
+import { Skeleton, MergeBanner, Notice } from './states.tsx';
 
+const noFiles: readonly ChangedPath[] = [];
+
+/** The repository as one 3D map; a selected merged PR highlights its landed files in place. */
 export function LandedMap({
   repository,
   merge,
-  inventory,
   head,
+  inventory,
   selectedPath,
   onSelectPath,
-  onSelectRepositoryPath = onSelectPath,
   impact,
+  impactReport,
+  onOpenDiff = onSelectPath,
+  onAskInChat = onSelectPath,
+  onClear,
   onSelectEdge,
 }: {
   repository?: RepositorySummary;
   merge?: MergeRecord;
-  inventory?: Loadable<MergeInventory>;
-  /** Newest known revision, used to map the whole repository while no merge is selected. */
+  /** Default branch head, read from the newest recorded merge. */
   head?: Loadable<string | undefined>;
+  inventory?: Loadable<MergeInventory>;
   selectedPath?: string;
   onSelectPath: (path: string) => void;
-  /** Called when a changed file is picked in the Repository view. */
-  onSelectRepositoryPath?: (path: string) => void;
   impact?: ImpactPathSelection;
+  /** Impact report shown on the map while the Impact tab is active. */
+  impactReport?: ImpactReport;
+  /** Opens the Diff for a file. */
+  onOpenDiff?: (path: string) => void;
+  onAskInChat?: (path: string) => void;
+  onClear: () => void;
   onSelectEdge: (index: number) => void;
 }) {
+  const directory = useWorkspace((state) => state.mapDirectory);
+  const revision = head?.state === 'ready' ? head.value : undefined;
+  // A large repository opens at package level; the file map reads too much of its tree.
+  const packages = useLoad(
+    repository && revision ? (signal) => readPackageMap(repository, revision, undefined, signal) : undefined,
+    `package-map:${repository?.id}:${revision}`,
+  );
+  const large = packages?.state === 'ready' && usesPackageMap(packages.value) ? packages.value : undefined;
+  const decided = !!packages && packages.state !== 'loading';
+  const highlighted = useLoad(
+    repository && revision && large && merge ? (signal) => readPackageMap(repository, revision, merge.number, signal) : undefined,
+    `package-map:${repository?.id}:${revision}:${merge?.number}`,
+  );
+  const packageMap = large && (highlighted?.state === 'ready' ? highlighted.value : large);
+  const repositoryFiles = useLoad(
+    repository && revision && decided && !large ? (signal) => collectRepositoryFiles((path) => readTree(repository, revision, path, signal).then((level) => level.entries)) : undefined,
+    `map-files:${repository?.id}:${revision}:${decided && !large}`,
+  );
+  const landed = inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : noFiles;
+  const files = useMemo(() => landed, [landed]);
+
   let body;
-  if (impact) body = <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} />;
-  else if (!repository || !merge || !inventory) body = null;
-  else if (inventory.state === 'loading') body = <Skeleton label="Reading the changed paths…" rows={5} />;
-  else if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
+  if (!repository) body = null;
+  else if (impact) body = <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} />;
+  else if (revision && packageMap) {
     body = (
-      <div className="unavailable" role="status">
-        <strong>Graph unavailable</strong>
-        <p>No landed files are highlighted because the comparison for this merge is unavailable.</p>
-      </div>
-    );
-  } else if (!inventory.value.files.length) {
-    body = <p role="status">The pinned revisions have identical trees, so no files are highlighted.</p>;
-  } else body = (
-      <FileGraphView
+      <PackageMapView
         repository={repository}
-        files={inventory.value.files}
+        revision={revision}
+        map={packageMap}
+        mergeNumber={highlighted?.state === 'ready' ? merge?.number : undefined}
+        files={files}
         selectedPath={selectedPath}
-        onSelectPath={onSelectPath}
+        onSelectPath={merge ? onOpenDiff : onSelectPath}
       />
     );
-  if (!impact && repository && merge && inventory) {
+  } else if (!head || (revision && !decided) || head.state === 'loading' || !repositoryFiles || repositoryFiles.state === 'loading') {
+    body = <Skeleton label="Reading the repository tree…" rows={5} />;
+  } else if (!revision || repositoryFiles.state === 'error') {
     body = (
-      <MapViews
-        key={`${repository.id}:${merge.number}`}
+      <Notice title="Repository map unavailable">The tree of the default branch could not be read from the local Git data. Reload the page, or add the repository again if this continues.</Notice>
+    );
+  } else if (!repositoryFiles.value.length && !files.length) {
+    body = <p role="status">The default branch has no files to map.</p>;
+  } else {
+    const open = merge ? onOpenDiff : onSelectPath;
+    body = (
+      <Map3dView
         repository={repository}
         merge={merge}
-        files={inventory.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : []}
+        revision={revision}
+        files={files}
+        repositoryFiles={repositoryFiles.value}
+        impact={impactReport}
         selectedPath={selectedPath}
-        onSelectPath={onSelectRepositoryPath}
-        changes={body}
+        onSelectPath={impactReport ? onSelectPath : open}
+        onOpenDiff={onOpenDiff}
+        onAskInChat={onAskInChat}
+        onClear={onClear}
+        fallback={
+          <RepositoryMap
+            repository={repository}
+            revision={revision}
+            files={files}
+            directory={directory}
+            onOpenDirectory={workspaceStore().getState().setMapDirectory}
+            selectedPath={selectedPath}
+            onSelectPath={onSelectPath}
+          />
+        }
       />
     );
-  }
-
-  if (!impact && repository && !merge) {
-    if (!head || head.state === 'loading') body = <Skeleton label="Reading the repository map…" rows={5} />;
-    else if (head.state === 'ready' && head.value) {
-      body = <WholeMap repository={repository} revision={head.value} selectedPath={selectedPath} onSelectPath={onSelectRepositoryPath} />;
-    } else {
-      body = (
-        <div className="unavailable" role="status">
-          <strong>{isPending(repository.status) ? 'Building the repository map' : 'Repository map unavailable'}</strong>
-          <p>
-            {isPending(repository.status)
-              ? 'The map appears as soon as the first merged pull requests are recorded.'
-              : 'The map needs at least one recorded merged pull request.'}
-          </p>
-        </div>
-      );
-    }
   }
 
   return (
     <section className="panel map-area" aria-labelledby="map-heading">
-      <h1 id="map-heading">Map</h1>
-      <p>{merge ? `Merge scope: PR #${merge.number}` : 'The whole repository. Select a merged PR in the Merged PRs tab to mark the files it landed.'}</p>
+      <h1 id="map-heading" className="sr-only">
+        Map
+      </h1>
       {merge && <MergeBanner merge={merge} />}
+      {merge && (inventory?.state === 'error' || (inventory?.state === 'ready' && inventory.value.state === 'unavailable')) && (
+        <Notice title="Landed files unavailable">The comparison for this merge is unavailable, so no files are highlighted. Pick another merge or try again later.</Notice>
+      )}
+      {merge && inventory?.state === 'ready' && inventory.value.state === 'available' && !files.length && (
+        <Notice title="No files changed" tone="info">The pinned revisions have identical trees, so no files are highlighted.</Notice>
+      )}
       {body}
     </section>
-  );
-}
-
-function WholeMap({
-  repository,
-  revision,
-  selectedPath,
-  onSelectPath,
-}: {
-  repository: RepositorySummary;
-  revision: string;
-  selectedPath?: string;
-  onSelectPath: (path: string) => void;
-}) {
-  const directory = useWorkspace((state) => state.mapDirectory);
-  return (
-    <RepositoryMap
-      key={`${repository.id}:${revision}`}
-      repository={repository}
-      revision={revision}
-      files={[]}
-      directory={directory}
-      onOpenDirectory={workspaceStore().getState().setMapDirectory}
-      selectedPath={selectedPath}
-      onSelectPath={onSelectPath}
-    />
-  );
-}
-
-function MapViews({
-  repository,
-  merge,
-  files,
-  selectedPath,
-  onSelectPath,
-  changes,
-}: {
-  repository: RepositorySummary;
-  merge: MergeRecord;
-  files: readonly ChangedPath[];
-  selectedPath?: string;
-  onSelectPath: (path: string) => void;
-  changes: ReactNode;
-}) {
-  const view = useWorkspace((state) => state.mapView);
-  const directory = useWorkspace((state) => state.mapDirectory);
-  const { setMapView, setMapDirectory: setDirectory } = workspaceStore().getState();
-  return (
-    <Tabs
-      label="Map view"
-      idPrefix="map"
-      active={view}
-      onChange={(id) => setMapView(id as 'changes' | 'repository')}
-      tabs={[
-        { id: 'changes', label: 'Changed files', content: changes },
-        {
-          id: 'repository',
-          label: 'Repository',
-          content: (
-            <RepositoryMap
-              repository={repository}
-              revision={merge.landed}
-              files={files}
-              directory={directory}
-              onOpenDirectory={setDirectory}
-              selectedPath={selectedPath}
-              onSelectPath={onSelectPath}
-            />
-          ),
-        },
-      ]}
-    />
   );
 }

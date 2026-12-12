@@ -1,14 +1,5 @@
 import { useRef, useState, type CSSProperties } from 'react';
-import {
-  findMerge,
-  requestOlderMerges,
-  listRepositories,
-  readHeadRevision,
-  readImpact,
-  readInventory,
-  readOverview,
-  type RepositorySummary,
-} from './api.ts';
+import { findMerge, requestOlderMerges, listRepositories, readHeadRevision, readImpact, readInventory, readOverview, type RepositorySummary } from './api.ts';
 import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection } from './impact-graph.ts';
 import { useLoad, usePolled } from './hooks.ts';
@@ -101,9 +92,10 @@ function Workspace() {
       : undefined;
 
   const showDock = !!selection.merge && !dockClosed;
+  const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
-    repository && !selection.merge ? (signal) => readHeadRevision(repository, signal) : undefined,
-    `head:${repository?.id}:${repository?.status}`,
+    repository ? (signal) => readHeadRevision(repository, signal) : undefined,
+    `head:${repository?.id}:${repository?.status}:${headAttempt}`,
   );
   let report;
   if (!selection.merge) report = <p>Select a merged PR to see its landed files.</p>;
@@ -165,6 +157,7 @@ function Workspace() {
                     merge={merge}
                     inventory={inventory}
                     head={head}
+                    onRetry={() => setHeadAttempt((value) => value + 1)}
                     selectedPath={selectedPath}
                     onSelectPath={actions.openFile}
                   />
@@ -194,16 +187,24 @@ function Workspace() {
           <LandedMap
             repository={repository}
             merge={merge}
-            inventory={inventory}
             head={head}
+            inventory={inventory}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
-            onSelectRepositoryPath={actions.openFile}
+            onClear={() => actions.selectPath(undefined)}
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
+            impactReport={reportTab === 'impact' && impact?.state === 'ready' && impact.value.state === 'available' ? impact.value : undefined}
+            onOpenDiff={actions.openFile}
+            onAskInChat={(path) => {
+              selectPath(path);
+              actions.setCompactPane('chat');
+              if (!rightOpen) actions.toggleRight();
+              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat textarea')?.focus());
+            }}
             onSelectEdge={(edge) => impactSelection && actions.setImpactSelection({ ...impactSelection, edge })}
           />
           {showDock && (
-          <section className={`panel report dock glass${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
+          <section className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
             <DockResizer height={dockHeight} container={center} onChange={(height) => actions.setDockHeight(height, center.current?.clientHeight ?? 0)} />
             <DockToggle open={dockOpen} controls={`report-${reportTab}-panel`} onToggle={actions.toggleDock} />
             <DockClose onClose={actions.closeDock} />
@@ -220,6 +221,7 @@ function Workspace() {
                     content: (
                       <OverviewPanel
                         overview={repository && merge ? overview : undefined}
+                        title={merge?.title}
                         onOpenDiff={() => actions.setReportTab('diff')}
                         onSelectPath={actions.openFile}
                       />
@@ -236,6 +238,7 @@ function Workspace() {
                         resolved={resolvedImpact}
                         onSelect={actions.setImpactSelection}
                         onExpand={(endpoint) => actions.setImpactExpansion({ endpoint, depth: 5 })}
+                        onFocus={actions.focusOnMap}
                       />
                     ),
                   },

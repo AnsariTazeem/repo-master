@@ -1,17 +1,16 @@
 // Checks the labeled retrieval questions against the pinned public fixtures. Populate them with `npm run fixture:fetch`.
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { readSourceRange } from '../src/server/git/source-range.ts';
-import { defaultCatalog } from '../src/server/repositories/catalog.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 import { covers, scoreQuestion, summarize, type RetrievalFixture } from '../src/server/retrieval/fixture-eval.ts';
 import type { RetrievalResult } from '../src/server/retrieval/retrieve.ts';
 import { openStore } from '../src/server/store/store.ts';
 
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const gitRoot = fixtureGitRoot;
 const fixture = JSON.parse(readFileSync('tests/fixtures/retrieval-questions.json', 'utf8')) as RetrievalFixture;
 
 test('labeled questions cover the three reference merges and refer to known spans', () => {
@@ -19,7 +18,7 @@ test('labeled questions cover the three reference merges and refer to known span
   const spanIds = new Set(fixture.spans.map((span) => `${span.merge}:${span.id}`));
   strictEqual(spanIds.size, fixture.spans.length);
   for (const merge of fixture.merges) {
-    const record = defaultCatalog.flatMap((repository) => repository.merges).find((candidate) => candidate.number === merge.merge);
+    const record = fixtureCatalog.flatMap((repository) => repository.merges).find((candidate) => candidate.number === merge.merge);
     strictEqual(record?.landed, merge.landed);
     ok(fixture.questions.some((question) => question.merge === merge.merge));
   }
@@ -52,7 +51,7 @@ test('recall@3 counts a required span only when a top-3 excerpt holds at least h
 });
 
 test('Rocket.Chat #40991 retrieval returns the retry change and its embedded dependents from the pinned revisions', async (context) => {
-  const store = openStore(':memory:');
+  const store = openStore(':memory:', fixtureCatalog);
   const app = createApp({ gitRoot, store, graph: store.graph });
   context.after(async () => {
     await app.close();
@@ -64,7 +63,7 @@ test('Rocket.Chat #40991 retrieval returns the retry change and its embedded dep
   strictEqual(result.state, 'available');
   if (result.state !== 'available') return;
 
-  const merge = defaultCatalog[0].merges[0];
+  const merge = fixtureCatalog[0].merges[0];
   ok(result.evidence.every((item) => item.commit === merge.before || item.commit === merge.landed));
   strictEqual(new Set(result.evidence.map((item) => item.id)).size, result.evidence.length);
   const paths = result.evidence.slice(0, 5).map((item) => item.path);

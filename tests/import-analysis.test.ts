@@ -15,7 +15,7 @@ import { mockGithubFetch } from './support/mock-github.ts';
 
 const env = { ...process.env, GIT_CONFIG_COUNT: '0', GIT_NO_LAZY_FETCH: '1' };
 const gitIn = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env }).trim();
-const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1';
+const listing = '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1';
 const identity = { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } };
 
 /** A source repository with a TypeScript helper, a component that uses it, and one squash-merged change. */
@@ -204,6 +204,7 @@ test('a rate limit keeps the merges queued with the reset time, then the retry i
     gitRoot: work,
     remoteUrl: () => landing.path,
     now: () => clock.value,
+    mergeConcurrency: 1,
   });
   store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, clock.value);
 
@@ -216,7 +217,7 @@ test('a rate limit keeps the merges queued with the reset time, then the retry i
     ok(merge.reason?.includes(resetIso), merge.reason);
     ok(!merge.reason?.includes('secret-token'));
   }
-  strictEqual(waiting.status, 'queued');
+  strictEqual(waiting.status, 'browsable');
   strictEqual(await importer.runOnce(), false);
 
   clock.value = resetSeconds * 1000;
@@ -250,14 +251,14 @@ test('an import pauses before the budget runs out and resumes after the reset', 
     return response;
   }) as typeof fetch;
   const github = createGithubClient({ fetch: withBudget, budget: createRateBudget({ now: () => clock.value }) });
-  const importer = createImporter({ store, github, gitRoot: work, remoteUrl: () => landing.path, now: () => clock.value });
+  const importer = createImporter({ store, github, gitRoot: work, remoteUrl: () => landing.path, now: () => clock.value, mergeConcurrency: 1 });
   store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, clock.value);
 
   await importer.runOnce();
   const requests = mock.calls.length;
   strictEqual(requests, 2, 'the import stops at the reserve instead of failing mid-way');
   const waiting = store.repositories()[0];
-  strictEqual(waiting.status, 'queued');
+  strictEqual(waiting.status, 'browsable');
   ok(waiting.failureReason?.includes(new Date(resetSeconds * 1000).toISOString()), waiting.failureReason);
   ok(waiting.merges.some((merge) => merge.status === 'queued' && /rate limit/.test(merge.reason ?? '')));
   strictEqual(waiting.merges.some((merge) => merge.status === 'failed'), false);

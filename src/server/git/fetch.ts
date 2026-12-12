@@ -34,6 +34,47 @@ export async function fetchCommits(path: string, remote: string, wanted: WantedC
   await git(path, remote, fetchArguments(depth, wanted), 180_000);
 }
 
+/** Ref that keeps the fetched tip of the tracked branch reachable. */
+export const branchHeadRef = 'refs/imports/branch-head';
+
+/** Fetches the tip of one branch as a single commit with its trees and no file contents, and returns its id. */
+export async function fetchBranchHead(path: string, remote: string, branch: string): Promise<string> {
+  await git(path, remote, [
+    'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--force',
+    '--depth=1', '--filter=blob:none', 'origin', `refs/heads/${branch}:${branchHeadRef}`,
+  ], 180_000);
+  return (await git(path, undefined, ['rev-parse', '--verify', `${branchHeadRef}^{commit}`])).trim();
+}
+
+/** The revisions whose commit object is already stored locally. */
+export async function presentCommits(path: string, revisions: string[]): Promise<Set<string>> {
+  if (!revisions.length) return new Set();
+  const stdout = await runGit(path, ['cat-file', '--batch-check=%(objectname) %(objecttype)'], { input: `${revisions.join('\n')}\n` });
+  const present = new Set<string>();
+  for (const line of stdout.toString('utf8').split('\n')) {
+    const [id, type] = line.trim().split(' ');
+    if (id && type === 'commit') present.add(id);
+  }
+  return present;
+}
+
+/**
+ * Fetches the named commits in one `git fetch`, skipping those already stored; stored ones are only pinned to their refs.
+ * Returns whether a fetch ran.
+ */
+export async function fetchMissingCommits(path: string, remote: string, wanted: WantedCommit[], depth: number): Promise<boolean> {
+  const unique = [...new Map(wanted.map((item) => [item.ref, item])).values()];
+  const present = await presentCommits(path, [...new Set(unique.map((item) => item.revision))]);
+  const missing = unique.filter((item) => !present.has(item.revision));
+  const stored = unique.filter((item) => present.has(item.revision));
+  if (stored.length) {
+    await runGit(path, ['update-ref', '--stdin'], { input: stored.map((item) => `update ${item.ref} ${item.revision}\n`).join('') });
+  }
+  if (!missing.length) return false;
+  await fetchCommits(path, remote, missing, depth);
+  return true;
+}
+
 export interface ChainCommit {
   sha: string;
   subject: string;
