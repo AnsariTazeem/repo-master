@@ -66,18 +66,3 @@ export function MergeBanner({ merge }: { merge: Pick<MergeRecord, 'number' | 'st
   if (view.kind === 'partial') return <Notice title="Partial coverage">Missing: {view.missing}</Notice>;
   return null;
 }
-
-/** A failed request with a button that tries it again. */
-export function RetryNotice({ title, children, onRetry }: { title: string; children: ReactNode; onRetry?: () => void }) {
-  return (
-    <div className="unavailable" role="status">
-      <strong>{title}</strong>
-      <p>{children}</p>
-      {onRetry && (
-        <button type="button" onClick={onRetry}>
-          Retry
-        </button>
-      )}
-    </div>
-  );
-}

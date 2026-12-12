@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { backoffDelay } from './indexing.ts';
 
-export type Loadable<T> = { state: 'loading' } | { state: 'error'; message?: string; retry?: () => void } | { state: 'ready'; value: T };
+export type Loadable<T> = { state: 'loading' } | { state: 'error'; message?: string } | { state: 'ready'; value: T };
 
 export function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | undefined, key: string): Loadable<T> | undefined {
   const [result, setResult] = useState<{ key: string; value: Loadable<T> }>();
-  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!load) return;
@@ -14,11 +13,11 @@ export function useLoad<T>(load: ((signal: AbortSignal) => Promise<T>) | undefin
     load(request.signal)
       .then((value) => setResult({ key, value: { state: 'ready', value } }))
       .catch(() => {
-        if (!request.signal.aborted) setResult({ key, value: { state: 'error', retry: () => setAttempt((value) => value + 1) } });
+        if (!request.signal.aborted) setResult({ key, value: { state: 'error' } });
       });
     return () => request.abort();
     // `key` identifies the request; `load` is recreated on every render.
-  }, [key, attempt]);
+  }, [key]);
 
   if (!load) return undefined;
   return result?.key === key ? result.value : { state: 'loading' };
@@ -45,9 +44,7 @@ export function usePolled<T>(
       .then((value) => setResult({ key, value: { state: 'ready', value } }))
       .catch(() => {
         if (request.signal.aborted) return;
-        setResult((previous) =>
-          previous?.key === key && previous.value.state === 'ready' ? previous : { key, value: { state: 'error', retry: () => setTick((value) => value + 1) } },
-        );
+        setResult((previous) => (previous?.key === key && previous.value.state === 'ready' ? previous : { key, value: { state: 'error' } }));
       });
     return () => request.abort();
     // `key` identifies the request; `load` is recreated on every render.

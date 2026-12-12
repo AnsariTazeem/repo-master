@@ -21,34 +21,17 @@ test("panel modules do not import the client entry", () => {
   }
 });
 
-test("the map canvas offers the toolbar, popovers and status controls", () => {
-  const canvas = read("panels/map-canvas.tsx");
-  for (const text of ["Graph filters", "Graph legend", "Close legend", "Fit graph", "Merges for", "Return to", ">\n            2D\n", ">\n            3D\n"]) {
-    assert.ok(canvas.includes(text), text);
-  }
-  assert.match(canvas, /role="dialog"/);
-  assert.match(canvas, /Escape/);
-});
-
-test("the report dock keeps its header, resize handle and collapse control", () => {
-  const dock = read("panels/report-dock.tsx");
-  assert.match(dock, /DockResizer/);
-  assert.match(dock, /DockToggle/);
-  assert.match(dock, /Tabs/);
-});
-
 test("the merged PR list shows no revision range", () => {
   const list = read("panels/merged-prs.tsx");
   assert.doesNotMatch(list, /shortRevision/);
   assert.doesNotMatch(list, /merge\.(before|landed)/);
 });
 
-test("the report dock shows short revisions only", () => {
-  const dock = read("panels/report-dock.tsx");
-  assert.match(dock, /shortHead\(merge\.before\)/);
-  assert.match(dock, /shortHead\(merge\.landed\)/);
-  assert.doesNotMatch(dock, /\{merge\.(before|landed)\}/);
-  assert.doesNotMatch(read("panels/diff.tsx"), /\{merge\.(before|landed)\}/);
+test("the Diff comparison shows short revisions only", () => {
+  const diff = read("panels/diff.tsx");
+  assert.match(diff, /shortHead\(merge\.before\)/);
+  assert.match(diff, /shortHead\(merge\.landed\)/);
+  assert.doesNotMatch(diff, /\{merge\.(before|landed)\}/);
 });
 
 test("the 3D scene adds a bloom pass and stays dark in both themes", () => {

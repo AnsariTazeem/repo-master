@@ -108,8 +108,6 @@ export interface GraphStore {
   readNode(key: SnapshotKey, id: string): GraphNode | undefined;
   /** Edges of the given kinds that end at `target`, oldest first, with the number of matching edges before `limit` applies. */
   readIncoming(key: SnapshotKey, target: string, filter: { kinds: EdgeKind[]; limit: number }): { edges: GraphEdge[]; total: number };
-  /** Edges of the given kinds that start at `source`, oldest first. */
-  readOutgoing(key: SnapshotKey, source: string, filter: { kinds: EdgeKind[]; limit: number }): GraphEdge[];
 }
 
 const sliceCaps = { maxDepth: 6, maxNodes: 1000, maxEdgesPerNode: 200 };
@@ -316,16 +314,6 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
       const rows = db.prepare(`SELECT * FROM graph_edges WHERE ${where} ORDER BY id LIMIT ?`).all(...params, Math.max(0, filter.limit));
       const { total } = db.prepare(`SELECT COUNT(*) AS total FROM graph_edges WHERE ${where}`).get(...params) as { total: number };
       return { edges: rows.map(toEdge), total: Number(total) };
-    },
-
-    readOutgoing(key, source, filter) {
-      const snapshot = requireSnapshot(key);
-      if (!filter.kinds.length) return [];
-      const marks = filter.kinds.map(() => '?').join(', ');
-      const rows = db
-        .prepare(`SELECT * FROM graph_edges WHERE snapshot_id = ? AND source = ? AND kind IN (${marks}) ORDER BY id LIMIT ?`)
-        .all(snapshot.id, source, ...filter.kinds, Math.max(0, filter.limit));
-      return rows.map(toEdge);
     },
 
     readGaps(key, filter = {}) {
