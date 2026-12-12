@@ -114,6 +114,11 @@ export const migrations = [
    ALTER TABLE repositories ADD COLUMN head_revision TEXT;`,
   `ALTER TABLE import_jobs ADD COLUMN visitor_id TEXT;
    ALTER TABLE import_jobs ADD COLUMN claimed_at INTEGER;`,
+  `ALTER TABLE import_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE embed_usage (
+     day TEXT PRIMARY KEY,
+     tokens INTEGER NOT NULL DEFAULT 0
+   ) WITHOUT ROWID;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -157,11 +162,14 @@ interface QueuedRow {
   id: number;
   visitor: string;
   runAfter: number;
+  /** Jobs of one group take turns with other groups; defaults to the visitor. */
+  group?: string;
 }
 
 /**
- * Orders waiting jobs round-robin across visitors: the visitor served longest ago goes first, and each visitor's own
- * jobs keep their order. A visitor at its running limit is passed over; jobs nobody asked for have no limit.
+ * Orders waiting jobs round-robin across groups (visitors unless a row names another group): the group served
+ * longest ago goes first, and each group's own jobs keep their order. A job whose visitor is at its running limit is
+ * passed over; jobs nobody asked for have no limit.
  */
 export function fairOrder(
   rows: readonly QueuedRow[],
@@ -169,28 +177,34 @@ export function fairOrder(
   running: ReadonlyMap<string, number>,
   perVisitor = 0,
 ): number[] {
-  const byVisitor = new Map<string, QueuedRow[]>();
+  const groups = new Map<string, QueuedRow[]>();
   for (const row of [...rows].sort((a, b) => a.runAfter - b.runAfter || a.id - b.id)) {
-    (byVisitor.get(row.visitor) ?? byVisitor.set(row.visitor, []).get(row.visitor)!).push(row);
+    const key = row.group ?? row.visitor;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(row);
   }
   const served = new Map(lastServed);
   const busy = new Map(running);
   const order: number[] = [];
   let tick = Math.max(0, ...served.values()) + 1;
+  const eligible = (row: QueuedRow) => !(perVisitor > 0 && row.visitor !== '' && (busy.get(row.visitor) ?? 0) >= perVisitor);
   for (;;) {
     let pick: string | undefined;
-    for (const [visitor, queue] of byVisitor) {
-      if (!queue.length || (perVisitor > 0 && visitor !== '' && (busy.get(visitor) ?? 0) >= perVisitor)) continue;
-      const rank = served.get(visitor) ?? -1;
+    let pickRow: QueuedRow | undefined;
+    for (const [group, queue] of groups) {
+      const head = queue.find(eligible);
+      if (!head) continue;
+      const rank = served.get(group) ?? -1;
       const best = pick === undefined ? undefined : (served.get(pick) ?? -1);
-      const head = queue[0];
-      const bestHead = pick === undefined ? undefined : byVisitor.get(pick)![0];
-      if (best === undefined || rank < best || (rank === best && (head.runAfter - bestHead!.runAfter || head.id - bestHead!.id) < 0)) pick = visitor;
+      if (pickRow === undefined || rank < best! || (rank === best && (head.runAfter - pickRow.runAfter || head.id - pickRow.id) < 0)) {
+        pick = group;
+        pickRow = head;
+      }
     }
-    if (pick === undefined) return order;
-    order.push(byVisitor.get(pick)!.shift()!.id);
+    if (pick === undefined || pickRow === undefined) return order;
+    groups.get(pick)!.splice(groups.get(pick)!.indexOf(pickRow), 1);
+    order.push(pickRow.id);
     served.set(pick, tick++);
-    busy.set(pick, (busy.get(pick) ?? 0) + 1);
+    busy.set(pickRow.visitor, (busy.get(pickRow.visitor) ?? 0) + 1);
   }
 }
 
@@ -206,6 +220,29 @@ export interface ImportJob {
   attempt: number;
   maxAttempts: number;
   token: string;
+}
+
+/** A claimed embedding job for one merge's landed revision. Every later write must present its attempt token. */
+export interface EmbedJob {
+  id: number;
+  repositoryId: number;
+  owner: string;
+  name: string;
+  number: number;
+  landed: string;
+  attempt: number;
+  maxAttempts: number;
+  token: string;
+}
+
+/** Waiting and running counts of one job kind, with how long the oldest due job has waited. */
+export interface QueueCounts {
+  /** Jobs waiting to run, due or not. */
+  queued: number;
+  /** Waiting jobs whose start time has come. */
+  due: number;
+  running: number;
+  oldestWaitMs: number;
 }
 
 /** A claimed indexing job for one merge. Every later write must present its attempt token. */
@@ -225,6 +262,10 @@ export interface IndexJob {
 type JobLease = Pick<ImportJob, 'id' | 'token'>;
 
 export const defaultIndexAttempts = 3;
+/** Merges of a new repository indexed up front, newest first; later ones wait until opened or until the queue is idle. */
+export const upfrontIndexCount = 5;
+const idlePriority = -1;
+const defaultEmbedAttempts = 2;
 const indexStalled = 'Indexing stopped responding too many times.';
 
 export interface JobState {
@@ -267,6 +308,23 @@ export interface Store extends CatalogSource, VisitorCollections {
   setIndexProgress(job: JobLease, done: number, total: number): boolean;
   /** Publishes the snapshots and finishes the job in one transaction; nothing is written when the attempt was superseded. */
   publishIndex(job: JobLease, snapshots: PublishInput[], outcome: 'indexed' | 'partial'): boolean;
+  /** Moves a waiting index job of the merge to the front of the queue; false when no job is waiting for it. */
+  bumpIndex(owner: string, name: string, number: number): boolean;
+  /** True when an index job is due or its lease expired, which keeps embedding jobs waiting. */
+  indexDue(now: number): boolean;
+  /**
+   * Queues embedding for the repository's newest merges that have none yet, newest first. Called when a visitor
+   * uses chat or search on the repository; returns how many jobs were added.
+   */
+  requestEmbedding(owner: string, name: string, now: number, merges?: number): number;
+  /** Leases the next embedding job whose merge is indexed, unless an index job is due. */
+  claimEmbedJob(now: number, leaseMs: number): EmbedJob | undefined;
+  /** Queue length, running count and oldest waiting age for index and embedding jobs. */
+  queueCounts(now: number): { index: QueueCounts; embed: QueueCounts };
+  /** Input tokens sent for embedding on the UTC day of `now`, across all visitors. */
+  embedTokensToday(now?: number): number;
+  /** Adds input tokens to the UTC day of `now`. */
+  addEmbedTokens(tokens: number, now?: number): void;
   jobState(jobId: number): JobState | undefined;
   setRepositoryStatus(repositoryId: number, status: ImportStatus, reason?: string): void;
   mergeStatuses(repositoryId: number): Map<number, ImportStatus>;
@@ -369,7 +427,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   const owned = "id = ? AND status = 'running' AND attempt_token = ?";
 
   const ownsJob = (job: JobLease) => Boolean(db.prepare(`SELECT id FROM import_jobs WHERE ${owned}`).get(job.id, job.token));
-  const enqueueIndex = (repositoryId: number, number: number, now: number, maxAttempts = defaultIndexAttempts, visitorId: string | null = null) => {
+  const enqueueIndex = (repositoryId: number, number: number, now: number, maxAttempts = defaultIndexAttempts, visitorId: string | null = null, priority = 0) => {
     const known = db
       .prepare(
         `SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'index' AND merge_number = ?
@@ -379,14 +437,18 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     if (known) return { jobId: Number(known.id), created: false };
     const inserted = db
       .prepare(
-        `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number, visitor_id)
-         VALUES (?, '', 0, 'queued', ?, ?, 'index', ?, ?)`,
+        `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number, visitor_id, priority)
+         VALUES (?, '', 0, 'queued', ?, ?, 'index', ?, ?, ?)`,
       )
-      .run(repositoryId, maxAttempts, now, number, visitorId);
+      .run(repositoryId, maxAttempts, now, number, visitorId, priority);
     return { jobId: Number(inserted.lastInsertRowid), created: true };
   };
 
-  /** The next job of a kind to claim, fair across visitors; jobs whose lease expired are taken over first. */
+  /**
+   * The next job of a kind to claim; jobs whose lease expired are taken over first. Indexing jobs go by tier: jobs a
+   * visitor asked for (priority above zero, newest request first), then ordinary jobs, then idle ones. Within a tier
+   * jobs take turns across repositories; imports take turns across visitors.
+   */
   const nextFair = (kind: 'import' | 'index', now: number, perVisitor = 0): number | undefined => {
     const join = kind === 'index' ? 'JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number' : '';
     const expired = db
@@ -394,28 +456,54 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       .get(kind, now);
     if (expired) return Number(expired.id);
     const rows = db
-      .prepare(`SELECT j.id, COALESCE(j.visitor_id, '') AS visitor, j.run_after FROM import_jobs j ${join} WHERE j.kind = ? AND j.status = 'queued' AND j.run_after <= ?`)
+      .prepare(
+        `SELECT j.id, j.priority, j.repository_id, COALESCE(j.visitor_id, '') AS visitor, j.run_after FROM import_jobs j ${join}
+         WHERE j.kind = ? AND j.status = 'queued' AND j.run_after <= ?`,
+      )
       .all(kind, now)
-      .map((row) => ({ id: Number(row.id), visitor: String(row.visitor), runAfter: Number(row.run_after) }));
+      .map((row) => ({
+        id: Number(row.id),
+        priority: Number(row.priority),
+        visitor: String(row.visitor),
+        runAfter: Number(row.run_after),
+        ...(kind === 'index' ? { group: String(row.repository_id) } : {}),
+      }));
     if (!rows.length) return undefined;
+    const requested = rows.filter((row) => row.priority > 0).sort((a, b) => b.priority - a.priority || a.id - b.id)[0];
+    if (requested) return requested.id;
+    const tier = rows.some((row) => row.priority === 0) ? 0 : -1;
     const { served, running } = visitorLoad(kind, now);
-    return fairOrder(rows, served, running, perVisitor)[0];
+    return fairOrder(rows.filter((row) => row.priority === tier), served, running, perVisitor)[0];
   };
   const visitorLoad = (kind: 'import' | 'index', now: number) => {
     const served = new Map<string, number>();
     const running = new Map<string, number>();
+    const key = kind === 'index' ? 'CAST(repository_id AS TEXT)' : "COALESCE(visitor_id, '')";
+    for (const row of db
+      .prepare(`SELECT ${key} AS name, MAX(claimed_at) AS served FROM import_jobs WHERE kind = ? AND claimed_at IS NOT NULL GROUP BY ${key}`)
+      .all(kind)) {
+      served.set(String(row.name), Number(row.served));
+    }
     for (const row of db
       .prepare(
-        `SELECT COALESCE(visitor_id, '') AS visitor, MAX(claimed_at) AS served,
-           SUM(CASE WHEN status = 'running' AND lease_expires_at > ? THEN 1 ELSE 0 END) AS running
-         FROM import_jobs WHERE kind = ? AND claimed_at IS NOT NULL GROUP BY COALESCE(visitor_id, '')`,
+        `SELECT COALESCE(visitor_id, '') AS visitor, COUNT(*) AS running FROM import_jobs
+         WHERE kind = ? AND status = 'running' AND lease_expires_at > ? GROUP BY COALESCE(visitor_id, '')`,
       )
-      .all(now, kind)) {
-      served.set(String(row.visitor), Number(row.served));
+      .all(kind, now)) {
       running.set(String(row.visitor), Number(row.running));
     }
     return { served, running };
   };
+  const indexDue = (now: number) =>
+    Boolean(
+      db
+        .prepare(
+          `SELECT 1 FROM import_jobs j JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number
+           WHERE j.kind = 'index' AND ((j.status = 'queued' AND j.run_after <= ?) OR (j.status = 'running' AND j.lease_expires_at <= ?)) LIMIT 1`,
+        )
+        .get(now, now),
+    );
+  const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
   const store: Store = {
     graph,
@@ -616,7 +704,10 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         if (!ownsJob(job)) return undefined;
         store.saveMerge(job.repositoryId, merge);
         const visitor = db.prepare('SELECT visitor_id FROM import_jobs WHERE id = ?').get(job.id)?.visitor_id;
-        return enqueueIndex(job.repositoryId, merge.number, now, defaultIndexAttempts, visitor ? String(visitor) : null);
+        const upfront = Number(
+          db.prepare("SELECT COUNT(*) AS total FROM import_jobs WHERE repository_id = ? AND kind = 'index' AND priority >= 0").get(job.repositoryId)?.total,
+        );
+        return enqueueIndex(job.repositoryId, merge.number, now, defaultIndexAttempts, visitor ? String(visitor) : null, upfront < upfrontIndexCount ? 0 : idlePriority);
       }),
 
     enqueueIndex: (repositoryId, number, now, maxAttempts) =>
@@ -670,6 +761,126 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         return true;
       }),
 
+    bumpIndex: (owner, name, number) =>
+      transaction(() => {
+        const row = db
+          .prepare(
+            `SELECT j.id FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
+             WHERE r.owner = ? AND r.name = ? AND j.kind = 'index' AND j.merge_number = ? AND j.status = 'queued'
+             ORDER BY j.id LIMIT 1`,
+          )
+          .get(owner, name, number);
+        if (!row) return false;
+        const top = Number(db.prepare("SELECT COALESCE(MAX(priority), 0) AS top FROM import_jobs WHERE kind = 'index'").get()?.top);
+        db.prepare('UPDATE import_jobs SET priority = ? WHERE id = ?').run(top + 1, row.id as number);
+        return true;
+      }),
+
+    indexDue: (now) => indexDue(now),
+
+    requestEmbedding: (owner, name, now, merges = 10) =>
+      transaction(() => {
+        const repository = db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ?').get(owner, name);
+        if (!repository) return 0;
+        let added = 0;
+        for (const merge of db
+          .prepare(
+            `SELECT number FROM merges m WHERE repository_id = ? AND status IN ('ready', 'partial')
+             ORDER BY merged_at DESC, number DESC LIMIT ?`,
+          )
+          .all(repository.id as number, merges)) {
+          const known = db
+            .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'embed' AND merge_number = ? AND status IN ('queued', 'running', 'done')")
+            .get(repository.id as number, merge.number as number);
+          if (known) continue;
+          db.prepare(
+            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
+             VALUES (?, '', 0, 'queued', ?, ?, 'embed', ?)`,
+          ).run(repository.id as number, defaultEmbedAttempts, now, merge.number as number);
+          added += 1;
+        }
+        return added;
+      }),
+
+    claimEmbedJob: (now, leaseMs) =>
+      transaction(() => {
+        if (indexDue(now)) return undefined;
+        db.prepare(
+          `UPDATE import_jobs SET status = 'failed', failure_reason = 'Embedding stopped responding too many times.', attempt_token = NULL, lease_expires_at = NULL
+           WHERE kind = 'embed' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts`,
+        ).run(now);
+        const expired = db.prepare("SELECT id FROM import_jobs WHERE kind = 'embed' AND status = 'running' AND lease_expires_at <= ? ORDER BY id LIMIT 1").get(now);
+        let next = expired ? Number(expired.id) : undefined;
+        if (next === undefined) {
+          const rows = db
+            .prepare(
+              `SELECT j.id, j.repository_id, j.run_after FROM import_jobs j
+               WHERE j.kind = 'embed' AND j.status = 'queued' AND j.run_after <= ?
+                 AND EXISTS (SELECT 1 FROM import_jobs i WHERE i.repository_id = j.repository_id AND i.kind = 'index'
+                             AND i.merge_number = j.merge_number AND i.status = 'done')`,
+            )
+            .all(now)
+            .map((row) => ({ id: Number(row.id), visitor: '', group: String(row.repository_id), runAfter: Number(row.run_after) }));
+          if (!rows.length) return undefined;
+          next = fairOrder(rows, visitorLoad('index', now).served, new Map())[0];
+        }
+        const row = db
+          .prepare(
+            `SELECT j.*, r.owner, r.name, m.landed FROM import_jobs j
+             JOIN repositories r ON r.id = j.repository_id
+             JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number
+             WHERE j.id = ?`,
+          )
+          .get(next);
+        if (!row) {
+          db.prepare("UPDATE import_jobs SET status = 'failed', failure_reason = 'The merge is no longer stored.' WHERE id = ?").run(next);
+          return undefined;
+        }
+        const token = randomUUID();
+        db.prepare(
+          "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, claimed_at = ? WHERE id = ?",
+        ).run(token, now + leaseMs, now, row.id as number);
+        return {
+          id: Number(row.id),
+          repositoryId: Number(row.repository_id),
+          owner: String(row.owner),
+          name: String(row.name),
+          number: Number(row.merge_number),
+          landed: String(row.landed),
+          attempt: Number(row.attempts) + 1,
+          maxAttempts: Number(row.max_attempts),
+          token,
+        };
+      }),
+
+    queueCounts: (now) => {
+      const counts = (kind: 'index' | 'embed'): QueueCounts => {
+        const row = db
+          .prepare(
+            `SELECT SUM(status = 'queued') AS queued, SUM(status = 'queued' AND run_after <= ?) AS due,
+               SUM(status = 'running') AS running, MIN(CASE WHEN status = 'queued' AND run_after <= ? THEN run_after END) AS oldest
+             FROM import_jobs WHERE kind = ?`,
+          )
+          .get(now, now, kind);
+        return {
+          queued: Number(row?.queued ?? 0),
+          due: Number(row?.due ?? 0),
+          running: Number(row?.running ?? 0),
+          oldestWaitMs: row?.oldest === null || row?.oldest === undefined ? 0 : Math.max(0, now - Number(row.oldest)),
+        };
+      };
+      return { index: counts('index'), embed: counts('embed') };
+    },
+
+    embedTokensToday: (now = Date.now()) => Number(db.prepare('SELECT tokens FROM embed_usage WHERE day = ?').get(utcDay(now))?.tokens ?? 0),
+
+    addEmbedTokens: (tokens, now = Date.now()) => {
+      db.prepare('INSERT INTO embed_usage (day, tokens) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET tokens = tokens + excluded.tokens').run(
+        utcDay(now),
+        Math.max(0, Math.round(tokens)),
+      );
+    },
+
     jobState: (jobId) => {
       const row = db.prepare('SELECT status, attempts, failure_reason FROM import_jobs WHERE id = ?').get(jobId);
       if (!row) return undefined;
@@ -699,7 +910,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .prepare(
           `SELECT owner, name FROM repositories r
            WHERE NOT (owner = ? AND name = ?)
-             AND NOT EXISTS (SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND j.status IN ('queued', 'running'))
+             AND NOT EXISTS (SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND j.kind != 'embed' AND j.status IN ('queued', 'running'))
            ORDER BY COALESCE(last_used_at, 0), id LIMIT 1`,
         )
         .get(exclude?.owner ?? '', exclude?.name ?? '');

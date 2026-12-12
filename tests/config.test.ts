@@ -33,7 +33,7 @@ test('defaults apply to an empty environment', () => {
 test('semantic search settings have defaults and accept overrides', () => {
   const defaults = loadConfig({});
   strictEqual(defaults.sie.embedModel, 'BAAI/bge-m3');
-  deepStrictEqual(defaults.embeddings, { chunkCap: 2000, batchSize: 16 });
+  deepStrictEqual(defaults.embeddings, { chunkCap: 300, batchSize: 16 });
   const custom = loadConfig({ SIE_EMBED_MODEL: ' other/model ', REPO_MASTER_EMBED_CHUNK_CAP: '50', REPO_MASTER_EMBED_BATCH: '9999', REPO_MASTER_CHAT_DAILY_LIMIT: '5', REPO_MASTER_OVERVIEW_DAILY_LIMIT: '2' });
   strictEqual(custom.sie.embedModel, 'other/model');
   deepStrictEqual(custom.embeddings, { chunkCap: 50, batchSize: 128 });
