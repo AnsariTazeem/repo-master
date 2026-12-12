@@ -1,14 +1,13 @@
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import type { ImpactSelection } from './impact-graph.ts';
-import { defaultFilters, defaultHops, hopChoices, type FilterKey, type MapFilters, type SceneView } from './map-scene.ts';
 import { chooseTheme, clampDockHeight, dockLimits, isPane, themeStorageKey, toggleTheme, type Pane, type Theme } from './workspace-layout.ts';
 
 export const panesStorageKey = 'repo-master-panes';
 
 export type LeftTab = 'explorer' | 'merges';
 export type ReportTab = 'overview' | 'impact' | 'diff';
-export type MapView = 'graph' | 'path' | 'changes' | 'repository';
+export type MapView = 'changes' | 'repository';
 export type ExplorerMode = 'changed' | 'all';
 
 /** What the address carries: the repository, the merged PR and the landed file. */
@@ -39,16 +38,6 @@ export interface WorkspaceState extends Selection {
   compactPane: Pane;
   mapView: MapView;
   mapDirectory: string;
-  /** Flat or turning view of the graph scene. */
-  sceneView: SceneView;
-  filters: MapFilters;
-  /** Package folder or file the scene is focused on. */
-  focus?: string;
-  hops: number;
-  /** Packages whose files are drawn in the scene. */
-  expandedPackages: string[];
-  /** Folder or file whose merges the Merged PRs list is narrowed to. */
-  mergeFocus?: string;
   /** A node the map should focus, set from the Impact report; the counter lets the same node be focused again. */
   mapFocus?: { path: string; count: number };
   explorerMode: ExplorerMode;
@@ -84,15 +73,6 @@ export interface WorkspaceActions {
   setCompactPane(pane: Pane): void;
   setMapView(view: MapView): void;
   setMapDirectory(directory: string): void;
-  setSceneView(view: SceneView): void;
-  toggleFilter(key: FilterKey): void;
-  /** Focuses a package or file on the map, or clears the focus. */
-  setFocus(path: string | undefined): void;
-  setHops(hops: number): void;
-  togglePackage(path: string): void;
-  /** Opens the Merged PRs list narrowed to merges that touch `path`. */
-  showMergesFor(path: string): void;
-  clearMergeFocus(): void;
   /** Focuses a file on the map without opening its Diff. */
   focusOnMap(path: string): void;
   setExplorerMode(mode: ExplorerMode): void;
@@ -142,7 +122,6 @@ export function readPanes(saved: string | null): { left: boolean; right: boolean
 
 /** Selection fields cleared whenever the merge or repository changes. */
 const clearedForMerge = { path: undefined, impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined } as const;
-const clearedForRepository = { focus: undefined, mergeFocus: undefined, expandedPackages: [] as string[], hops: defaultHops } as const;
 
 export function createWorkspaceStore({ selection = {}, storage, prefersLight = false }: StoreOptions = {}) {
   const panes = readPanes(read(storage, panesStorageKey));
@@ -166,12 +145,8 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       leftOpen: panes.left,
       rightOpen: panes.right,
       compactPane: 'map',
-      mapView: 'graph',
+      mapView: 'changes',
       mapDirectory: '',
-      sceneView: '3d',
-      filters: defaultFilters,
-      hops: defaultHops,
-      expandedPackages: [],
       explorerMode: 'changed',
       explorerQuery: '',
       theme: chooseTheme(read(storage, themeStorageKey), prefersLight),
@@ -179,7 +154,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
 
       selectRepository: (id) => {
         if (id === get().repository) return set({ adding: false });
-        set({ repository: id, merge: undefined, ...clearedForMerge, ...clearedForRepository, reportTab: 'overview', adding: false });
+        set({ repository: id, merge: undefined, ...clearedForMerge, reportTab: 'overview', adding: false });
       },
       selectMerge: (number) => {
         if (number === get().merge) return;
@@ -205,7 +180,6 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
           ...(next.repository !== current.repository || mergeChanged
             ? { impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined }
             : {}),
-          ...(next.repository !== current.repository ? clearedForRepository : {}),
           ...(next.merge && mergeChanged ? { dockClosed: false } : {}),
           adding: false,
         });
@@ -224,18 +198,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       setCompactPane: (pane) => set({ compactPane: isPane(pane) ? pane : 'map' }),
       setMapView: (mapView) => set({ mapView }),
       setMapDirectory: (mapDirectory) => set({ mapDirectory }),
-      setSceneView: (sceneView) => set({ sceneView: sceneView === '2d' ? '2d' : '3d' }),
-      toggleFilter: (key) => set({ filters: { ...get().filters, [key]: !get().filters[key] } }),
-      setFocus: (focus) => set({ focus, hops: focus === get().focus ? get().hops : defaultHops }),
-      setHops: (hops) => set({ hops: hopChoices.includes(hops as (typeof hopChoices)[number]) ? hops : defaultHops }),
-      togglePackage: (path) => {
-        const open = get().expandedPackages;
-        set({ expandedPackages: open.includes(path) ? open.filter((item) => item !== path) : [...open, path] });
-      },
-      showMergesFor: (mergeFocus) => set({ mergeFocus, leftTab: 'merges', leftOpen: true, compactPane: 'explorer' }),
-      clearMergeFocus: () => set({ mergeFocus: undefined }),
-      focusOnMap: (path) =>
-        set({ mapFocus: { path, count: (get().mapFocus?.count ?? 0) + 1 }, focus: path, hops: path === get().focus ? get().hops : defaultHops }),
+      focusOnMap: (path) => set({ mapFocus: { path, count: (get().mapFocus?.count ?? 0) + 1 } }),
       setExplorerMode: (explorerMode) => set({ explorerMode }),
       setExplorerQuery: (explorerQuery) => set({ explorerQuery }),
       setImpactSelection: (impactSelection) => set({ impactSelection }),

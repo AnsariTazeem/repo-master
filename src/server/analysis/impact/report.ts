@@ -60,8 +60,6 @@ export interface ImpactFinding {
   depth: number;
   budgets: TraversalBudgets;
   dependents: ImpactDependent[];
-  /** First call from the changed function to code it depends on, when one is indexed. */
-  dependency?: ImpactStep;
   hidden: HiddenCounts & { reason: string[] };
 }
 
@@ -241,16 +239,6 @@ export async function buildImpactReport(
           span: edge.span,
         })),
       }));
-      const step = (edge: GraphEdge): ImpactStep => ({
-        kind: edge.kind,
-        basis: edge.basis,
-        from: nameOf(graph, key, edge.source),
-        to: nameOf(graph, key, edge.target),
-        revision: key.commit,
-        path: edge.path,
-        span: edge.span,
-      });
-      const callee = seed.scope === 'symbol' ? graph.readOutgoing(key, seed.node.id, { kinds: ['calls'], limit: 25 }).find((edge) => edge.target !== seed.node.id && graph.readNode(key, edge.target)?.kind !== 'file') : undefined;
       const reasons = [
         ...(result.hidden.depth ? [`${result.hidden.depth} more dependents lie beyond ${budgets.depth} hops`] : []),
         ...(result.hidden.fanOut ? [`${result.hidden.fanOut} edges were skipped by the ${budgets.fanOut}-edge fan-out budget`] : []),
@@ -263,7 +251,6 @@ export async function buildImpactReport(
         depth: budgets.depth,
         budgets,
         dependents,
-        ...(callee ? { dependency: step(callee) } : {}),
         hidden: { ...result.hidden, reason: reasons },
       });
     }

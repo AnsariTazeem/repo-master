@@ -2,12 +2,10 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { listMergePage, readInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { isPending, plural } from '../format.ts';
 import { indexNote } from '../indexing.ts';
-import { isInside } from '../map-scene.ts';
 import { mergeProgress, waitingForGithub } from '../state-view.ts';
 import { ProgressBar, Skeleton } from './states.tsx';
 import { mergeRowHeight, mergeRows, mergesNeedingCounts, scrollTopForRow, visibleRange } from '../merge-list.ts';
 
-const countable = (merge: MergeRecord) => merge.status === undefined || merge.status === 'ready' || merge.status === 'partial';
 const unready = (merge: MergeRecord) => merge.status === 'queued' || merge.status === 'importing' || merge.status === 'failed';
 
 const mergeNotes: Record<NonNullable<MergeRecord['status']>, string> = {
@@ -51,12 +49,7 @@ export function MergedPrs({
   onSelect,
   onLoadOlder,
   fileCount,
-  focus,
-  onClearFocus,
 }: {
-  /** Folder or file the list is narrowed to: only merges that changed something inside it are listed. */
-  focus?: string;
-  onClearFocus?: () => void;
   repository?: RepositorySummary;
   selected?: number;
   onSelect: (merge: number) => void;
@@ -134,22 +127,6 @@ export function MergedPrs({
     return () => request.abort();
   }, [repository?.id, nextCount]);
 
-  // Merges that touch the focus, found by reading each loaded merge's changed paths one at a time.
-  const [touching, setTouching] = useState<ReadonlyMap<number, boolean>>(new Map());
-  useEffect(() => setTouching(new Map()), [repository?.id, focus]);
-  const nextTouch = focus && current ? current.rows.find((merge) => countable(merge) && !touching.has(merge.number))?.number : undefined;
-  useEffect(() => {
-    if (!repository || !focus || nextTouch === undefined) return;
-    const request = new AbortController();
-    readInventory(repository, nextTouch, request.signal)
-      .then((inventory) => {
-        const hit = inventory.state === 'available' && inventory.files.some((file) => isInside(file.path, focus));
-        setTouching((previous) => new Map(previous).set(nextTouch, hit));
-      })
-      .catch(() => !request.signal.aborted && setTouching((previous) => new Map(previous).set(nextTouch, false)));
-    return () => request.abort();
-  }, [repository?.id, focus, nextTouch]);
-
   useEffect(() => {
     if (focusRow) list.current?.querySelector<HTMLElement>(`[data-index="${focusRow.index}"] button`)?.focus();
   }, [focusRow]);
@@ -169,9 +146,7 @@ export function MergedPrs({
     );
   }
 
-  const { nextCursor, olderAvailable } = current;
-  const rows = focus ? current.rows.filter((merge) => touching.get(merge.number)) : current.rows;
-  const checking = focus ? current.rows.filter((merge) => countable(merge) && !touching.has(merge.number)).length : 0;
+  const { rows, nextCursor, olderAvailable } = current;
   const canLoadOlder = !nextCursor && olderAvailable && !term && !pending;
   const canLoadMore = !!nextCursor || canLoadOlder;
 
@@ -228,7 +203,7 @@ export function MergedPrs({
   };
   const indexing = mergeProgress(rows);
   const { start, end } = visibleRange(scrollTop, viewportHeight, rows.length);
-  const noRows = focus ? (checking ? 'Looking for merges that touch this focus…' : 'No loaded merge touches this focus. Load more merges to look further.') : pending ? 'Looking for merged PRs…' : term ? 'No merged PRs match this search.' : 'No merged PRs are recorded for this repository.';
+  const noRows = pending ? 'Looking for merged PRs…' : term ? 'No merged PRs match this search.' : 'No merged PRs are recorded for this repository.';
 
   return (
     <div className="merged-prs">
@@ -236,17 +211,6 @@ export function MergedPrs({
       {pending && waitingForGithub(repository.failureReason) && (
         <p role="status" className="merge-waiting">
           {waitingForGithub(repository.failureReason)}. Merged PRs resume importing automatically.
-        </p>
-      )}
-      {focus && (
-        <p className="merge-focus" role="status">
-          <span>Merges touching <code>{focus}</code></span>
-          {onClearFocus && (
-            <button type="button" onClick={onClearFocus}>
-              Show all merges
-            </button>
-          )}
-          {checking > 0 && <span className="impact-note"> Checking {plural(checking, 'merge')}…</span>}
         </p>
       )}
       <label className="filter" htmlFor={filterId}>
