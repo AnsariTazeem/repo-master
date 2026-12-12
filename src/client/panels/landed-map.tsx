@@ -1,12 +1,14 @@
 import { useMemo } from 'react';
 import { useWorkspace, workspaceStore } from '../store.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
-import { readTree, type ImpactReport, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
+import { readPackageMap, readTree, type ImpactReport, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { collectRepositoryFiles } from '../repository-graph.ts';
 import { Map3dView } from './map-3d.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
 import { RepositoryMap } from './repository-map.tsx';
+import { PackageMapView } from './package-map.tsx';
+import { usesPackageMap } from '../package-map.ts';
 import { Skeleton, MergeBanner, Notice } from './states.tsx';
 
 const noFiles: readonly ChangedPath[] = [];
@@ -44,9 +46,21 @@ export function LandedMap({
 }) {
   const directory = useWorkspace((state) => state.mapDirectory);
   const revision = head?.state === 'ready' ? head.value : undefined;
+  // A large repository opens at package level; the file map reads too much of its tree.
+  const packages = useLoad(
+    repository && revision ? (signal) => readPackageMap(repository, revision, undefined, signal) : undefined,
+    `package-map:${repository?.id}:${revision}`,
+  );
+  const large = packages?.state === 'ready' && usesPackageMap(packages.value) ? packages.value : undefined;
+  const decided = !!packages && packages.state !== 'loading';
+  const highlighted = useLoad(
+    repository && revision && large && merge ? (signal) => readPackageMap(repository, revision, merge.number, signal) : undefined,
+    `package-map:${repository?.id}:${revision}:${merge?.number}`,
+  );
+  const packageMap = large && (highlighted?.state === 'ready' ? highlighted.value : large);
   const repositoryFiles = useLoad(
-    repository && revision ? (signal) => collectRepositoryFiles((path) => readTree(repository, revision, path, signal).then((level) => level.entries)) : undefined,
-    `map-files:${repository?.id}:${revision}`,
+    repository && revision && decided && !large ? (signal) => collectRepositoryFiles((path) => readTree(repository, revision, path, signal).then((level) => level.entries)) : undefined,
+    `map-files:${repository?.id}:${revision}:${decided && !large}`,
   );
   const landed = inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : noFiles;
   const files = useMemo(() => landed, [landed]);
@@ -54,7 +68,19 @@ export function LandedMap({
   let body;
   if (!repository) body = null;
   else if (impact) body = <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} />;
-  else if (!head || head.state === 'loading' || !repositoryFiles || repositoryFiles.state === 'loading') {
+  else if (revision && packageMap) {
+    body = (
+      <PackageMapView
+        repository={repository}
+        revision={revision}
+        map={packageMap}
+        mergeNumber={highlighted?.state === 'ready' ? merge?.number : undefined}
+        files={files}
+        selectedPath={selectedPath}
+        onSelectPath={merge ? onOpenDiff : onSelectPath}
+      />
+    );
+  } else if (!head || (revision && !decided) || head.state === 'loading' || !repositoryFiles || repositoryFiles.state === 'loading') {
     body = <Skeleton label="Reading the repository tree…" rows={5} />;
   } else if (!revision || repositoryFiles.state === 'error') {
     body = (
