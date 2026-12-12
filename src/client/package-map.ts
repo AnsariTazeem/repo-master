@@ -2,8 +2,8 @@ import type { MapNode, PackageMap } from '../server/packages/map.ts';
 
 export type { MapNode, PackageMap };
 
-/** Repositories with at least this many files open on the package map instead of the file map. */
-export const largeRepositoryFiles = 5000;
+/** Repositories with at least this many files open on the package map; smaller ones keep the file map, which samples their tree. */
+export const largeRepositoryFiles = 20_000;
 
 export const usesPackageMap = (map: Pick<PackageMap, 'totalFiles'>) => map.totalFiles >= largeRepositoryFiles;
 
