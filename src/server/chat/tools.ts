@@ -146,7 +146,6 @@ export async function runTool(name: string, rawArguments: string, scope: ToolSco
     if (!path || !isTreePath(path) || !start || !requestedEnd || requestedEnd < start) {
       return { label: 'Read source', content: 'A repository path and a valid line range are required.' };
     }
-    if (scope.path && path !== scope.path) return { label: `Read ${baseName(path)}`, content: `Reading is limited to ${scope.path} for this conversation.` };
     const end = Math.min(requestedEnd, start + maxReadLines - 1);
     const source = scope.repositoryPath ? await readSourceRange(scope.repositoryPath, scope.revision, path, start, end) : undefined;
     const label = `Read ${baseName(path)} ${start}-${end}`;

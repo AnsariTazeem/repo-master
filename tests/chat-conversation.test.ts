@@ -330,3 +330,15 @@ test('counts screening calls in the daily budget and skips the guard model for s
   ok(used.input > 0);
   strictEqual(model.chats.length, 1);
 });
+
+test('reads any file of the revision when a path is focused', async (context) => {
+  const { ask } = setup(context);
+  model.script = [
+    { toolCalls: [{ name: 'read_source', arguments: { path: 'lib/util.ts', start_line: 1, end_line: 3 } }] },
+    { text: 'It returns a constant [1].' },
+  ];
+  await ask('What does the import of RoomView do?', { path: 'ui/RoomView.tsx' });
+  const result = model.chats[1].body.messages.find((message: { role: string }) => message.role === 'tool').content as string;
+  ok(result.includes('export function loadRoom'));
+  ok(!result.includes('limited to'));
+});
