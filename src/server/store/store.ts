@@ -108,8 +108,6 @@ export const migrations = [
   `ALTER TABLE visitors ADD COLUMN active_at INTEGER;`,
   sieUsageMigration,
   embeddingMigration,
-  sieTokenMigration,
-  summaryMigration,
   `DELETE FROM graph_snapshots WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
    DELETE FROM embedding_units WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
    DELETE FROM embedding_progress WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
@@ -123,6 +121,8 @@ export const migrations = [
      day TEXT PRIMARY KEY,
      tokens INTEGER NOT NULL DEFAULT 0
    ) WITHOUT ROWID;`,
+  sieTokenMigration,
+  summaryMigration,
 ];
 
 export const defaultMergeLimit = 30;
