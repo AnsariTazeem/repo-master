@@ -219,9 +219,10 @@ test('counts tokens against the site-wide daily budget and reports them in healt
   model.script = [{ text: 'RoomView uses it [1].' }];
   await ask('What depends on loadRoom?');
   const health = (await app.inject('/api/health')).json();
-  strictEqual(health.sie.tokens.inputToday, 1000);
-  strictEqual(health.sie.tokens.outputToday, 50);
-  strictEqual(health.sie.tokens.inputRemaining, 2_000_000 - 1000);
+  // The answer used 1000 input and 50 output tokens; screening calls add their own.
+  ok(health.sie.tokens.inputToday > 1000);
+  ok(health.sie.tokens.outputToday >= 50);
+  strictEqual(health.sie.tokens.inputRemaining, 2_000_000 - health.sie.tokens.inputToday);
   ok(!JSON.stringify(health).includes(secret));
 });
 
@@ -315,4 +316,17 @@ test('refuses requests for a credential value and allows questions about code th
     const { events } = await ask(question);
     strictEqual(events.at(-1)!.mode, 'model', question);
   }
+});
+
+test('counts screening calls in the daily budget and skips the guard model for short messages', async (context) => {
+  const { ask, store } = setup(context);
+  await ask('Thanks a lot');
+  strictEqual(model.extracts.filter((call) => call.model.includes('guard')).length, 0);
+  ok(store.sieBudget.today().input > 0);
+  strictEqual(model.chats.length, 0);
+  await ask('Where is loadRoom defined?');
+  ok(model.extracts.some((call) => call.model.includes('guard')));
+  const used = store.sieBudget.today();
+  ok(used.input > 0);
+  strictEqual(model.chats.length, 1);
 });

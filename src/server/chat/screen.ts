@@ -7,6 +7,22 @@ export type Route = 'greeting' | 'repository' | 'pull-request' | 'off-topic';
 
 export interface ScreenOptions extends SieCallOptions {
   cache?: SieCache;
+  /** Receives the tokens each screening call used, so they count against the daily budget. */
+  tokens?: { add(input: number, output: number): void };
+}
+
+/** One screening call, with its tokens added to the daily budget (estimated from sizes when the reply reports none). */
+async function screenCall(model: string, payload: object, options: ScreenOptions) {
+  const call = await callSie('extract', model, payload, { timeoutMs: screenTimeoutMs, ...options });
+  const sent = JSON.stringify(payload).length;
+  if (call.status !== 'ok') {
+    options.tokens?.add(Math.ceil(sent / 4), 0);
+    return call;
+  }
+  const usage = (call.body as { usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } | null)?.usage;
+  const count = (value: unknown, estimate: number) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : estimate);
+  options.tokens?.add(count(usage?.prompt_tokens, Math.ceil(sent / 4)), count(usage?.completion_tokens, Math.ceil(JSON.stringify(call.body).length / 4)));
+  return call;
 }
 
 const screenTimeoutMs = 8000;
@@ -46,7 +62,7 @@ async function classify(kind: string, model: string, text: string, labels: strin
       // A damaged entry is replaced by a fresh call.
     }
   }
-  const call = await callSie('extract', model, { items: [{ text }], params: { labels } }, { timeoutMs: screenTimeoutMs, ...options });
+  const call = await screenCall(model, { items: [{ text }], params: { labels } }, options);
   if (call.status !== 'ok') return undefined;
   const scored = classifications(call.body);
   options.cache?.set(key, JSON.stringify(scored ?? []));
@@ -94,6 +110,8 @@ export interface Safety {
 
 export async function checkSafety(text: string, options: ScreenOptions = {}): Promise<Safety> {
   if (injectionPatterns.some((pattern) => pattern.test(text))) return { safe: false };
+  // A bare greeting or a very short message with no code terms carries nothing the guard model would catch.
+  if (greetingPattern.test(text) || (text.trim().split(/\s+/).length < 4 && !codeTerm.test(text))) return { safe: true };
   const model = loadConfig().sie.guardModel;
   const scored = await classify('guard', model, text, safetyLabels, options);
   if (!scored) return { safe: true };
@@ -145,7 +163,7 @@ export async function redact(text: string, options: ScreenOptions = {}): Promise
     const key = contentKey('redact', model, text);
     let found = cachedSpans(options.cache, key);
     if (!found) {
-      const call = await callSie('extract', model, { items: [{ text }], params: { labels: redactLabels } }, { timeoutMs: screenTimeoutMs, ...options });
+      const call = await screenCall(model, { items: [{ text }], params: { labels: redactLabels } }, options);
       if (call.status === 'ok') {
         found = spans(call.body);
         options.cache?.set(key, JSON.stringify(found));

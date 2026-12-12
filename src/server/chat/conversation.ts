@@ -136,7 +136,7 @@ function evidenceMarkdown(answer: ChatAnswer): string {
 /** Runs one message to completion, sending events as they happen. Never throws. The returned log has personal data and secrets removed from every string. */
 export async function runChat(input: ChatInput, services: ChatServices, emit: (event: ChatEvent) => void, signal?: AbortSignal): Promise<AgentOutcome> {
   const outcome = await runSteps(input, services, emit, signal);
-  const screen = { usage: services.usage, cache: services.cache, ...services.call };
+  const screen = { usage: services.usage, cache: services.cache, tokens: services.budget, ...services.call };
   const { answer } = outcome;
   // One redaction call covers every logged string; each is kept on one line so the result splits back.
   const texts = [...answer.actions.map((action) => action.outcome), ...answer.unverified, answer.ranker.reason ?? ''].map((text) => text.replace(/\s+/g, ' '));
@@ -159,7 +159,7 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
   const config = loadConfig().sie;
   const scope: ChatScope = { repository: repositoryId, revision, ...(merge ? { merge: merge.number } : {}), ...(path ? { path } : {}) };
   const actions: ActionStep[] = [];
-  const screen = { usage: services.usage, cache: services.cache, ...services.call };
+  const screen = { usage: services.usage, cache: services.cache, tokens: services.budget, ...services.call };
   const started = { question: await redact(question, screen), scope };
   emit({ type: 'start', scope });
   const outcome = (mode: AgentOutcome['mode'], extra: Partial<ChatAnswer> = {}): AgentOutcome => ({
