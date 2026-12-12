@@ -69,6 +69,14 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
 | `REPO_MASTER_FETCH_FILES` | `4000` | Largest number of files fetched for one merge. |
 | `REPO_MASTER_INDEX_BUDGET` | `600` | Maximum number of files `npm run index` reads for one commit. |
+| `REPO_MASTER_IMPORT_CONCURRENCY` | `2` | Repository imports the server runs at the same time (at most 8). |
+| `REPO_MASTER_VISITOR_IMPORTS` | `1` | Imports one visitor may have running at once; waiting imports are served round-robin across visitors. |
+| `REPO_MASTER_VISITOR_INDEX_JOBS` | `1` | Indexing jobs one visitor's imports may have running at once. |
+| `REPO_MASTER_IMPORT_TIME_MS` | `900000` (15 minutes) | Time limit for one import job; merges left over stay queued and the import continues on the next open. |
+| `REPO_MASTER_MERGE_TIME_MS` | `120000` (2 minutes) | Time limit for importing one merged pull request. |
+| `REPO_MASTER_TREE_FILES` | `1000000` | Most files read from one revision's tree for the package map; larger trees are marked partial. |
+| `REPO_MASTER_TREE_TIME_MS` | `60000` | Longest time spent listing one revision's tree for the package map. |
+| `REPO_MASTER_MAP_NODES` | `200` | Most packages shown in the package map; smaller packages are grouped into one block. |
 | `GITHUB_TOKEN` | unset | GitHub API token for imports. Without it GitHub allows 60 API calls per hour; with it, 5,000. The server logs at startup whether a token is configured, never its value. |
 | `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |

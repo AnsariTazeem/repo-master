@@ -5,6 +5,7 @@ import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
 import { createChatLogs } from './chat/index.ts';
+import type { WorkspaceBudget } from './packages/index.ts';
 import type { VisitorCollections } from './visitors/index.ts';
 import type { SemanticSearch } from './embeddings/index.ts';
 import type { SieUsageStore } from './sie/index.ts';
@@ -15,6 +16,10 @@ export interface AppOptions {
   originSecret?: string;
   /** Directory holding read-only local Git data; missing data is reported as unavailable. */
   gitRoot?: string;
+  /** Most nodes the package map returns. */
+  mapNodeCap?: number;
+  /** Limits for reading one revision's package structure. */
+  workspaceBudget?: WorkspaceBudget;
   /** In-memory repositories, mainly for tests. Ignored when `store` is given. */
   catalog?: RepositoryRecord[];
   /** Persistent source of repositories and merges. */
@@ -45,6 +50,8 @@ export function createApp({
   clientRoot,
   originSecret,
   gitRoot,
+  mapNodeCap,
+  workspaceBudget,
   catalog = [],
   store,
   imports,
@@ -75,6 +82,8 @@ export function createApp({
   registerRoutes(app, {
     source,
     gitRoot,
+    mapNodeCap,
+    workspaceBudget,
     imports,
     github,
     graph,

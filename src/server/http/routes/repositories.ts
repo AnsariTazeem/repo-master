@@ -4,7 +4,7 @@ import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
 import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
 
-const summarize = (repository: RepositoryRecord) => ({
+const describe = (repository: RepositoryRecord) => ({
   id: repositoryId(repository),
   owner: repository.owner,
   name: repository.name,
@@ -16,6 +16,11 @@ const summarize = (repository: RepositoryRecord) => ({
 });
 
 export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage }: RouteContext) {
+  const summarize = (repository: RepositoryRecord) => {
+    const summary = describe(repository);
+    const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
+    return position ? { ...summary, queuePosition: position } : summary;
+  };
   app.get('/api/health', () => {
     const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
     return {

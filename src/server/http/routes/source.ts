@@ -45,13 +45,16 @@ export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot }: Ro
     },
   );
 
-  app.get<{ Params: RepositoryParams; Querystring: { revision?: string; path?: string } }>('/api/repositories/:owner/:name/tree', async (request) => {
+  app.get<{ Params: RepositoryParams; Querystring: { revision?: string; path?: string; offset?: string; limit?: string } }>('/api/repositories/:owner/:name/tree', async (request) => {
     const { repository, repositoryPath } = localRepository(request);
-    const { revision, path = '' } = request.query;
+    const { revision, path = '', offset, limit } = request.query;
     if (typeof revision !== 'string' || typeof path !== 'string' || (path !== '' && !isTreePath(path))) {
       throw new AppError('invalid', 'A revision and a directory path inside the tree are required');
     }
-    const result = await readTreeLevel(repositoryPath(), revision, path);
+    const result = await readTreeLevel(repositoryPath(), revision, path, {
+      ...(offset === undefined ? {} : { offset: /^\d{1,9}$/.test(offset) ? Number(offset) : -1 }),
+      ...(limit === undefined ? {} : { limit: /^\d{1,9}$/.test(limit) ? Number(limit) : 0 }),
+    });
     if (result.state !== 'ok') throw new AppError(result.state === 'invalid' ? 'invalid' : 'not-found', result.error);
     return { repository: repositoryId(repository), ...result.tree };
   });

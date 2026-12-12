@@ -4,6 +4,7 @@ import { buildGraph } from './build-graph.ts';
 import { loadAdapters } from './languages/index.ts';
 import type { GraphStore, PublishInput, SnapshotRecord } from './graph-store.ts';
 import { defaultFileBudget, isSourcePath, listRevisionFiles, readRevisionBlobs, selectScope } from './revision-files.ts';
+import { workspaceScope } from './workspace-scope.ts';
 import { indexerVersion, type CoverageGap, type CoverageSummary } from './types.ts';
 
 export interface IndexRevisionOptions {
@@ -36,6 +37,13 @@ export async function readChangedPaths(repositoryPath: string, commit: string): 
   return output.toString('utf8').split('\0').filter(Boolean);
 }
 
+/** A sentence tail naming the packages that lost the most files to the budget. */
+function leftOutDetail(omitted: Array<{ package: string; files: number }> | undefined): string {
+  if (!omitted?.length) return '';
+  const shown = omitted.slice(0, 5).map((entry) => `${entry.package || 'repository root'} (${entry.files})`);
+  return `; left out by package: ${shown.join(', ')}${omitted.length > 5 ? `, and ${omitted.length - 5} more` : ''}`;
+}
+
 /** Indexes one commit into a published snapshot. A snapshot that already exists is returned unchanged. */
 export async function indexRevision(options: IndexRevisionOptions): Promise<IndexRevisionResult> {
   const built = await buildRevisionSnapshot(options);
@@ -54,7 +62,8 @@ export async function buildRevisionSnapshot(
   const started = performance.now();
   const revisionPaths = await listRevisionFiles(repositoryPath, commit);
   const changedPaths = options.changedPaths ?? (await readChangedPaths(repositoryPath, commit));
-  const scope = selectScope(revisionPaths, changedPaths, options.fileBudget ?? defaultFileBudget);
+  const monorepo = await workspaceScope(repositoryPath, commit);
+  const scope = selectScope(revisionPaths, changedPaths, options.fileBudget ?? defaultFileBudget, monorepo?.packages);
   const sourcePaths = scope.files.filter(isSourcePath);
   const fetched = options.blobs ?? (await fetchBlobs(repositoryPath, sourcePaths.map((path) => ({ commit, path }))));
   const overLimit = new Set(fetched.skipped.filter((item) => item.commit === commit && item.reason === 'limit').map((item) => item.path));
@@ -65,6 +74,7 @@ export async function buildRevisionSnapshot(
   const facts = buildGraph(
     [...blobs, ...scope.files.filter((path) => !isSourcePath(path)).map((path) => ({ path }))],
     revisionPaths,
+    monorepo?.locator,
   );
   for (const failure of grammarFailures) {
     facts.gaps.push({ kind: 'unreadable-file', path: '', detail: `${failure.language} support could not be loaded: ${failure.reason}` });
@@ -73,7 +83,7 @@ export async function buildRevisionSnapshot(
     facts.gaps.push({
       kind: 'budget',
       path: '',
-      detail: `${scope.omitted} nearby files were left out by the ${scope.fileBudget}-file budget`,
+      detail: `${scope.omitted} nearby files were left out by the ${scope.fileBudget}-file budget${leftOutDetail(scope.omittedByPackage)}`,
     });
   }
 

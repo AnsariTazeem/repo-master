@@ -19,7 +19,32 @@ export interface ImporterOptions {
   fetchBatch?: number;
   /** Called after an imported merge is queued for indexing. */
   onIndexQueued?: () => void;
+  /** Imports run at the same time. */
+  concurrency?: number;
+  /** Most imports one visitor may have running at once; 0 means no limit. */
+  perVisitor?: number;
+  /** Time limits for one import job and for one merge inside it, in milliseconds; 0 means no limit. */
+  budget?: ImportBudget;
 }
+
+export interface ImportBudget {
+  repositoryMs?: number;
+  mergeMs?: number;
+}
+
+class MergeTimeout extends Error {}
+
+/** Resolves with the work, or rejects with `MergeTimeout` once the time limit passes. */
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  if (!ms) return work;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new MergeTimeout()), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+const seconds = (ms: number) => `${Math.round(ms / 100) / 10} seconds`;
 
 export interface Importer {
   /** Runs the next due job; resolves to false when none is due. */
@@ -86,7 +111,11 @@ export function createImporter({
   mergeConcurrency = 4,
   fetchBatch = 10,
   onIndexQueued,
+  concurrency = 1,
+  perVisitor = 0,
+  budget = {},
 }: ImporterOptions): Importer {
+  const { repositoryMs = 0, mergeMs = 0 } = budget;
   const backoffAt = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
 
   /** Records the size of one repository's Git data; only that repository's directory is read. */
@@ -103,8 +132,16 @@ export function createImporter({
     for (const repository of store.unmeasuredRepositories()) await measure(repository.id, localRepositoryPath(gitRoot, repository));
   }
 
-  async function importJob(job: ImportJob): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor: ImportCursor } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
+  async function importJob(claimed: ImportJob): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
+    let job = claimed;
     const { owner, name, repositoryId } = job;
+    const startedAt = performance.now();
+    if (!job.branch) {
+      // Queued while the GitHub API budget was spent, before the repository's default branch was known.
+      const identity = await github.repository(owner, name);
+      store.setDefaultBranch(job, identity.defaultBranch);
+      job = { ...job, branch: identity.defaultBranch };
+    }
     const gitPath = localRepositoryPath(gitRoot, job);
     const remote = remoteUrl(owner, name);
     await prepareRepository(gitPath, remote);
@@ -135,7 +172,8 @@ export function createImporter({
       fetching = result.catch(() => undefined);
       return result;
     };
-    type Stop = 'lost' | { outcome: 'rate-limited'; retryAfterMs: number; reason: string };
+    let stopped: string | undefined;
+    type Stop = 'lost' | 'stopped' | { outcome: 'rate-limited'; retryAfterMs: number; reason: string };
     /** Resolves the listed pulls that are not done yet; returns when the job must stop early. */
     const resolve = async (pulls: Awaited<ReturnType<GithubClient['mergedPulls']>>): Promise<Stop | undefined> => {
       const known = store.mergeStatuses(repositoryId);
@@ -175,23 +213,24 @@ export function createImporter({
         ...details(listed),
       });
 
-      type Planned = { listed: (typeof pending)[number]; landing?: Awaited<ReturnType<typeof resolveLanding>>; pin?: PinRequest; error?: unknown; lost?: boolean };
+      type Planned = { listed: (typeof pending)[number]; deadline: number; landing?: Awaited<ReturnType<typeof resolveLanding>>; pin?: PinRequest; error?: unknown; lost?: boolean };
       let limited: GithubError | undefined;
       /** Asks GitHub about one pull request; its commits are fetched later, together with the rest of its batch. */
       const plan = async (listed: (typeof pending)[number]): Promise<Planned> => {
+        const deadline = mergeMs ? Date.now() + mergeMs : Infinity;
         await acquire();
         try {
-          if (limited) return { listed, error: limited };
-          if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, lost: true };
+          if (limited) return { listed, deadline, error: limited };
+          if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, deadline, lost: true };
           let pin: PinRequest | undefined;
-          const landing = await resolveLanding(
-            { github, owner, name, gitPath, remote, exclusive, pin: async (request) => void (pin = request) },
-            listed,
+          const landing = await within(
+            resolveLanding({ github, owner, name, gitPath, remote, exclusive, pin: async (request) => void (pin = request) }, listed),
+            mergeMs,
           );
-          return { listed, landing, pin };
+          return { listed, deadline, landing, pin };
         } catch (error) {
           if (error instanceof GithubError && error.status === 429) limited ??= error;
-          return { listed, error };
+          return { listed, deadline, error };
         } finally {
           release();
         }
@@ -211,22 +250,29 @@ export function createImporter({
         // is published as soon as it is resolved while one fetch still covers every merge that is waiting.
         await planned[start];
         let end = start + 1;
-        while (end < pending.length && end - start < maxBatch && settled.has(end)) end += 1;
+        const overBudget = start > 0 && repositoryMs && performance.now() - startedAt >= repositoryMs;
+        if (!overBudget) {
+          while (end < pending.length && end - start < maxBatch && settled.has(end)) end += 1;
+        }
         const batch = await Promise.all(planned.slice(start, end));
         start = end;
         if (batch.some((item) => item.lost)) {
           await settleAll();
           return 'lost';
         }
-        const fetchable = batch.filter((item) => item.landing && item.pin && !item.error);
+        const fetchable = batch.filter((item) => item.landing && item.pin && !item.error && Date.now() <= item.deadline);
         const pinFailures = fetchable.length
           ? await exclusive(() => pinBatch({ gitPath, remote }, fetchable.map((item) => item.pin!), () => measure(repositoryId, gitPath)))
           : new Map<number, ImportFailure>();
         let rateLimit: GithubError | undefined;
         const unresolved: typeof pending = [];
+        let publishedInBatch = 0;
         for (const item of batch) {
           const { listed } = item;
-          const failed = item.error ?? pinFailures.get(listed.number) ?? (item.landing && item.pin ? undefined : new ImportFailure(unexpected, true));
+          const failed = item.error
+            ?? (item.landing && item.pin && Date.now() > item.deadline ? new MergeTimeout() : undefined)
+            ?? pinFailures.get(listed.number)
+            ?? (item.landing && item.pin ? undefined : new ImportFailure(unexpected, true));
           // Once one pull request hit the rate limit, the ones after it wait too, as they would have in order.
           if (rateLimit) {
             unresolved.push(listed);
@@ -238,7 +284,20 @@ export function createImporter({
               await settleAll();
               return 'lost';
             }
+            publishedInBatch += 1;
             if (published.created) onIndexQueued?.();
+            // After each successfully published merge, check the time budget; queue anything after this point.
+            if (publishedInBatch > 0 && repositoryMs && performance.now() - startedAt >= repositoryMs) {
+              rateLimit = undefined;
+              const indexInBatch = batch.indexOf(item) + 1;
+              const remaining = [...batch.slice(indexInBatch).map((b) => b.listed), ...pending.slice(start)];
+              if (remaining.length) {
+                await settleAll();
+                stopped = `The import reached its time limit of ${seconds(repositoryMs)}; ${remaining.length} merged PRs are left to import.`;
+                if (!markWaiting(remaining, stopped)) return 'lost';
+                return 'stopped';
+              }
+            }
             continue;
           }
           if (isStoreBusy(failed)) {
@@ -251,7 +310,9 @@ export function createImporter({
             continue;
           }
           const failure =
-            failed instanceof ImportFailure || failed instanceof GithubError
+            failed instanceof MergeTimeout
+              ? { reason: `Importing this merged PR took longer than its limit of ${seconds(mergeMs)}.`, retryable: false }
+              : failed instanceof ImportFailure || failed instanceof GithubError
               ? { reason: failed.message, retryable: failed.retryable }
               : { reason: unexpected, retryable: true };
           if (failure.retryable) retryable += 1;
@@ -264,9 +325,15 @@ export function createImporter({
           await settleAll();
           const retryAfterMs = resetMs(rateLimit.resetAt) ?? backoffAt(job);
           const reason = `${rateLimit.message} Retrying after ${resetTime(retryAfterMs)}.`;
-          const later = pending.slice(end);
+          const later = pending.slice(start);
           if (!markWaiting([...unresolved, ...later], reason)) return 'lost';
           return { outcome: 'rate-limited', retryAfterMs, reason };
+        }
+        if (start < pending.length && repositoryMs && performance.now() - startedAt >= repositoryMs) {
+          await settleAll();
+          stopped = `The import reached its time limit of ${seconds(repositoryMs)}; ${pending.length - start} merged PRs are left to import.`;
+          if (!markWaiting(pending.slice(start), stopped)) return 'lost';
+          return 'stopped';
         }
       }
       return undefined;
@@ -277,6 +344,7 @@ export function createImporter({
     if (listLimit > firstPageSize) {
       const first = await github.mergedPulls(owner, name, job.branch, firstPageSize, window);
       const stop = await resolve(first);
+      if (stop === 'stopped') return { outcome: 'finished', cursor: advanceCursor(cursor, first, older ? 'older' : 'refresh', first.length), stopped };
       if (stop) return stop;
       // A short first page of an unfiltered listing already holds every merge.
       if (!window && first.length < firstPageSize) pulls = first;
@@ -284,6 +352,7 @@ export function createImporter({
     if (!pulls) {
       pulls = await github.mergedPulls(owner, name, job.branch, listLimit, window);
       const stop = await resolve(pulls);
+      if (stop === 'stopped') return { outcome: 'finished', cursor: advanceCursor(cursor, pulls, older ? 'older' : 'refresh', job.limit), stopped };
       if (stop) return stop;
     }
     await measure(repositoryId, gitPath);
@@ -292,8 +361,13 @@ export function createImporter({
   }
 
   /** Summarises the stored merges once the job has ended. */
-  function finish(job: ImportJob, error?: string) {
+  function finish(job: ImportJob, error?: string, stopped?: string) {
     const merges = [...store.mergeStatuses(job.repositoryId).values()];
+    if (stopped && !error) {
+      const usable = merges.filter((status) => done(status)).length;
+      store.setRepositoryStatus(job.repositoryId, usable ? 'partial' : 'failed', stopped);
+      return;
+    }
     const failed = merges.filter((status) => status === 'failed' || status === 'queued' || status === 'importing').length;
     const partial = merges.filter((status) => status === 'partial').length;
     if (error) {
@@ -327,7 +401,7 @@ export function createImporter({
         store.writeImport(job, () => {
           store.saveImportCursor(job.repositoryId, job.branch, outcome.cursor);
           store.completeJob(job);
-          finish(job);
+          finish(job, undefined, outcome.stopped);
         });
       }
     } catch (error) {
@@ -355,7 +429,7 @@ export function createImporter({
     if (stopping) return false;
     let job: ImportJob | undefined;
     try {
-      job = store.claimJob(now(), leaseMs);
+      job = store.claimJob(now(), leaseMs, { perVisitor });
     } catch (error) {
       if (isStoreBusy(error)) return false;
       throw error;
@@ -380,8 +454,12 @@ export function createImporter({
     return true;
   }
 
+  /** Runs due jobs with up to `concurrency` at a time until none is left. */
   async function drain() {
-    while (!stopping && await runOnce());
+    const worker = async () => {
+      while (!stopping && await runOnce());
+    };
+    await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
   }
 
   let running: Promise<void> | undefined;

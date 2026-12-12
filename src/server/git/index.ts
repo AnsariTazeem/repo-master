@@ -7,4 +7,6 @@ export { countLandedLines, countLandedLinesByPath, inspectLandedChanges } from '
 export type { ChangedPath } from './landed-changes.ts';
 export { commitPattern, requireCommit, runGit, runGitSync } from './run-git.ts';
 export { isTreePath, maxSourceLines, parseRange, readSourceRange } from './source-range.ts';
+export { streamTreePaths } from './stream-paths.ts';
+export type { PathStream, PathStreamOptions } from './stream-paths.ts';
 export { readTreeLevel } from './tree.ts';

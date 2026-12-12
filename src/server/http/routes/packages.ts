@@ -1,0 +1,66 @@
+import type { FastifyInstance } from 'fastify';
+import { AppError } from '../../errors.ts';
+import { commitPattern, inspectLandedChanges, isTreePath, streamTreePaths } from '../../git/index.ts';
+import { isUsable, localGitPath } from '../../merges/index.ts';
+import { buildPackageMap, changedPackages, defaultNodeCap, defaultWorkspaceBudget, dependentPackages, loadWorkspace } from '../../packages/index.ts';
+import { repositoryId } from '../../repositories/index.ts';
+import type { RepositoryParams, RouteContext } from '../context.ts';
+
+/** Registers the package-level map and the on-demand listing of one package's files. */
+export function registerPackageRoutes(app: FastifyInstance, { find, gitRoot, mapNodeCap = defaultNodeCap, workspaceBudget = defaultWorkspaceBudget }: RouteContext) {
+  const repositoryPath = (request: { params: RepositoryParams }) => {
+    const repository = find(request as never, request.params.owner, request.params.name);
+    if (!repository) throw new AppError('not-found', 'Unknown repository');
+    const path = localGitPath(gitRoot, repository);
+    if (!path) throw new AppError('unavailable', `No local Git data is available for ${repositoryId(repository)}.`);
+    return { repository, path };
+  };
+  const revisionOf = (value: unknown) => {
+    if (typeof value !== 'string' || !commitPattern.test(value)) throw new AppError('invalid', 'The revision must be a full lowercase commit ID');
+    return value;
+  };
+
+  app.get<{ Params: RepositoryParams; Querystring: { revision?: string; merge?: string } }>('/api/repositories/:owner/:name/map', async (request) => {
+    const { repository, path } = repositoryPath(request);
+    const revision = revisionOf(request.query.revision);
+    let changedPaths: string[] = [];
+    if (request.query.merge !== undefined) {
+      const merge = repository.merges.find((candidate) => String(candidate.number) === request.query.merge);
+      if (!merge || !isUsable(merge)) throw new AppError('not-found', 'Unknown merged pull request');
+      changedPaths = (await inspectLandedChanges(path, merge.before, merge.landed).catch(() => ({ files: [] }))).files.map((file) => file.path);
+    }
+    const workspace = await loadWorkspace(path, revision, workspaceBudget).catch(() => {
+      throw new AppError('not-found', 'The revision could not be read from the local Git data');
+    });
+    const changed = changedPackages(workspace, changedPaths);
+    const dependents = dependentPackages(workspace, [...changed.keys()]);
+    return { repository: repositoryId(repository), ...buildPackageMap(workspace, { cap: mapNodeCap, changedPaths, dependents }) };
+  });
+
+  app.get<{ Params: RepositoryParams; Querystring: { revision?: string; package?: string; offset?: string; limit?: string } }>(
+    '/api/repositories/:owner/:name/map/files',
+    async (request) => {
+      const { repository, path } = repositoryPath(request);
+      const revision = revisionOf(request.query.revision);
+      const directory = request.query.package;
+      if (typeof directory !== 'string' || !isTreePath(directory)) throw new AppError('invalid', 'A package directory inside the tree is required');
+      const offset = request.query.offset === undefined ? 0 : Number(request.query.offset);
+      const limit = request.query.limit === undefined ? mapNodeCap : Number(request.query.limit);
+      if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > mapNodeCap) {
+        throw new AppError('invalid', `Offset must be a whole number and limit a whole number from 1 to ${mapNodeCap}`);
+      }
+      const page = await streamTreePaths(path, revision, { directory, skip: offset, limit: limit + 1, timeoutMs: workspaceBudget.timeMs }).catch(() => {
+        throw new AppError('not-found', 'The package could not be read from the local Git data');
+      });
+      const files = page.paths.slice(0, limit);
+      return {
+        repository: repositoryId(repository),
+        revision,
+        package: directory,
+        files,
+        offset,
+        nextOffset: page.paths.length > limit ? offset + limit : null,
+      };
+    },
+  );
+}

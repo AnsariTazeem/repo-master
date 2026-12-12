@@ -65,6 +65,8 @@ export interface CatalogSource {
   repositories(): RepositoryRecord[];
   /** Notes that a repository was read, so unused ones can be evicted first. */
   touchRepository?(owner: string, name: string, now: number): void;
+  /** Place of the repository's waiting import in the job queue, starting at 1. */
+  queuePosition?(owner: string, name: string, now: number): number | undefined;
 }
 
 export const listRepositories = (source: CatalogSource) => source.repositories();

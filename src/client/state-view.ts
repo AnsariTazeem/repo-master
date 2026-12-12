@@ -40,14 +40,16 @@ const isRateLimited = (reason?: string) => !!reason && /rate limit/i.test(reason
 export const loadingMerges = (progress?: { done: number; total: number }) =>
   progress && progress.total > 0 ? `Loading merges (${progress.done} of ${progress.total})` : 'Loading merges';
 
-export function importView(repository: Pick<RepositorySummary, 'status' | 'failureReason' | 'mergeProgress'>): ImportView {
-  const { status, failureReason } = repository;
+export function importView(repository: Pick<RepositorySummary, 'status' | 'failureReason' | 'mergeProgress' | 'queuePosition'>): ImportView {
+  const { status, failureReason, queuePosition } = repository;
   if (status === 'failed') return { kind: 'failed', reason: failureReason ?? 'The import failed.' };
   if (isRateLimited(failureReason) && (status === 'queued' || status === 'importing' || status === 'browsable')) {
     const resetAt = rateLimitReset(failureReason);
     return { kind: 'rate-limited', reason: failureReason!, ...(resetAt ? { resetAt } : {}) };
   }
-  if (status === 'queued') return { kind: 'pending', stage: 'Waiting to start' };
+  if (status === 'queued') {
+    return { kind: 'pending', stage: queuePosition && queuePosition > 1 ? `Waiting to start, number ${queuePosition} in the queue` : 'Waiting to start' };
+  }
   if (status === 'browsable') return { kind: 'pending', stage: loadingMerges(repository.mergeProgress) };
   if (status === 'importing') return { kind: 'pending', stage: 'Reading merged pull requests' };
   return { kind: 'ready', ...(status === 'partial' && failureReason ? { note: failureReason } : {}) };
