@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
 import { createGithubClient, tokenNotice } from './repositories/index.ts';
-import { createEmbedWorker, createImportService, createImporter, createIndexWorker } from './jobs/index.ts';
+import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker } from './jobs/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
 import { createSemanticService, dailyEmbedBudget, embedSettings } from './embeddings/index.ts';
 import { isStoreBusy, openStore } from './store/index.ts';
@@ -42,6 +42,7 @@ const importer = createImporter({
   perVisitor: config.queue.importsPerVisitor,
   budget: { repositoryMs: config.queue.repositoryMs, mergeMs: config.queue.mergeMs },
 });
+const queue = createQueueHooks({ store, dailyEmbedTokens: config.embeddings.dailyTokens, onPrioritized: () => indexWorker?.pump() });
 const app = createApp({
   store,
   originSecret: config.originSecret,
@@ -55,6 +56,7 @@ const app = createApp({
   rerank: { usage },
   semantic: semantic.search,
   sieUsage: store.sieUsage,
+  queue,
   backgroundIndexing: true,
   limits: config.limits,
   visitors: store,

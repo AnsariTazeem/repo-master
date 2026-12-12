@@ -7,7 +7,7 @@ import type { RouteContext } from '../context.ts';
 
 type RetrieveBody = { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown };
 
-export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter }: RouteContext) {
+export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, queue }: RouteContext) {
   /** Ranks evidence from one pinned revision with the baseline or hosted reranker. */
   const retrieveAtRevision = (request: FastifyRequest, body: RetrieveBody) => {
     const { revision, question, ranker = 'auto' } = body;
@@ -18,6 +18,7 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
     if (!isRankerChoice(ranker)) throw new AppError('invalid', rankerError);
     const repository = find(request, parsed.owner, parsed.name);
     if (!repository) throw new AppError('not-found', 'Unknown repository');
+    queue?.requestEmbedding(repository.owner, repository.name);
     return retrieveRevisionEvidence({
       graph,
       repository: repositoryId(repository),
@@ -49,6 +50,8 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
     if (!repository) throw new AppError('not-found', 'Unknown repository');
     const merge = number === undefined ? undefined : repository.merges.find((candidate) => candidate.number === number);
     if (number !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
+    queue?.requestEmbedding(repository.owner, repository.name);
+    if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
     return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph, ranker, rerank, semantic });
   });
 }

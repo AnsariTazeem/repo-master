@@ -308,7 +308,7 @@ export interface Store extends CatalogSource, VisitorCollections {
   setIndexProgress(job: JobLease, done: number, total: number): boolean;
   /** Publishes the snapshots and finishes the job in one transaction; nothing is written when the attempt was superseded. */
   publishIndex(job: JobLease, snapshots: PublishInput[], outcome: 'indexed' | 'partial'): boolean;
-  /** Moves a waiting index job of the merge to the front of the queue; false when no job is waiting for it. */
+  /** Moves a waiting index job of the merge to the front of the queue; false when it was not waiting or already moved. */
   bumpIndex(owner: string, name: string, number: number): boolean;
   /** True when an index job is due or its lease expired, which keeps embedding jobs waiting. */
   indexDue(now: number): boolean;
@@ -761,20 +761,25 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         return true;
       }),
 
-    bumpIndex: (owner, name, number) =>
-      transaction(() => {
-        const row = db
+    bumpIndex: (owner, name, number) => {
+      const waiting = () =>
+        db
           .prepare(
             `SELECT j.id FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
-             WHERE r.owner = ? AND r.name = ? AND j.kind = 'index' AND j.merge_number = ? AND j.status = 'queued'
+             WHERE r.owner = ? AND r.name = ? AND j.kind = 'index' AND j.merge_number = ? AND j.status = 'queued' AND j.priority <= 0
              ORDER BY j.id LIMIT 1`,
           )
           .get(owner, name, number);
+      // Opening a merge asks again on every poll, so the common case must not take the write lock.
+      if (!waiting()) return false;
+      return transaction(() => {
+        const row = waiting();
         if (!row) return false;
         const top = Number(db.prepare("SELECT COALESCE(MAX(priority), 0) AS top FROM import_jobs WHERE kind = 'index'").get()?.top);
         db.prepare('UPDATE import_jobs SET priority = ? WHERE id = ?').run(top + 1, row.id as number);
         return true;
-      }),
+      });
+    },
 
     indexDue: (now) => indexDue(now),
 

@@ -15,7 +15,7 @@ const describe = (repository: RepositoryRecord) => ({
   ...(repository.status === 'browsable' && repository.mergeProgress ? { mergeProgress: repository.mergeProgress } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, queue }: RouteContext) {
   const summarize = (repository: RepositoryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -27,6 +27,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
       status: 'ok',
       github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
       sie: { creditsToday: sieUsage?.creditsToday() ?? 0 },
+      ...(queue ? queue.health() : {}),
     };
   });
 
