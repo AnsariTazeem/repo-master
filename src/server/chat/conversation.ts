@@ -234,6 +234,11 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
         if (signal?.aborted) return outcome('model', { citations: citations.list });
         return sent ? finishPartial(unavailableNotice) : fallback(unavailableNotice);
       }
+      if (last && !reply.text.trim()) {
+        // Tool calls without text on the final round leave nothing to show.
+        actions.push({ step: 'answer', outcome: 'model returned no answer' });
+        return sent ? finishPartial(unavailableNotice) : fallback(unavailableNotice);
+      }
       if (!reply.toolCalls.length || last) {
         actions.push({ step: 'answer', outcome: `model answered after ${round} tool rounds` });
         emit({ type: 'citations', citations: citations.list });

@@ -284,3 +284,12 @@ test('treats a damaged cache row as a miss and still completes the stream', asyn
   strictEqual(again.events.at(-1)!.type, 'done');
   ok(!again.events.some((event) => event.type === 'error'));
 });
+
+test('uses the evidence answer when the final round returns tool calls and no text', async (context) => {
+  const { ask } = setup(context);
+  model.script = Array(5).fill({ toolCalls: [{ name: 'list_merges', arguments: { query: 'rooms' } }] });
+  const { events, text } = await ask('What depends on loadRoom?');
+  strictEqual(events.find((event) => event.type === 'notice')!.text, 'The language model is unavailable; showing source evidence');
+  ok(text.includes('RoomView'));
+  strictEqual(events.at(-1)!.mode, 'evidence');
+});
