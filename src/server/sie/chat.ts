@@ -113,6 +113,10 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
   const filter = createThinkFilter();
   let text = '';
   let creditsCharged = 0;
+  // Tokens the stream has reported so far; kept outside the attempt so a cut stream is still counted.
+  let input = 0;
+  let output = 0;
+  let counted = false;
   const finish = <T extends ChatResult>(result: T): T => {
     options.usage?.record({ model, operation: 'chat', latencyMs: Date.now() - began, creditsCharged, ok: result.status === 'ok' });
     return result;
@@ -149,8 +153,6 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
       }
       creditsCharged = credits(undefined, response.headers);
       const calls = new Map<number, ChatToolCall>();
-      let input = 0;
-      let output = 0;
       const emit = (piece: string) => {
         const visible = filter.push(piece);
         if (!visible) return;
@@ -225,10 +227,13 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
       const toolCalls = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, call], at) => ({ ...call, id: call.id || `call_${at}` })).filter((call) => call.name);
       if (!input) input = Math.ceil(body.length / 4);
       if (!output) output = Math.ceil((text.length + toolCalls.reduce((sum, call) => sum + call.arguments.length, 0)) / 4);
+      counted = true;
       options.tokens?.add(input, output);
       if (!text.trim() && !toolCalls.length) return fail('The language model returned an empty reply');
       return finish({ status: 'ok', text, toolCalls, inputTokens: input, outputTokens: output });
     } catch (error) {
+      if (!counted && (input || output)) options.tokens?.add(input, output);
+      counted = true;
       const name = (error as { name?: string })?.name;
       if (request.signal?.aborted) return fail('The request was cancelled');
       return fail(name === 'TimeoutError' || name === 'AbortError' ? 'The language model timed out' : 'The language model request failed');

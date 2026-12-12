@@ -293,3 +293,13 @@ test('uses the evidence answer when the final round returns tool calls and no te
   ok(text.includes('RoomView'));
   strictEqual(events.at(-1)!.mode, 'evidence');
 });
+
+test('counts tokens already reported when the stream is cut', async (context) => {
+  const { ask, store } = setup(context);
+  model.mode = 'cut-after-usage';
+  model.script = [{ text: 'Partial answer that is long enough to be cut' }];
+  await ask('What depends on loadRoom?');
+  const used = store.sieBudget.today();
+  ok(used.input >= 1000);
+  ok(used.output >= 50);
+});

@@ -14,7 +14,7 @@ export interface FakeModel {
   extracts: { model: string; text: string }[];
   /** Replies for the next chat requests; the last one repeats when the list runs out. */
   script: ScriptedReply[];
-  mode: 'ok' | 'down' | 'limit-once' | 'cut';
+  mode: 'ok' | 'down' | 'limit-once' | 'cut' | 'cut-after-usage';
   /** Classification rows returned for an extract call; return undefined for a server error. */
   extract: (model: string, text: string) => object | undefined;
   close(): Promise<void>;
@@ -70,6 +70,7 @@ export async function startFakeModel(): Promise<FakeModel> {
     });
     if (state.mode === 'cut') return void response.destroy();
     send({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 50 } });
+    if (state.mode === 'cut-after-usage') return void setTimeout(() => response.destroy(), 20);
     response.write('data: [DONE]\n\n');
     response.end();
   });
