@@ -63,9 +63,10 @@ export interface GithubClient {
   repository(owner: string, name: string): Promise<GithubRepository>;
   branchExists(owner: string, name: string, branch: string): Promise<boolean>;
   mergedPulls(owner: string, name: string, branch: string, limit: number, window?: MergedPullWindow): Promise<MergedPull[]>;
-  pull(owner: string, name: string, number: number): Promise<PullDetail>;
-  commit(owner: string, name: string, revision: string): Promise<CommitInfo>;
-  pullCommits(owner: string, name: string, number: number): Promise<CommitInfo[]>;
+  /** The calls below stop when the optional signal aborts. */
+  pull(owner: string, name: string, number: number, signal?: AbortSignal): Promise<PullDetail>;
+  commit(owner: string, name: string, revision: string, signal?: AbortSignal): Promise<CommitInfo>;
+  pullCommits(owner: string, name: string, number: number, signal?: AbortSignal): Promise<CommitInfo[]>;
   /** Whether a token is configured and what the last responses reported about the rate limit. */
   status?(): { authenticated: boolean } & RateBudgetStatus;
 }
@@ -113,7 +114,7 @@ export function createGithubClient({
   timeoutMs = 15_000,
   budget = createRateBudget(),
 }: GithubClientOptions = {}): GithubClient {
-  async function get(path: string): Promise<unknown> {
+  async function get(path: string, signal?: AbortSignal): Promise<unknown> {
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
@@ -124,7 +125,7 @@ export function createGithubClient({
     if (waitUntil !== undefined) throw new GithubError('The GitHub API rate limit was reached.', 429, true, waitUntil);
     let response: Response;
     try {
-      response = await fetchImpl(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
+      response = await fetchImpl(`${baseUrl}${path}`, { headers, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
     } catch {
       throw new GithubError('GitHub could not be reached.', 503, true);
     } finally {
@@ -209,8 +210,8 @@ export function createGithubClient({
       return found.sort((a, b) => b.mergedAt.localeCompare(a.mergedAt) || b.number - a.number).slice(0, limit);
     },
 
-    async pull(owner, name, number) {
-      const body = object(await get(`${repo(owner, name)}/pulls/${number}`));
+    async pull(owner, name, number, signal) {
+      const body = object(await get(`${repo(owner, name)}/pulls/${number}`, signal));
       if (typeof body.merged_at !== 'string') throw bad();
       return {
         number,
@@ -223,12 +224,12 @@ export function createGithubClient({
       };
     },
 
-    async commit(owner, name, revision) {
-      return toCommit(await get(`${repo(owner, name)}/commits/${commitId(revision)}`));
+    async commit(owner, name, revision, signal) {
+      return toCommit(await get(`${repo(owner, name)}/commits/${commitId(revision)}`, signal));
     },
 
-    async pullCommits(owner, name, number) {
-      const body = await get(`${repo(owner, name)}/pulls/${number}/commits?per_page=100`);
+    async pullCommits(owner, name, number, signal) {
+      const body = await get(`${repo(owner, name)}/pulls/${number}/commits?per_page=100`, signal);
       if (!Array.isArray(body)) throw bad();
       return body.map(toCommit);
     },
