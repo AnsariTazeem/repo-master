@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   readSource,
   type ImpactDependent,
@@ -11,10 +12,12 @@ import { isSelectKey } from '../file-graph.ts';
 import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, sourceWindow, spanLabel, type ImpactSelection } from '../impact-graph.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { plural } from '../format.ts';
+import { callPath, callPathTitle, groupDependents } from '../dock-view.ts';
+import type { MapFilters } from '../map-scene.ts';
 import { assessRisk, groupByDistance } from '../impact-groups.ts';
 import { coverageBullets } from '../state-view.ts';
 import { IndexingNotice } from './indexing.tsx';
-import { Notice, Skeleton } from './states.tsx';
+import { Notice, RetryNotice, Skeleton } from './states.tsx';
 
 export interface ImpactPathSelection {
   finding: ImpactFinding;
@@ -145,6 +148,65 @@ function EdgeSource({ repository, step }: { repository: RepositorySummary; step:
   );
 }
 
+/** The path from a dependent down to the changed code as connected boxes, with the source line of the chosen relation. */
+function CallPathView({
+  repository,
+  selection,
+  onSelectStep,
+}: {
+  repository: RepositorySummary;
+  selection: ImpactPathSelection;
+  onSelectStep: (index: number) => void;
+}) {
+  const { dependent, step } = selection;
+  const path = callPath(dependent!, selection.finding.dependency);
+  const [onDependency, setOnDependency] = useState(false);
+  const dependencyStep = selection.finding.dependency;
+  const chosen = onDependency && dependencyStep ? dependencyStep : (step ?? path.steps[0]);
+  const range = chosen ? sourceWindow(chosen.span) : undefined;
+  const source = useLoad(
+    chosen && range ? (signal) => readSource(repository, chosen.revision, chosen.path, { start: chosen.span.startLine, end: chosen.span.startLine }, signal) : undefined,
+    `call-source:${repository.id}:${chosen?.revision}:${chosen?.path}:${chosen?.span.startLine}`,
+  );
+  const line = source?.state === 'ready' ? source.value.lines.find((item) => item.number === chosen!.span.startLine)?.text.trim() : undefined;
+  return (
+    <section className="call-path" aria-label="Call path">
+      <div className="call-path-head">
+        <h3>{callPathTitle(path)}</h3>
+        <span className="impact-note">Caller → callee</span>
+      </div>
+      <ol className="call-boxes">
+        {path.boxes.map((box, index) => (
+          <li key={`${box.id}:${index}`} className="call-box-item">
+            <div className={`call-box call-box-${box.role === 'Caller' ? 'caller' : box.role === 'Changed function' ? 'changed' : 'via'}`} title={box.path}>
+              <span>{box.role}</span>
+              <strong>{box.name}</strong>
+            </div>
+            {index < path.arrows.length && (
+              <button type="button" className="call-arrow" aria-pressed={chosen === path.steps[index]} onClick={() => {
+                  const isDependency = Boolean(dependencyStep) && index === path.steps.length - 1;
+                  setOnDependency(isDependency);
+                  if (!isDependency) onSelectStep(index);
+                }}>
+                <span>{path.arrows[index]}</span>
+                <svg viewBox="0 0 48 8" aria-hidden="true">
+                  <path d="M0 4H46M41 1l5 3-5 3" />
+                </svg>
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      {chosen && (
+        <p className="call-source">
+          <span>Source</span> <code>{spanLabel(chosen)}</code>{' '}
+          {line ? <code className="call-line">{line}</code> : source?.state === 'error' ? <span className="impact-note">Source unavailable</span> : null}
+        </p>
+      )}
+    </section>
+  );
+}
+
 const riskLabels = { low: 'Low', medium: 'Medium', high: 'High' } as const;
 
 const effectNote = (hops: number) => `Possible effect · ${plural(hops, 'hop')}`;
@@ -156,8 +218,10 @@ export function ImpactPanel({
   resolved,
   onSelect,
   onExpand,
+  filters,
   onFocus,
 }: {
+  filters: MapFilters;
   repository: RepositorySummary;
   impact?: Loadable<ImpactResult | IndexingState>;
   selection?: ImpactSelection;
@@ -171,10 +235,9 @@ export function ImpactPanel({
   if (impact.state === 'loading') return <Skeleton label="Reading the impact…" rows={4} />;
   if (impact.state === 'error') {
     return (
-      <div className="unavailable" role="status">
-        <strong>Impact unavailable</strong>
-        <p>The impact service could not be reached.</p>
-      </div>
+      <RetryNotice title="Impact unavailable" onRetry={impact.retry}>
+        The impact service could not be reached.
+      </RetryNotice>
     );
   }
   const report = impact.value;
@@ -189,8 +252,19 @@ export function ImpactPanel({
   }
 
   const selectedFinding = resolved?.finding;
-  const groups = groupByDistance(report.findings);
+  // The map filters also narrow the dock: a dependent is listed only when its kind and every relation on its path are shown.
+  const allowed = new Set(groupDependents(report.findings, filters).flatMap((group) => group.items.map(({ finding, dependent }) => `${finding.changed.id}:${dependent.node.id}`)));
+  const groups = groupByDistance(report.findings)
+    .map((group) => ({ ...group, items: group.items.filter((item) => !item.dependent || allowed.has(`${item.endpoint}:${item.dependent}`)) }))
+    .filter((group) => group.items.length > 0);
   const risk = assessRisk(report);
+  const firstFinding = report.findings.find((finding) => finding.dependents.length > 0);
+  const shownPath: ImpactPathSelection | undefined =
+    resolved?.dependent && resolved.finding
+      ? resolved
+      : firstFinding && !selection?.endpoint
+        ? { finding: firstFinding, dependent: firstFinding.dependents[0], step: firstFinding.dependents[0].path[0] }
+        : undefined;
   return (
     <div className="impact">
       {report.coverage.limits.length > 0 && (
@@ -202,6 +276,7 @@ export function ImpactPanel({
         {plural(report.summary.endpoints, 'direct change')}, {plural(report.summary.dependents, 'possible effect')}. A source relationship
         shows what depends on a change. It does not show a runtime result.
       </p>
+      {shownPath && <CallPathView key={`${shownPath.finding.id}:${shownPath.dependent?.node.id}`} repository={repository} selection={shownPath} onSelectStep={(index) => onSelect({ endpoint: shownPath.finding.changed.id, dependent: shownPath.dependent?.node.id, edge: index })} />}
       <div className="impact-layout">
         <div className="impact-findings" aria-label="Impact findings">
           <section className={`impact-risk risk-${risk.level}`} aria-label="Risk level">

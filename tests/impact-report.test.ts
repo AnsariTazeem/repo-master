@@ -73,6 +73,14 @@ test('reports changed symbols, dependents with hop counts and evidenced paths', 
   ok(report.coverage.limits.some((limit) => limit.kind === 'unindexed-language' && limit.language === 'Markdown'));
 });
 
+test('a changed function names the first call it makes as its dependency', async (context) => {
+  const merge = createMerge(context, files, { ...files, 'ui/Card.tsx': files['ui/Card.tsx'].replace('return helper();', 'return helper() + 1;') });
+  const report = await merge.impact();
+  const card = report.findings.find((finding) => finding.changed.id === 'symbol:ui/Card.tsx#Card')!;
+  strictEqual(`${card.dependency?.from.name}-${card.dependency?.kind}->${card.dependency?.to.name}`, 'Card-calls->helper');
+  strictEqual(report.findings.find((finding) => finding.changed.scope === 'file' && finding.changed.path === 'ui/Card.tsx')?.dependency, undefined);
+});
+
 test('expands one finding to five hops and rejects invalid depths', async (context) => {
   const merge = createMerge(context, files, { ...files, 'lib/util.ts': util.replace('return 1;', 'return 11;') });
   const helper = 'symbol:lib/util.ts#helper';

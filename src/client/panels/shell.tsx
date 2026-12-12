@@ -167,15 +167,10 @@ export function DockClose({ onClose }: { onClose: () => void }) {
 export function DockToggle({ open, controls, onToggle }: { open: boolean; controls: string; onToggle: () => void }) {
   const Icon = open ? ChevronDown : ChevronUp;
   return (
-    <button
-      type="button"
-      className="dock-toggle icon-button"
-      aria-expanded={open}
-      aria-controls={controls}
-      aria-label={open ? 'Collapse report' : 'Expand report'}
-      onClick={onToggle}
-    >
-      <Icon size={16} aria-hidden="true" />
+    <button type="button" className="dock-toggle" aria-expanded={open} aria-controls={controls} onClick={onToggle}>
+      <Icon size={14} aria-hidden="true" />
+      {open ? 'Collapse' : 'Expand'}
+      <span className="sr-only"> report</span>
     </button>
   );
 }
@@ -243,38 +238,24 @@ export function WorkspaceHeader({
   );
 }
 
-/** Strip above the map naming the repository and the selected PR. */
+/** Strip above the map shown only while the report is closed, to bring it back. */
 export function MapBar({
-  repository,
   merge,
   reportClosed,
   onShowReport,
 }: {
-  repository?: RepositorySummary;
   merge?: MergeRecord;
   reportClosed: boolean;
   onShowReport: () => void;
 }) {
+  if (!merge || !reportClosed) return null;
   return (
     <div className="map-bar">
-      {repository ? (
-        <>
-          <span className="map-bar-repo">{repository.id}</span>
-          {merge && (
-            <>
-              <span className="map-bar-pr">#{merge.number}</span>
-              {merge.title && <span className="map-bar-title">{merge.title}</span>}
-              {reportClosed && (
-                <button type="button" className="show-report" onClick={onShowReport}>
-                  Show report
-                </button>
-              )}
-            </>
-          )}
-        </>
-      ) : (
-        <span className="map-bar-repo">No repository</span>
-      )}
+      <span className="map-bar-pr">#{merge.number}</span>
+      {merge.title && <span className="map-bar-title">{merge.title}</span>}
+      <button type="button" className="show-report" onClick={onShowReport}>
+        Show report
+      </button>
     </div>
   );
 }

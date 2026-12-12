@@ -8,17 +8,21 @@ import { IndexingNotice } from './indexing.tsx';
 import { initiallyOpenGroups, overviewBudget, overviewStats, overviewSummary, visibleItems } from '../overview-view.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
-import { Skeleton } from './states.tsx';
+import { RetryNotice, Skeleton } from './states.tsx';
+import { overviewFacts } from '../dock-view.ts';
 
 function OverviewGroups({
   report,
-  fallbackTitle,
   onOpenDiff,
+  onOpenImpact,
+  downstream,
   onSelectPath,
 }: {
   report: OverviewReport;
-  fallbackTitle?: string;
   onOpenDiff: () => void;
+  onOpenImpact: () => void;
+  /** Downstream effects found by the impact analysis, once known. */
+  downstream?: number;
   onSelectPath: (path: string) => void;
 }) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -28,14 +32,6 @@ function OverviewGroups({
 
   return (
     <div className="overview">
-      <header className="overview-head">
-        <h3 className="overview-title">
-          <span className="overview-number">#{report.merge}</span> {report.title ?? fallbackTitle ?? 'Pull request'}
-        </h3>
-        <p className="overview-labels">
-          <code>{report.baseLabel}</code> → <code>{report.mergeLabel}</code>
-        </p>
-      </header>
       <p className="overview-summary">{overviewSummary(report)}</p>
       <dl className="overview-stats" aria-label="Pull request statistics">
         {overviewStats(report).map((stat) => (
@@ -53,7 +49,28 @@ function OverviewGroups({
           </div>
         ))}
       </dl>
+      {report.groups.length > 0 && (
+        <ul className="fact-cards" aria-label="What changed">
+          {overviewFacts(report.groups).map((fact) => (
+            <li key={fact.title} className="fact-card">
+              <strong>{fact.title}</strong>
+              <span>{fact.line}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="overview-counts">
+        <button type="button" className="count-link count-diff" onClick={onOpenDiff}>
+          {plural(report.changedFiles, 'changed file')}
+        </button>
+        {downstream !== undefined && (
+          <button type="button" className="count-link count-impact" onClick={onOpenImpact}>
+            {plural(downstream, 'downstream effect')}
+          </button>
+        )}
+      </p>
       {report.groups.length === 0 && <p>The pinned revisions have identical trees.</p>}
+      {report.groups.length > 0 && <h3 className="overview-heading">Changed files by group</h3>}
       {report.groups.map((group) => {
         const open = toggled[group.id] ?? initiallyOpen.has(group.id);
         const files = visibleItems(group.files, overviewBudget.groupFiles, expanded[group.id] === true);
@@ -116,24 +133,24 @@ function OverviewGroups({
 
 export function OverviewPanel({
   overview,
-  title,
   onOpenDiff,
+  onOpenImpact,
+  downstream,
   onSelectPath,
 }: {
-  /** Title the merge list already shows, used until the report carries one. */
-  title?: string;
   overview?: Loadable<OverviewResult | IndexingState>;
   onOpenDiff: () => void;
+  onOpenImpact: () => void;
+  downstream?: number;
   onSelectPath: (path: string) => void;
 }) {
   if (!overview) return <p>Select a merged PR to see what landed.</p>;
   if (overview.state === 'loading') return <Skeleton label="Reading the overview…" rows={4} />;
   if (overview.state === 'error') {
     return (
-      <div className="unavailable" role="status">
-        <strong>Overview unavailable</strong>
-        <p>The overview service could not be reached.</p>
-      </div>
+      <RetryNotice title="Overview unavailable" onRetry={overview.retry}>
+        The overview service could not be reached.
+      </RetryNotice>
     );
   }
   if (overview.value.state === 'indexing') return <IndexingNotice title="Indexing this merge" state={overview.value} />;
@@ -146,5 +163,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} onOpenDiff={onOpenDiff} onOpenImpact={onOpenImpact} downstream={downstream} onSelectPath={onSelectPath} />;
 }
