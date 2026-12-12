@@ -6,6 +6,7 @@ import type { RankOptions } from '../retrieval/index.ts';
 import type { createChatLogs } from '../chat/index.ts';
 import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
+import type { WorkspaceBudget } from '../packages/index.ts';
 import type { FastifyRequest } from 'fastify';
 import type { createRateLimiter } from './rate-limit.ts';
 
@@ -13,6 +14,10 @@ import type { createRateLimiter } from './rate-limit.ts';
 export interface RouteContext {
   source: CatalogSource;
   gitRoot?: string;
+  /** Most nodes the package map returns. */
+  mapNodeCap?: number;
+  /** Limits for reading one revision's package structure. */
+  workspaceBudget?: WorkspaceBudget;
   imports?: ImportService;
   github?: Pick<GithubClient, 'status'>;
   graph?: GraphStore;

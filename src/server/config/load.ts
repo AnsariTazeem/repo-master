@@ -16,6 +16,9 @@ export const defaultChatPerDay = 200;
 export const defaultOverviewPerDay = 40;
 export const defaultSieUrl = 'https://api.superlinked.com';
 
+export const defaultQueue = { concurrency: 2, importsPerVisitor: 1, indexJobsPerVisitor: 1, repositoryMs: 15 * 60_000, mergeMs: 2 * 60_000 };
+export const defaultTree = { maxFiles: 1_000_000, timeMs: 60_000, mapNodes: 200 };
+
 export class ConfigError extends Error {}
 
 /** Reads a limit from an environment value; blank or invalid values mean unset. */
@@ -73,6 +76,10 @@ export interface Config {
   imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number };
   limits: { importPerHour: number; chatPerMinute: number; chatPerDay: number; overviewPerDay: number; trustProxy?: string };
   sie: { apiKey?: string; model: string; embedModel: string; baseUrl: string };
+  /** Job queue: imports run at once, per-visitor running limits, and time limits per repository import and per merge. */
+  queue: { concurrency: number; importsPerVisitor: number; indexJobsPerVisitor: number; repositoryMs: number; mergeMs: number };
+  /** Reading one revision's tree: most files, longest listing time, and most nodes in the package map. */
+  tree: { maxFiles: number; timeMs: number; mapNodes: number };
   /** Semantic index: most embedded chunks kept per repository and texts sent per embedding call. */
   embeddings: { chunkCap: number; batchSize: number };
 }
@@ -112,6 +119,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       model: env.SIE_RERANK_MODEL?.trim() ?? defaultSieModel,
       embedModel: env.SIE_EMBED_MODEL?.trim() || defaultSieEmbedModel,
       baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
+    },
+    queue: {
+      concurrency: Math.min(positiveInteger(env.REPO_MASTER_IMPORT_CONCURRENCY, defaultQueue.concurrency), maxWorkerCount),
+      importsPerVisitor: positiveInteger(env.REPO_MASTER_VISITOR_IMPORTS, defaultQueue.importsPerVisitor),
+      indexJobsPerVisitor: positiveInteger(env.REPO_MASTER_VISITOR_INDEX_JOBS, defaultQueue.indexJobsPerVisitor),
+      repositoryMs: positiveInteger(env.REPO_MASTER_IMPORT_TIME_MS, defaultQueue.repositoryMs),
+      mergeMs: positiveInteger(env.REPO_MASTER_MERGE_TIME_MS, defaultQueue.mergeMs),
+    },
+    tree: {
+      maxFiles: positiveInteger(env.REPO_MASTER_TREE_FILES, defaultTree.maxFiles),
+      timeMs: positiveInteger(env.REPO_MASTER_TREE_TIME_MS, defaultTree.timeMs),
+      mapNodes: Math.max(2, positiveInteger(env.REPO_MASTER_MAP_NODES, defaultTree.mapNodes)),
     },
     embeddings: {
       chunkCap: positiveInteger(env.REPO_MASTER_EMBED_CHUNK_CAP, defaultChunkCap),

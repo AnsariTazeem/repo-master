@@ -41,7 +41,7 @@ export function filterExplorerRows(rows: readonly ExplorerRow[], query: string):
   );
 }
 
-/** Matches a PR number (`40991` or `#40991`) or the start of a pinned revision. */
+/** Matches a PR number (`123` or `#123`) or the start of a pinned revision. */
 export function filterMerges<T extends { number: number; before: string; landed: string }>(
   merges: readonly T[],
   query: string,

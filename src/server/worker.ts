@@ -19,7 +19,7 @@ const semantic = createSemanticService({
   settings: embedSettings(config, usage),
   chunkCap: config.embeddings.chunkCap,
 });
-const worker = createIndexWorker({ store, gitRoot: config.gitRoot, concurrency: Math.max(1, config.workers), embed: semantic.embed });
+const worker = createIndexWorker({ store, gitRoot: config.gitRoot, concurrency: Math.max(1, config.workers), perVisitor: config.queue.indexJobsPerVisitor, embed: semantic.embed });
 
 // A timer that is not unref'd keeps the process alive between polls.
 const keepAlive = setInterval(() => undefined, 60_000);

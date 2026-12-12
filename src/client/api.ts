@@ -6,6 +6,7 @@ import { headRevision } from './explorer-source.ts';
 import { failureMessage, RequestFailure } from './limits.ts';
 import { isIndexingState, type IndexingState } from './indexing.ts';
 import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
+import type { PackageMap } from '../server/packages/map.ts';
 import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/analysis/overview/report.ts';
 
 export type { ImpactReport, ImpactResult, ImpactFinding, ImpactDependent, ImpactStep, ImpactNodeRef, CoverageLimit };
@@ -25,6 +26,8 @@ export interface RepositorySummary {
   defaultBranch: string;
   status: 'queued' | 'importing' | 'ready' | 'partial' | 'failed';
   failureReason?: string;
+  /** Place in the import queue while the import waits, starting at 1. */
+  queuePosition?: number;
 }
 
 async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -161,3 +164,22 @@ export async function askQuestion(
   }
   return body as ChatReply;
 }
+
+export const readPackageMap = (repository: RepositorySummary, revision: string, merge: number | undefined, signal: AbortSignal) =>
+  getJson<PackageMap & { repository: string }>(`${repositoryPath(repository)}/map?revision=${revision}${merge === undefined ? '' : `&merge=${merge}`}`, signal);
+
+export interface PackageFiles {
+  package: string;
+  files: string[];
+  offset: number;
+  nextOffset: number | null;
+}
+
+export const readPackageFiles = (repository: RepositorySummary, revision: string, packagePath: string, offset: number, signal: AbortSignal) =>
+  getJson<PackageFiles>(`${repositoryPath(repository)}/map/files?revision=${revision}&package=${encodeURIComponent(packagePath)}&offset=${offset}`, signal);
+
+export const readTreePage = (repository: RepositorySummary, revision: string, path: string, offset: number, signal: AbortSignal) =>
+  getJson<TreeLevel & { repository: string }>(
+    `${repositoryPath(repository)}/tree?revision=${revision}${path ? `&path=${encodeURIComponent(path)}` : ''}${offset ? `&offset=${offset}` : ''}`,
+    signal,
+  );

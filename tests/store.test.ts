@@ -94,8 +94,11 @@ test('removes legacy seeded collections while preserving explicitly imported rep
   const { jobId } = original.enqueueImport(imported, 0);
   original.add('visitor', imported.owner, imported.name);
   original.close();
+  // Return the database to the schema it had before the cleanup migration ran.
+  const cleanup = migrations.findIndex((migration) => migration.includes('DELETE FROM repositories WHERE id IN'));
   const previous = new DatabaseSync(path);
-  previous.exec(`PRAGMA user_version = ${migrations.length - 1}`);
+  previous.exec('ALTER TABLE import_jobs DROP COLUMN visitor_id; ALTER TABLE import_jobs DROP COLUMN claimed_at;');
+  previous.exec(`PRAGMA user_version = ${cleanup}`);
   previous.close();
 
   const upgraded = openStore(path);

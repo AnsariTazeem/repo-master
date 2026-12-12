@@ -758,6 +758,38 @@ textarea:hover {
 }
 
 /* Explorer */
+.explorer-viewport {
+  position: relative;
+  height: min(65vh, 40rem);
+  margin-top: 0.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  contain: strict;
+}
+
+.explorer-viewport .explorer-tree {
+  position: relative;
+  margin: 0;
+}
+
+.explorer-row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  font-size: 0.8125rem;
+}
+
+.explorer-more {
+  padding: 0.125rem 0.375rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  text-decoration: underline;
+}
+
 .explorer-tree,
 .explorer-children {
   list-style: none;
@@ -1640,6 +1672,89 @@ button.tree-block:hover {
 .tree-omitted {
   color: var(--muted-foreground);
   font-size: 0.75rem;
+}
+
+/* Package map */
+.package-map {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.package-map-summary {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.package-block.is-changed {
+  border-color: var(--changed-text);
+  box-shadow: inset 3px 0 0 var(--changed-text);
+}
+
+.package-block.is-dependent {
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.package-block.is-aggregate {
+  color: var(--muted-foreground);
+}
+
+.package-detail {
+  display: grid;
+  gap: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.package-detail h3 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+.package-detail p {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.package-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.25rem;
+  max-height: 18rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.package-files button,
+.package-files span {
+  display: block;
+  width: 100%;
+  padding: 0.125rem 0.375rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--radius) - 4px);
+}
+
+.package-files button {
+  box-shadow: inset 2px 0 0 var(--changed-text);
+}
+
+.package-files button:hover {
+  background: var(--muted);
 }
 
 /* Chat */
