@@ -6,6 +6,7 @@ import { applyEvent, historyFor, loadThread, saveThread, threadKey, type ThreadM
 import { backoffDelay } from '../indexing.ts';
 import { IndexingNotice } from './indexing.tsx';
 import { Markdown } from './markdown.tsx';
+import { workspaceStore } from '../store.ts';
 import { canSend } from '../state-view.ts';
 
 const storage = (): Storage | undefined => {
@@ -21,6 +22,7 @@ const newId = () => `m${Date.now().toString(36)}${(counter += 1)}`;
 
 /** Marks the nodes of a cited file on the map while the pointer or focus is on its chip. */
 function highlightPath(path: string | undefined) {
+  workspaceStore().getState().setCitedPath(path);
   document.querySelectorAll('.is-cited').forEach((element) => element.classList.remove('is-cited'));
   if (!path) return;
   document.querySelectorAll<HTMLElement>('[data-path]').forEach((element) => {

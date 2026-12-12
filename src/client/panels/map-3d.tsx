@@ -106,6 +106,7 @@ export function Map3dView({
   const [picked, setPicked] = useState<{ path?: string; base?: string }>();
   const supported = webglAvailable() && !failed;
   const mapFocus = useWorkspace((state) => state.mapFocus);
+  const citedPath = useWorkspace((state) => state.citedPath);
   // A file chosen from the Impact report is focused on the map without opening its Diff.
   useEffect(() => {
     if (mapFocus) setPicked({ path: mapFocus.path, base: selectedPath });
@@ -198,6 +199,7 @@ export function Map3dView({
               highlighted={highlighted}
               frameKey={highlightKey(merge?.number, highlighted)}
               selectedId={selected?.id}
+              citedId={citedPath ? fileId(citedPath) : undefined}
               lines={lines}
               showLabels={showLabels}
               showEdges={showEdges}
