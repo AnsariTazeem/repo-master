@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { chromium, type Page } from 'playwright-core';
+import { chromium, type Page, type Route } from 'playwright-core';
 import { horizontalScroll, lowContrastText, overlappingControls } from './support/page-checks.ts';
 import { buildClient, startWorkflowApp, type WorkflowApp } from './support/workflow-app.ts';
 
@@ -255,6 +255,33 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await navigation.getByRole('tab', { name: 'Explorer' }).click();
     await navigation.getByRole('button', { name: 'Back to repository' }).click();
     await page.locator('.map-card[data-highlight="false"]').waitFor();
+    // Extra changed files give the diff tree a long folder, a binary file and a patch with several hunks.
+    const extraFolder = 'packages/sample-assets';
+    const extraFiles = [...Array.from({ length: 7 }, (_, index) => `${extraFolder}/part-${index + 1}.ts`), `${extraFolder}/logo.png`];
+    await page.route('**/merges/*/inventory', async (route: Route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      if (body.state !== 'available') return route.fulfill({ response });
+      const files = [...body.files, ...extraFiles.map((path) => ({ status: 'A', path }))];
+      return route.fulfill({ response, json: { ...body, files } });
+    });
+    await page.route('**/merges/*/files?*', async (route: Route) => {
+      const path = new URL(route.request().url()).searchParams.get('path') ?? '';
+      if (path.endsWith('/logo.png')) return route.fulfill({ json: { state: 'binary', status: 'A', reason: 'Binary files have no text patch.' } });
+      if (!path.startsWith(`${extraFolder}/`)) return route.fallback();
+      const hunk = (start: number) => ({
+        oldStart: start,
+        oldLines: 1,
+        newStart: start,
+        newLines: 2,
+        section: '',
+        lines: [
+          { kind: 'context', oldLine: start, newLine: start, text: `const kept${start} = ${start};` },
+          { kind: 'add', oldLine: null, newLine: start + 1, text: `const added${start} = ${start};` },
+        ],
+      });
+      return route.fulfill({ json: { state: 'available', status: 'A', hunks: [hunk(1), hunk(20), hunk(40)] } });
+    });
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
     await page.getByRole('button', { name: /#40991/ }).click();
     await page.locator('.map-card[data-highlight="true"]').waitFor();
@@ -307,6 +334,32 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     }
     await check('diff hunks');
 
+    // A folder with many files hides the rest behind "Show n more"; a binary file has no patch.
+    await dock.getByLabel('Search changed files').fill(extraFolder);
+    const folder = dock.getByRole('region', { name: extraFolder });
+    await folder.getByRole('button', { name: 'Show 3 more' }).click();
+    await folder.getByRole('button', { name: /^Show \d+ more$/ }).waitFor({ state: 'detached' });
+    strictEqual(await folder.locator('li').count(), extraFiles.length, 'every file of the folder is listed');
+    await folder.locator('li[data-path$="/logo.png"]').getByText('Patch unavailable').waitFor();
+    await folder.getByRole('button', { name: /logo\.png/ }).click();
+    await dock.locator('.unavailable').getByText('Patch is binary').waitFor();
+    await check('binary patch unavailable');
+
+    // A patch with several hunks steps forward and back.
+    await folder.getByRole('button', { name: /part-1\.ts/ }).click();
+    await steps.getByText('Hunk 1 of 3').waitFor();
+    await steps.getByRole('button', { name: 'Next hunk' }).click();
+    await steps.getByText('Hunk 2 of 3').waitFor();
+    strictEqual(await page.locator('.hunk[aria-current="true"]').getAttribute('data-hunk'), '1');
+    await steps.getByRole('button', { name: 'Next hunk' }).click();
+    await steps.getByText('Hunk 3 of 3').waitFor();
+    ok(await steps.getByRole('button', { name: 'Next hunk' }).isDisabled(), 'the last hunk cannot step forward');
+    await steps.getByRole('button', { name: 'Previous hunk' }).click();
+    await steps.getByText('Hunk 2 of 3').waitFor();
+    await check('multi-hunk patch');
+    await dock.getByLabel('Search changed files').fill('');
+    await dock.getByRole('button', { name: /useOpenRoom\.ts/ }).click();
+
     const separator = page.getByRole('separator', { name: 'Resize report' });
     const before = Number(await separator.getAttribute('aria-valuenow'));
     await separator.focus();
@@ -335,6 +388,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     const answer = page.locator('.chat-answer').nth(1);
     await answer.waitFor();
     const citations = answer.locator('.citation');
+    await citations.first().waitFor();
     ok((await citations.count()) > 0, 'the answer cites source lines');
     ok((await answer.innerText()).includes('useOpenRoom'));
     await check('code question answered');
