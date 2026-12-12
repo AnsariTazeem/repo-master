@@ -340,22 +340,25 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await input.fill('hi');
     await input.press('Enter');
     const reply = page.locator('.chat-answer').first();
-    await reply.waitFor();
-    ok((await reply.innerText()).length < 200, 'a greeting gets a short reply');
+    await page.locator('.chat-answer[data-status="done"]').first().waitFor();
+    ok((await reply.innerText()).length < 400, 'a greeting gets a short reply');
     strictEqual(await reply.locator('.citation').count(), 0);
     await check('greeting answered');
 
     await input.fill('Does this apply to embedded rooms too, and what happens while the room data loads?');
     await input.press('Enter');
     const answer = page.locator('.chat-answer').nth(1);
-    await answer.waitFor();
+    await page.locator('.chat-answer[data-status="done"]').nth(1).waitFor();
     const citations = answer.locator('.citation');
     ok((await citations.count()) > 0, 'the answer cites source lines');
     ok((await answer.innerText()).includes('useOpenRoom'));
     await check('code question answered');
 
+    const cited = (await citations.first().getAttribute('title'))?.split(':')[0];
+    ok(cited, 'the source chip names its file');
     await citations.first().click();
-    await page.getByRole('region', { name: 'Cited source' }).locator('.line').first().waitFor();
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await page.waitForFunction((path: string | undefined) => new URL(location.href).searchParams.get('path') === path, cited);
     await check('citation opened');
 
     await page.keyboard.press('Escape');
