@@ -6,6 +6,9 @@ const exec = promisify(execFile);
 
 export const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
+/** Time a Git process gets to exit after it is asked to stop, in milliseconds. */
+export const killGraceMs = 2_000;
+
 /** Default time limit for one Git command, in milliseconds. */
 export const defaultGitTimeout = 15_000;
 
@@ -30,6 +33,8 @@ export interface GitOptions {
   network?: { remote?: string };
   /** Text written to the command's standard input. */
   input?: string;
+  /** Stops the command when aborted: the process is terminated, then killed after a short grace period. */
+  signal?: AbortSignal;
 }
 
 /** Decodes Git output as strict UTF-8 text. */
@@ -53,14 +58,31 @@ function invocation(repository: string, args: string[], network: GitOptions['net
 export async function runGit(
   repository: string,
   args: string[],
-  { maxBuffer = 8 * 1024 * 1024, timeout = defaultGitTimeout, network, input }: GitOptions = {},
+  { maxBuffer = 8 * 1024 * 1024, timeout = defaultGitTimeout, network, input, signal }: GitOptions = {},
 ): Promise<Buffer> {
+  signal?.throwIfAborted();
   const call = invocation(repository, args, network);
   const running = exec('git', call.args, { encoding: 'buffer', env: call.env, maxBuffer, timeout });
-  running.child.stdin?.on('error', () => {});
-  running.child.stdin?.end(input ?? '');
-  const { stdout } = await running;
-  return stdout;
+  const { child } = running;
+  child.stdin?.on('error', () => {});
+  child.stdin?.end(input ?? '');
+  let grace: NodeJS.Timeout | undefined;
+  const stop = () => {
+    child.kill('SIGTERM');
+    grace = setTimeout(() => child.kill('SIGKILL'), killGraceMs);
+  };
+  signal?.addEventListener('abort', stop, { once: true });
+  try {
+    const { stdout } = await running;
+    return stdout;
+  } catch (error) {
+    // The promise settles after the process has exited.
+    if (signal?.aborted) signal.throwIfAborted();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    clearTimeout(grace);
+  }
 }
 
 /** Synchronous variant of `runGit` for command-line scripts. */

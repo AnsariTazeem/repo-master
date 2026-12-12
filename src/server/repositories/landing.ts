@@ -31,6 +31,8 @@ export interface LandingContext {
   pin?: (request: PinRequest) => Promise<void>;
   /** Runs a fetch into the repository so it does not overlap other fetches into the same repository. */
   exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** Stops the GitHub calls and Git commands of this landing when aborted. */
+  signal?: AbortSignal;
 }
 
 /** The two commits of one pull request that must be stored locally, and how much history to fetch. */
@@ -119,17 +121,17 @@ const sameSubjects = (a: string[], b: string[]) => a.length === b.length && a.ev
  * rebased sequence against the parent of its first commit. Otherwise the submitted patch is used and labelled.
  */
 export async function resolveLanding(context: LandingContext, listed: ListedPull | PullDetail): Promise<ResolvedLanding> {
-  const { github, owner, name } = context;
+  const { github, owner, name, signal } = context;
   const listedMerge = 'mergeCommitSha' in listed ? listed.mergeCommitSha : undefined;
   let detail: PullDetail | undefined = 'url' in listed ? listed : undefined;
-  const load = async () => (detail ??= await github.pull(owner, name, listed.number));
+  const load = async () => (detail ??= await github.pull(owner, name, listed.number, signal));
   const pull = { number: listed.number };
 
   const landed = listedMerge ?? ('mergeCommit' in listed ? listed.mergeCommit : undefined) ?? (await load()).mergeCommit;
   const proven = (before: string, basis: MergeBasis): ResolvedLanding => ({ before, landed: landed!, basis, status: 'ready' });
 
   if (landed) {
-    const commit = await github.commit(owner, name, landed);
+    const commit = await github.commit(owner, name, landed, signal);
     if (commit.parents.length === 2) {
       await pinOne(context, pull, commit.parents[0], landed, 1);
       return proven(commit.parents[0], 'merge-commit');
@@ -144,13 +146,13 @@ export async function resolveLanding(context: LandingContext, listed: ListedPull
       if (commits <= maxRebaseCommits) {
         const count = commits;
         try {
-          const fetch = () => fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1);
+          const fetch = () => fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1, signal);
           await (context.exclusive ? context.exclusive(fetch) : fetch());
         } catch {
           throw new ImportFailure(`The commits for PR #${pull.number} could not be fetched.`, true);
         }
-        const chain = await firstParentChain(context.gitPath, landed, count + 1);
-        const submitted = (await github.pullCommits(owner, name, pull.number)).map((item) => item.subject);
+        const chain = await firstParentChain(context.gitPath, landed, count + 1, signal);
+        const submitted = (await github.pullCommits(owner, name, pull.number, signal)).map((item) => item.subject);
         const rebased = chain.slice(0, count).reverse().map((item) => item.subject);
         if (chain.length === count + 1 && sameSubjects(rebased, submitted)) {
           await pinOne(context, pull, chain[count].sha, landed, count + 1);

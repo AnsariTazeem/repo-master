@@ -1,4 +1,4 @@
-import { rejects, strictEqual } from 'node:assert/strict';
+import { ok, rejects, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { defaultGitTimeout, runGit } from '../src/server/git/run-git.ts';
 import { createRevision } from './git-fixture.ts';
@@ -34,4 +34,21 @@ test('local remotes also enable the file transport and plain commands get no net
   const local = (await runGit(revision.dir, ['config', '--get', 'protocol.file.allow'], { network: { remote: '/srv/a.git' }, timeout: guardTimeout })).toString().trim();
   strictEqual(local, 'always');
   await rejects(runGit(revision.dir, ['config', '--get', 'protocol.allow'], { timeout: guardTimeout }));
+});
+
+test('aborting the signal stops a running Git command and rejects with an abort error', async (context) => {
+  const revision = createRevision({ 'a.txt': 'a\n' });
+  context.after(revision.remove);
+  const controller = new AbortController();
+  const startedAt = Date.now();
+  const running = runGit(revision.dir, ['-c', 'alias.pause=!exec sleep 31.5', 'pause'], { timeout: guardTimeout, signal: controller.signal });
+  setTimeout(() => controller.abort(), 200);
+  await rejects(running, (error: Error) => error.name === 'AbortError');
+  ok(Date.now() - startedAt < 10_000, 'the command did not run to completion');
+});
+
+test('a Git command whose signal is already aborted is not started', async (context) => {
+  const revision = createRevision({ 'a.txt': 'a\n' });
+  context.after(revision.remove);
+  await rejects(runGit(revision.dir, ['rev-parse', 'HEAD'], { signal: AbortSignal.abort() }), (error: Error) => error.name === 'AbortError');
 });

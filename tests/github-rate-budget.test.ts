@@ -69,3 +69,22 @@ test('reads reset times written as current ten digit epoch seconds', () => {
   budget.record(new Headers(limitHeaders(7, 1_700_003_600)));
   deepStrictEqual(budget.status(), { remaining: 7, resetAt: 1_700_003_600 });
 });
+
+test('passes the caller signal to fetch so a request can be cancelled', async () => {
+  const signals: (AbortSignal | undefined)[] = [];
+  const github = createGithubClient({
+    token: undefined,
+    fetch: ((_url: unknown, init?: RequestInit) =>
+      new Promise((_, reject) => {
+        signals.push(init?.signal ?? undefined);
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      })) as typeof fetch,
+  });
+  const controller = new AbortController();
+  const request = github.commit('acme', 'widgets', 'a'.repeat(40), controller.signal);
+  strictEqual(signals.length, 1);
+  strictEqual(signals[0]?.aborted, false);
+  controller.abort();
+  strictEqual(signals[0]?.aborted, true);
+  await rejects(request, (error) => error instanceof GithubError);
+});

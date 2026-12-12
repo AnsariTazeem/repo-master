@@ -1,4 +1,5 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -251,20 +252,62 @@ test('an import that reaches its time limit ends as partial with the reason and 
   strictEqual(resumed.status, 'ready');
 });
 
-test('a merge that takes longer than its limit is reported with the reason instead of hanging', async (context) => {
-  const root = mkdtempSync(join(tmpdir(), 'repo-master-merge-budget-'));
+/** Git processes started for a directory that are still running. */
+const runningGit = (directory: string) => {
+  const result = spawnSync('pgrep', ['-f', '--', `^git .*${directory}`], { encoding: 'utf8' });
+  return result.stdout.trim().split('\n').filter(Boolean);
+};
+
+test('a merge that takes longer than its limit is reported with the reason instead of hanging', async () => {
+  for (let round = 0; round < 20; round += 1) {
+    const root = mkdtempSync(join(tmpdir(), 'repo-master-merge-budget-'));
+    const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
+    const store = openStore(':memory:', []);
+    const github = createGithubClient({ fetch });
+    const importer = createImporter({ store, github, gitRoot: root, remoteUrl: () => small.path, retryDelayMs: 0, budget: { mergeMs: 1 } });
+    try {
+      await createImportService({ store, github, importer, gitRoot: root }).submit({ url: 'https://github.com/acme/c1' }, 'ann');
+      await importer.idle();
+      const [repository] = store.repositories();
+      ok(repository.merges.every((merge) => merge.status === 'failed' && merge.reason?.includes('longer than its limit')), JSON.stringify(repository.merges));
+      ok(repository.failureReason?.includes('could not be imported'), repository.failureReason);
+      deepStrictEqual(runningGit(root), []);
+    } finally {
+      await importer.idle();
+      store.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('an import does not go idle until the work aborted at a merge limit has ended', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'repo-master-merge-abort-'));
   const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
   const store = openStore(':memory:', []);
-  const github = createGithubClient({ fetch });
-  const importer = createImporter({ store, github, gitRoot: root, remoteUrl: () => small.path, retryDelayMs: 0, budget: { mergeMs: 1 } });
-  context.after(async () => {
+  const real = createGithubClient({ fetch });
+  let aborted = 0;
+  let ended = 0;
+  const github = {
+    ...real,
+    commit: (_owner: string, _name: string, _revision: string, signal?: AbortSignal) =>
+      new Promise<never>((_, reject) => {
+        signal?.addEventListener('abort', () => {
+          aborted += 1;
+          setTimeout(() => {
+            ended += 1;
+            reject(signal.reason);
+          }, 150);
+        });
+      }),
+  };
+  const importer = createImporter({ store, github, gitRoot: root, remoteUrl: () => small.path, retryDelayMs: 0, budget: { mergeMs: 20 } });
+  try {
+    await createImportService({ store, github, importer, gitRoot: root }).submit({ url: 'https://github.com/acme/c1' }, 'ann');
     await importer.idle();
+    ok(aborted > 0, 'the time limit aborted the work');
+    strictEqual(ended, aborted, 'every aborted call had ended when the importer went idle');
+  } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });
-  });
-  await createImportService({ store, github, importer, gitRoot: root }).submit({ url: 'https://github.com/acme/c1' }, 'ann');
-  await importer.idle();
-  const [repository] = store.repositories();
-  ok(repository.merges.every((merge) => merge.status === 'failed' && merge.reason?.includes('longer than its limit')), JSON.stringify(repository.merges));
-  ok(repository.failureReason?.includes('could not be imported'), repository.failureReason);
+  }
 });
