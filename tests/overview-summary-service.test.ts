@@ -117,9 +117,9 @@ test('stops at the daily token budget with one clear line, before calling SIE', 
   strictEqual(budgetMessage, 'Daily AI limit reached; showing source evidence');
   strictEqual(sie.calls.length, 1);
   strictEqual(store.sieUsage.usageToday().inputTokens, 1500);
-  // Cached summaries are still served once the budget is spent.
-  const cached = await summaries.summarize(request({ merge: 1 }));
-  strictEqual(cached.state, 'ready');
+  // A reopened merge also shows the limit line once the budget is spent.
+  const reopened = await summaries.summarize(request({ merge: 1 }));
+  deepStrictEqual(reopened, { state: 'fallback', reason: 'daily-budget', message: budgetMessage });
 });
 
 test('a visitor over the daily cap gets the fallback, and cached summaries do not use the cap', async () => {

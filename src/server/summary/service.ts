@@ -1,4 +1,4 @@
-// Writes one overview per merge revision: cache first, then the daily budget and the visitor cap, then one SIE chat call.
+// Writes one overview per merge revision: daily budget first, then the cache and the visitor cap, then one SIE chat call.
 // Every other outcome is a fallback, so the computed overview is always available.
 import { createHash } from 'node:crypto';
 import { loadConfig } from '../config/index.ts';
@@ -87,15 +87,15 @@ export function createSummaryService(options: SummaryServiceOptions) {
     async summarize(request: SummaryRequest): Promise<SummaryOutcome> {
       const { model, budget } = settings();
       const key = this.cacheKey(request, model);
+      const used = options.usage.usageToday();
+      if (used.inputTokens >= budget.inputTokens || used.outputTokens >= budget.outputTokens) {
+        return { state: 'fallback', reason: 'daily-budget', message: budgetMessage };
+      }
       if (!request.regenerate) {
         const stored = options.store.get(key);
         if (stored) return { state: 'ready', summary: stored.summary, model: stored.model, generatedAt: stored.generatedAt, cached: true };
       }
       if (!loadConfig().sie.apiKey) return { state: 'fallback', reason: 'unavailable', message: unavailableMessage };
-      const used = options.usage.usageToday();
-      if (used.inputTokens >= budget.inputTokens || used.outputTokens >= budget.outputTokens) {
-        return { state: 'fallback', reason: 'daily-budget', message: budgetMessage };
-      }
       const running = inflight.get(key);
       if (running) return running;
       if (request.takeVisitorCap() !== undefined) return { state: 'fallback', reason: 'visitor-cap', message: capMessage };
