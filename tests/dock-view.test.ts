@@ -8,9 +8,7 @@ import {
   groupDependents,
   hunkLabel,
   overviewFacts,
-  overviewSummary,
   patchCounts,
-  stepHunk,
 } from '../src/client/dock-view.ts';
 import { defaultFilters } from '../src/client/map-scene.ts';
 
@@ -20,13 +18,11 @@ const files = [
   { status: 'D' as const, path: 'docs/old.md' },
 ];
 
-test('the overview summary and fact cards come from the groups', () => {
+test('the overview fact cards come from the groups', () => {
   const groups = [
     { label: 'Source', count: 2, files: [{ path: 'a.ts', status: 'M' as const }, { path: 'b.ts', status: 'A' as const }] },
     { label: 'Tests', count: 1, files: [{ path: 'a.test.ts', status: 'M' as const }] },
   ];
-  assert.equal(overviewSummary({ changedFiles: 3, groups }), 'This merge changed 3 files in 2 groups. Most of it is in source and tests.');
-  assert.equal(overviewSummary({ changedFiles: 0, groups: [] }), 'The merge changed no files.');
   assert.deepEqual(overviewFacts(groups), [
     { title: 'Source', line: '2 files · 1 edited, 1 added' },
     { title: 'Tests', line: '1 file · 1 edited' },
@@ -63,9 +59,6 @@ test('hunk labels, counts and stepping stay inside the patch', () => {
   ];
   assert.deepEqual(patchCounts(hunks), { added: 2, removed: 1 });
   assert.equal(hunkLabel(1, 4), 'Hunk 2 of 4');
-  assert.equal(stepHunk(0, 4, -1), 0);
-  assert.equal(stepHunk(3, 4, 1), 3);
-  assert.equal(stepHunk(1, 4, 1), 2);
 });
 
 const ref = (id: string, name: string, kind: 'function' | 'file', path: string) => ({ id, name, kind, path, language: 'typescript' });

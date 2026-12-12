@@ -1,7 +1,7 @@
 // Decides which file contents a merge needs and fetches only those: the changed files on both sides, then the
 // source files of the index scope of each side. Repeated requests for the same merge share one fetch.
 import { type BlobFetchReport, type FetchLimits, type SkippedBlob, type WantedBlob, fetchBlobs, fetchLimits, inspectLandedChanges } from '../git/index.ts';
-import { defaultFileBudget, isSourcePath, listRevisionFiles, selectScope } from '../indexing/index.ts';
+import { defaultFileBudget, isSourcePath, listRevisionFiles, selectScope, workspaceScope } from '../indexing/index.ts';
 
 export interface MergeRevisions {
   before: string;
@@ -22,7 +22,7 @@ export async function mergeFiles(repositoryPath: string, merge: MergeRevisions, 
   ];
   if (files.some((file) => isSourcePath(file.path))) {
     for (const commit of [merge.landed, merge.before]) {
-      const scope = selectScope(await listRevisionFiles(repositoryPath, commit), changedPaths, fileBudget);
+      const scope = selectScope(await listRevisionFiles(repositoryPath, commit), changedPaths, fileBudget, (await workspaceScope(repositoryPath, commit))?.packages);
       wanted.push(...scope.files.filter(isSourcePath).map((path) => ({ commit, path })));
     }
   }

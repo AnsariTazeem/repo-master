@@ -158,3 +158,18 @@ test('map scene state: view, filters, focus, hops and merge focus', () => {
   strictEqual(getState().focus, undefined);
   strictEqual(getState().mergeFocus, undefined);
 });
+
+test('going back to the repository clears the merge, its file and its report state', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 3, path: 'a.ts' } });
+  store.getState().setReportTab('impact');
+  store.getState().setExplorerQuery('src');
+  store.getState().setImpactSelection({ endpoint: 'GET /a' });
+  store.getState().backToRepository();
+  const state = store.getState();
+  strictEqual(state.repository, 'acme/app');
+  strictEqual(state.merge, undefined);
+  strictEqual(state.path, undefined);
+  strictEqual(state.impactSelection, undefined);
+  strictEqual(state.reportTab, 'overview');
+  strictEqual(state.explorerQuery, '');
+});

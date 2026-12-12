@@ -1,10 +1,10 @@
 import { performance } from 'node:perf_hooks';
-import { type BlobFetchReport, fetchBlobs, inspectLandedChanges, runGit } from '../git/index.ts';
-import { type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
+import { type BlobFetchReport, fetchBlobs, runGit } from '../git/index.ts';
 import { buildGraph } from './build-graph.ts';
 import { loadAdapters } from './languages/index.ts';
 import type { GraphStore, PublishInput, SnapshotRecord } from './graph-store.ts';
 import { defaultFileBudget, isSourcePath, listRevisionFiles, readRevisionBlobs, selectScope } from './revision-files.ts';
+import { workspaceScope } from './workspace-scope.ts';
 import { indexerVersion, type CoverageGap, type CoverageSummary } from './types.ts';
 
 export interface IndexRevisionOptions {
@@ -28,23 +28,20 @@ export interface IndexRevisionResult {
   created: boolean;
 }
 
-/** Paths changed by a commit: the catalog comparison for a known landed merge, otherwise the diff to its first parent. */
-export async function readChangedPaths(
-  repositoryPath: string,
-  repository: string,
-  commit: string,
-  catalog: RepositoryRecord[] = defaultCatalog,
-): Promise<string[]> {
-  const merge = catalog
-    .find((record) => `${record.owner}/${record.name}` === repository)
-    ?.merges.find((record) => record.landed === commit);
-  if (merge) return (await inspectLandedChanges(repositoryPath, merge.before, commit)).files.filter((file) => file.status !== 'D').map((file) => file.path);
-
+/** Paths changed by a commit compared to its first parent, or to the empty tree at the root. */
+export async function readChangedPaths(repositoryPath: string, commit: string): Promise<string[]> {
   const flags = ['--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '--diff-filter=ACMRT', '-z'];
   const output = await runGit(repositoryPath, ['diff', ...flags, `${commit}^1`, commit, '--']).catch(() =>
     runGit(repositoryPath, ['diff-tree', '--root', '--no-commit-id', '-r', ...flags, commit, '--']),
   );
   return output.toString('utf8').split('\0').filter(Boolean);
+}
+
+/** A sentence tail naming the packages that lost the most files to the budget. */
+function leftOutDetail(omitted: Array<{ package: string; files: number }> | undefined): string {
+  if (!omitted?.length) return '';
+  const shown = omitted.slice(0, 5).map((entry) => `${entry.package || 'repository root'} (${entry.files})`);
+  return `; left out by package: ${shown.join(', ')}${omitted.length > 5 ? `, and ${omitted.length - 5} more` : ''}`;
 }
 
 /** Indexes one commit into a published snapshot. A snapshot that already exists is returned unchanged. */
@@ -64,8 +61,9 @@ export async function buildRevisionSnapshot(
 
   const started = performance.now();
   const revisionPaths = await listRevisionFiles(repositoryPath, commit);
-  const changedPaths = options.changedPaths ?? (await readChangedPaths(repositoryPath, repository, commit));
-  const scope = selectScope(revisionPaths, changedPaths, options.fileBudget ?? defaultFileBudget);
+  const changedPaths = options.changedPaths ?? (await readChangedPaths(repositoryPath, commit));
+  const monorepo = await workspaceScope(repositoryPath, commit);
+  const scope = selectScope(revisionPaths, changedPaths, options.fileBudget ?? defaultFileBudget, monorepo?.packages);
   const sourcePaths = scope.files.filter(isSourcePath);
   const fetched = options.blobs ?? (await fetchBlobs(repositoryPath, sourcePaths.map((path) => ({ commit, path }))));
   const overLimit = new Set(fetched.skipped.filter((item) => item.commit === commit && item.reason === 'limit').map((item) => item.path));
@@ -76,6 +74,7 @@ export async function buildRevisionSnapshot(
   const facts = buildGraph(
     [...blobs, ...scope.files.filter((path) => !isSourcePath(path)).map((path) => ({ path }))],
     revisionPaths,
+    monorepo?.locator,
   );
   for (const failure of grammarFailures) {
     facts.gaps.push({ kind: 'unreadable-file', path: '', detail: `${failure.language} support could not be loaded: ${failure.reason}` });
@@ -84,7 +83,7 @@ export async function buildRevisionSnapshot(
     facts.gaps.push({
       kind: 'budget',
       path: '',
-      detail: `${scope.omitted} nearby files were left out by the ${scope.fileBudget}-file budget`,
+      detail: `${scope.omitted} nearby files were left out by the ${scope.fileBudget}-file budget${leftOutDetail(scope.omittedByPackage)}`,
     });
   }
 

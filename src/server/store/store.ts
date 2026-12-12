@@ -2,12 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { defaultDatabasePath } from '../config/index.ts';
 import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
+import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
+import { type SieUsageStore, createSieUsageStore, sieUsageMigration } from '../sie/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
-import { type CatalogSource, type ImportStatus, type IndexStatus, type MergeBasis, type MergeIndex, type MergeRecord, type RepositoryRecord, defaultCatalog } from '../repositories/index.ts';
+import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
+
+// The previous startup seeded these records with active status. An import sets the tracked branch and records a job.
+const legacySeedRepositories = `FROM repositories
+  WHERE status = 'active' AND branch IS NULL
+  AND NOT EXISTS (SELECT 1 FROM import_jobs WHERE repository_id = repositories.id AND kind = 'import')`;
 
 export const migrations = [
   `CREATE TABLE repositories (
@@ -96,6 +104,14 @@ export const migrations = [
    );
    CREATE INDEX collection_entries_repository ON collection_entries (repository_id);`,
   `ALTER TABLE visitors ADD COLUMN active_at INTEGER;`,
+  sieUsageMigration,
+  embeddingMigration,
+  `DELETE FROM graph_snapshots WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM embedding_units WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM embedding_progress WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
+   DELETE FROM repositories WHERE id IN (SELECT id ${legacySeedRepositories});`,
+  `ALTER TABLE import_jobs ADD COLUMN visitor_id TEXT;
+   ALTER TABLE import_jobs ADD COLUMN claimed_at INTEGER;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -121,6 +137,59 @@ export interface ImportRequest {
   limit?: number;
   maxAttempts?: number;
   mode?: ImportMode;
+  /** Visitor who asked for the import; jobs are shared fairly between visitors. */
+  visitorId?: string;
+  /** Earliest time the job may start; defaults to the enqueue time. */
+  runAfter?: number;
+  /** Shown with the queued repository, for example while waiting for the GitHub API budget. */
+  reason?: string;
+}
+
+/** Limits that keep one visitor from holding every worker. */
+export interface ClaimOptions {
+  /** Most jobs of this kind one visitor may have running at once; 0 or unset means no limit. */
+  perVisitor?: number;
+}
+
+interface QueuedRow {
+  id: number;
+  visitor: string;
+  runAfter: number;
+}
+
+/**
+ * Orders waiting jobs round-robin across visitors: the visitor served longest ago goes first, and each visitor's own
+ * jobs keep their order. A visitor at its running limit is passed over; jobs nobody asked for have no limit.
+ */
+export function fairOrder(
+  rows: readonly QueuedRow[],
+  lastServed: ReadonlyMap<string, number>,
+  running: ReadonlyMap<string, number>,
+  perVisitor = 0,
+): number[] {
+  const byVisitor = new Map<string, QueuedRow[]>();
+  for (const row of [...rows].sort((a, b) => a.runAfter - b.runAfter || a.id - b.id)) {
+    (byVisitor.get(row.visitor) ?? byVisitor.set(row.visitor, []).get(row.visitor)!).push(row);
+  }
+  const served = new Map(lastServed);
+  const busy = new Map(running);
+  const order: number[] = [];
+  let tick = Math.max(0, ...served.values()) + 1;
+  for (;;) {
+    let pick: string | undefined;
+    for (const [visitor, queue] of byVisitor) {
+      if (!queue.length || (perVisitor > 0 && visitor !== '' && (busy.get(visitor) ?? 0) >= perVisitor)) continue;
+      const rank = served.get(visitor) ?? -1;
+      const best = pick === undefined ? undefined : (served.get(pick) ?? -1);
+      const head = queue[0];
+      const bestHead = pick === undefined ? undefined : byVisitor.get(pick)![0];
+      if (best === undefined || rank < best || (rank === best && (head.runAfter - bestHead!.runAfter || head.id - bestHead!.id) < 0)) pick = visitor;
+    }
+    if (pick === undefined) return order;
+    order.push(byVisitor.get(pick)!.shift()!.id);
+    served.set(pick, tick++);
+    busy.set(pick, (busy.get(pick) ?? 0) + 1);
+  }
 }
 
 /** A claimed job. Every later write must present its attempt token. */
@@ -167,19 +236,31 @@ export interface Store extends CatalogSource, VisitorCollections {
   visitorCount(): number;
   /** Revision-pinned source graph snapshots. */
   graph: GraphStore;
+  /** Per-day record of calls to the hosted models. */
+  sieUsage: SieUsageStore;
+  /** Vectors of embedded code, kept by content hash. */
+  embeddings: EmbeddingStore;
   close(): void;
   /** Stores the repository as queued and adds one import job unless one is already pending. */
   enqueueImport(request: ImportRequest, now: number): { repositoryId: number; jobId: number; created: boolean };
   /** Leases the next due job; a job whose lease expired is taken over with a new token. */
-  claimJob(now: number, leaseMs: number): ImportJob | undefined;
+  claimJob(now: number, leaseMs: number, options?: ClaimOptions): ImportJob | undefined;
+  /** Place of the repository's waiting import in the fair order, starting at 1; undefined when none is waiting. */
+  queuePosition(owner: string, name: string, now: number): number | undefined;
   extendLease(job: JobLease, now: number, leaseMs: number): boolean;
   completeJob(job: JobLease): boolean;
   retryJob(job: JobLease, reason: string, runAfter: number): boolean;
   failJob(job: JobLease, reason: string): boolean;
+  /** Returns a leased job to the queue without consuming an attempt. */
+  releaseJob(job: JobLease, runAfter: number): boolean;
+  /** Commits related import writes together only while the attempt owns its lease. */
+  writeImport(job: ImportJob, write: () => void): boolean;
+  /** Publishes the imported merge and its index job together; undefined if the lease was lost. */
+  publishImportedMerge(job: ImportJob, merge: MergeRecord, now: number): { created: boolean } | undefined;
   /** Queues indexing for an imported merge unless a job for it is pending or finished. */
   enqueueIndex(repositoryId: number, number: number, now: number, maxAttempts?: number): { jobId: number; created: boolean };
   /** Leases the next due indexing job; an expired lease is taken over with a new token. */
-  claimIndexJob(now: number, leaseMs: number): IndexJob | undefined;
+  claimIndexJob(now: number, leaseMs: number, options?: ClaimOptions): IndexJob | undefined;
   /** Records how far the claimed job has come; false when the attempt was superseded. */
   setIndexProgress(job: JobLease, done: number, total: number): boolean;
   /** Publishes the snapshots and finishes the job in one transaction; nothing is written when the attempt was superseded. */
@@ -195,20 +276,28 @@ export interface Store extends CatalogSource, VisitorCollections {
   touchRepository(owner: string, name: string, now: number): void;
   /** The least recently used repository without a queued or running job, other than the excluded one. */
   evictionCandidate(exclude?: { owner: string; name: string }): { owner: string; name: string } | undefined;
+  /** Records the default branch learned after the import was queued, and points a job without a branch at it. */
+  setDefaultBranch(job: Pick<ImportJob, 'id' | 'repositoryId'>, defaultBranch: string): void;
   /** Deletes a repository with its merges, jobs, cursors and graph snapshots. */
   removeRepository(owner: string, name: string): void;
   /** Inserts a merge; an existing ready or partial merge is never changed. */
   saveMerge(repositoryId: number, merge: MergeRecord): void;
 }
 
-export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = defaultCatalog): Store {
+export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = []): Store {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-  migrate(db);
-  seedCatalog(db, seed);
+  const db = new DatabaseSync(path, { timeout: 500 });
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    migrate(db);
+    if (seed.length) seedCatalog(db, seed);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 
   const graph = createGraphStore(db);
+  const embeddings = createEmbeddingStore(db);
   const selectRepositories = db.prepare(
     'SELECT id, owner, name, default_branch, branch, status, failure_reason FROM repositories ORDER BY owner, name',
   );
@@ -265,8 +354,59 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   };
   const owned = "id = ? AND status = 'running' AND attempt_token = ?";
 
-  return {
+  const ownsJob = (job: JobLease) => Boolean(db.prepare(`SELECT id FROM import_jobs WHERE ${owned}`).get(job.id, job.token));
+  const enqueueIndex = (repositoryId: number, number: number, now: number, maxAttempts = defaultIndexAttempts, visitorId: string | null = null) => {
+    const known = db
+      .prepare(
+        `SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'index' AND merge_number = ?
+         AND status IN ('queued', 'running', 'done') ORDER BY id LIMIT 1`,
+      )
+      .get(repositoryId, number);
+    if (known) return { jobId: Number(known.id), created: false };
+    const inserted = db
+      .prepare(
+        `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number, visitor_id)
+         VALUES (?, '', 0, 'queued', ?, ?, 'index', ?, ?)`,
+      )
+      .run(repositoryId, maxAttempts, now, number, visitorId);
+    return { jobId: Number(inserted.lastInsertRowid), created: true };
+  };
+
+  /** The next job of a kind to claim, fair across visitors; jobs whose lease expired are taken over first. */
+  const nextFair = (kind: 'import' | 'index', now: number, perVisitor = 0): number | undefined => {
+    const join = kind === 'index' ? 'JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number' : '';
+    const expired = db
+      .prepare(`SELECT j.id FROM import_jobs j ${join} WHERE j.kind = ? AND j.status = 'running' AND j.lease_expires_at <= ? ORDER BY j.id LIMIT 1`)
+      .get(kind, now);
+    if (expired) return Number(expired.id);
+    const rows = db
+      .prepare(`SELECT j.id, COALESCE(j.visitor_id, '') AS visitor, j.run_after FROM import_jobs j ${join} WHERE j.kind = ? AND j.status = 'queued' AND j.run_after <= ?`)
+      .all(kind, now)
+      .map((row) => ({ id: Number(row.id), visitor: String(row.visitor), runAfter: Number(row.run_after) }));
+    if (!rows.length) return undefined;
+    const { served, running } = visitorLoad(kind, now);
+    return fairOrder(rows, served, running, perVisitor)[0];
+  };
+  const visitorLoad = (kind: 'import' | 'index', now: number) => {
+    const served = new Map<string, number>();
+    const running = new Map<string, number>();
+    for (const row of db
+      .prepare(
+        `SELECT COALESCE(visitor_id, '') AS visitor, MAX(claimed_at) AS served,
+           SUM(CASE WHEN status = 'running' AND lease_expires_at > ? THEN 1 ELSE 0 END) AS running
+         FROM import_jobs WHERE kind = ? AND claimed_at IS NOT NULL GROUP BY COALESCE(visitor_id, '')`,
+      )
+      .all(now, kind)) {
+      served.set(String(row.visitor), Number(row.served));
+      running.set(String(row.visitor), Number(row.running));
+    }
+    return { served, running };
+  };
+
+  const store: Store = {
     graph,
+    sieUsage: createSieUsageStore(db),
+    embeddings,
     repositories: () => {
       const olderRepositories = new Set(
         db
@@ -363,17 +503,17 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'import' AND status IN ('queued', 'running') ORDER BY id LIMIT 1")
           .get(repositoryId);
         if (pending) return { repositoryId, jobId: Number(pending.id), created: false };
-        db.prepare("UPDATE repositories SET status = 'queued', failure_reason = NULL WHERE id = ?").run(repositoryId);
+        db.prepare("UPDATE repositories SET status = 'queued', failure_reason = ? WHERE id = ?").run(request.reason ?? null, repositoryId);
         const inserted = db
           .prepare(
-            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, mode)
-             VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, mode, visitor_id)
+             VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)`,
           )
-          .run(repositoryId, branch, request.limit ?? defaultMergeLimit, request.maxAttempts ?? defaultMaxAttempts, now, request.mode ?? 'refresh');
+          .run(repositoryId, branch, request.limit ?? defaultMergeLimit, request.maxAttempts ?? defaultMaxAttempts, request.runAfter ?? now, request.mode ?? 'refresh', request.visitorId ?? null);
         return { repositoryId, jobId: Number(inserted.lastInsertRowid), created: true };
       }),
 
-    claimJob: (now, leaseMs) =>
+    claimJob: (now, leaseMs, options = {}) =>
       transaction(() => {
         const exhausted = db
           .prepare(
@@ -385,23 +525,33 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           db.prepare("UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL WHERE id = ?").run(reason, row.id as number);
           db.prepare("UPDATE repositories SET status = 'failed', failure_reason = ? WHERE id = ?").run(reason, row.repository_id as number);
         }
-        const row = db
-          .prepare(
-            `SELECT j.*, r.owner, r.name FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
-             WHERE j.kind = 'import' AND ((j.status = 'queued' AND j.run_after <= ?) OR (j.status = 'running' AND j.lease_expires_at <= ?))
-             ORDER BY j.run_after, j.id LIMIT 1`,
-          )
-          .get(now, now);
-        if (!row) return undefined;
+        const next = nextFair('import', now, options.perVisitor);
+        if (next === undefined) return undefined;
+        const row = db.prepare('SELECT j.*, r.owner, r.name FROM import_jobs j JOIN repositories r ON r.id = j.repository_id WHERE j.id = ?').get(next)!;
         const token = randomUUID();
-        db.prepare("UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ? WHERE id = ?").run(
-          token,
-          now + leaseMs,
-          row.id as number,
-        );
+        db.prepare(
+          "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, claimed_at = ? WHERE id = ?",
+        ).run(token, now + leaseMs, now, row.id as number);
         db.prepare("UPDATE repositories SET status = 'importing' WHERE id = ?").run(row.repository_id as number);
         return toJob(row, token);
       }),
+
+    queuePosition: (owner, name, now) => {
+      const mine = db
+        .prepare(
+          `SELECT j.id FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
+           WHERE r.owner = ? AND r.name = ? AND j.kind = 'import' AND j.status = 'queued' ORDER BY j.id LIMIT 1`,
+        )
+        .get(owner, name);
+      if (!mine) return undefined;
+      const rows = db
+        .prepare("SELECT id, COALESCE(visitor_id, '') AS visitor, run_after FROM import_jobs WHERE kind = 'import' AND status = 'queued'")
+        .all()
+        .map((row) => ({ id: Number(row.id), visitor: String(row.visitor), runAfter: Math.max(now, Number(row.run_after)) }));
+      const { served } = visitorLoad('import', now);
+      const index = fairOrder(rows, served, new Map()).indexOf(Number(mine.id));
+      return index < 0 ? undefined : index + 1;
+    },
 
     extendLease: (job, now, leaseMs) =>
       db.prepare(`UPDATE import_jobs SET lease_expires_at = ? WHERE ${owned}`).run(now + leaseMs, job.id, job.token).changes > 0,
@@ -422,44 +572,54 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .prepare(`UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL WHERE ${owned}`)
         .run(reason, job.id, job.token).changes > 0,
 
-    enqueueIndex: (repositoryId, number, now, maxAttempts = defaultIndexAttempts) =>
+    releaseJob: (job, runAfter) =>
       transaction(() => {
-        const known = db
-          .prepare(
-            `SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'index' AND merge_number = ?
-             AND status IN ('queued', 'running', 'done') ORDER BY id LIMIT 1`,
-          )
-          .get(repositoryId, number);
-        if (known) return { jobId: Number(known.id), created: false };
-        const inserted = db
-          .prepare(
-            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
-             VALUES (?, '', 0, 'queued', ?, ?, 'index', ?)`,
-          )
-          .run(repositoryId, maxAttempts, now, number);
-        return { jobId: Number(inserted.lastInsertRowid), created: true };
+        const released = db.prepare(
+          `UPDATE import_jobs SET status = 'queued', run_after = ?, attempts = attempts - 1,
+           attempt_token = NULL, lease_expires_at = NULL WHERE ${owned} RETURNING kind, repository_id`,
+        ).get(runAfter, job.id, job.token);
+        if (released?.kind === 'import') store.setRepositoryStatus(Number(released.repository_id), 'queued');
+        return Boolean(released);
       }),
 
-    claimIndexJob: (now, leaseMs) =>
+    writeImport: (job, write) =>
+      transaction(() => {
+        if (!ownsJob(job)) return false;
+        write();
+        return true;
+      }),
+
+    publishImportedMerge: (job, merge, now) =>
+      transaction(() => {
+        if (!ownsJob(job)) return undefined;
+        store.saveMerge(job.repositoryId, merge);
+        const visitor = db.prepare('SELECT visitor_id FROM import_jobs WHERE id = ?').get(job.id)?.visitor_id;
+        return enqueueIndex(job.repositoryId, merge.number, now, defaultIndexAttempts, visitor ? String(visitor) : null);
+      }),
+
+    enqueueIndex: (repositoryId, number, now, maxAttempts) =>
+      transaction(() => enqueueIndex(repositoryId, number, now, maxAttempts)),
+
+    claimIndexJob: (now, leaseMs, options = {}) =>
       transaction(() => {
         db.prepare(
           `UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL
            WHERE kind = 'index' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts`,
         ).run(indexStalled, now);
+        const next = nextFair('index', now, options.perVisitor);
+        if (next === undefined) return undefined;
         const row = db
           .prepare(
             `SELECT j.*, r.owner, r.name, m.before, m.landed FROM import_jobs j
              JOIN repositories r ON r.id = j.repository_id
              JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number
-             WHERE j.kind = 'index' AND ((j.status = 'queued' AND j.run_after <= ?) OR (j.status = 'running' AND j.lease_expires_at <= ?))
-             ORDER BY j.run_after, j.id LIMIT 1`,
+             WHERE j.id = ?`,
           )
-          .get(now, now);
-        if (!row) return undefined;
+          .get(next)!;
         const token = randomUUID();
         db.prepare(
-          "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, progress_done = 0, progress_total = 0 WHERE id = ?",
-        ).run(token, now + leaseMs, row.id as number);
+          "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, claimed_at = ?, progress_done = 0, progress_total = 0 WHERE id = ?",
+        ).run(token, now + leaseMs, now, row.id as number);
         return {
           id: Number(row.id),
           repositoryId: Number(row.repository_id),
@@ -479,8 +639,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
     publishIndex: (job, snapshots, outcome) =>
       transaction(() => {
-        const current = db.prepare(`SELECT id FROM import_jobs WHERE ${owned}`).get(job.id, job.token);
-        if (!current) return false;
+        if (!ownsJob(job)) return false;
         for (const snapshot of snapshots) graph.publishSnapshot(snapshot);
         db.prepare(
           `UPDATE import_jobs SET status = 'done', outcome = ?, failure_reason = NULL, progress_done = progress_total,
@@ -498,6 +657,16 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         ...(row.failure_reason ? { failureReason: String(row.failure_reason) } : {}),
       };
     },
+
+    setDefaultBranch: (job, defaultBranch) =>
+      transaction(() => {
+        db.prepare("UPDATE repositories SET default_branch = ?, branch = CASE WHEN COALESCE(branch, '') = '' THEN ? ELSE branch END WHERE id = ?").run(
+          defaultBranch,
+          defaultBranch,
+          job.repositoryId,
+        );
+        db.prepare("UPDATE import_jobs SET branch = ? WHERE id = ? AND branch = ''").run(defaultBranch, job.id);
+      }),
 
     touchRepository: (owner, name, now) => {
       db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, owner, name);
@@ -518,6 +687,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     removeRepository: (owner, name) =>
       transaction(() => {
         db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(`${owner}/${name}`);
+        embeddings.removeRepository(`${owner}/${name}`);
         db.prepare('DELETE FROM repositories WHERE owner = ? AND name = ?').run(owner, name);
       }),
 
@@ -595,20 +765,47 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       );
     },
   };
+  return store;
+}
+
+export function isStoreBusy(error: unknown): boolean {
+  if (!(error instanceof Error) || !('code' in error) || error.code !== 'ERR_SQLITE_ERROR') return false;
+  if (!('errcode' in error) || typeof error.errcode !== 'number') return false;
+  // SQLite puts the primary result code in the low byte, including for extended BUSY and LOCKED codes.
+  const code = error.errcode & 0xff;
+  return code === 5 || code === 6;
+}
+
+/** Tries to return a job while its lease is still valid after SQLite contention. */
+export async function releaseLockedJob(store: Store, job: JobLease, runAfter: number, leaseMs: number): Promise<void> {
+  const deadline = performance.now() + leaseMs;
+  do {
+    try {
+      store.releaseJob(job, runAfter);
+      return;
+    } catch (error) {
+      if (!isStoreBusy(error)) throw error;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await delay(Math.min(remaining, 500));
+  } while (performance.now() < deadline);
 }
 
 function migrate(db: DatabaseSync) {
-  const current = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
-  for (let version = current; version < migrations.length; version += 1) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
+  const versionStatement = db.prepare('PRAGMA user_version');
+  const current = () => Number(versionStatement.get()?.user_version ?? 0);
+  if (current() >= migrations.length) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // A second process may have migrated while we waited for the write lock.
+    for (let version = current(); version < migrations.length; version += 1) {
       db.exec(migrations[version]);
       db.exec(`PRAGMA user_version = ${version + 1}`);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
     }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 }
 

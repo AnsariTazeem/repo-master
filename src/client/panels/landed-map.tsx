@@ -1,32 +1,27 @@
-import type { ReactNode } from 'react';
-import { useWorkspace, workspaceStore, type MapView } from '../store.ts';
+import { useMemo } from 'react';
+import { useWorkspace, workspaceStore } from '../store.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
-import {
-  type MergeInventory,
-  type MergeRecord,
-  type RepositorySummary,
-} from '../api.ts';
-import { type Loadable } from '../hooks.ts';
-import { isPending } from '../format.ts';
-import { FileGraphView } from './diff.tsx';
-import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
-import { RepositoryMap } from './repository-map.tsx';
-import { MapCanvas } from './map-canvas.tsx';
-import type { ImpactFinding } from '../api.ts';
+import { readPackageMap, type ImpactFinding, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
+import { useLoad, type Loadable } from '../hooks.ts';
 import type { ImpactSelection } from '../impact-graph.ts';
-import { Tabs } from './tabs.tsx';
-import { Skeleton, MergeBanner } from './states.tsx';
+import { usesPackageMap } from '../package-map.ts';
+import { MapCanvas } from './map-canvas.tsx';
+import { PackageMapView } from './package-map.tsx';
+import { Skeleton, MergeBanner, Notice } from './states.tsx';
 
+const noFiles: readonly ChangedPath[] = [];
+
+/** The repository as one map; a selected merged PR highlights its landed files and their impact in place. */
 export function LandedMap({
   repository,
   merge,
-  inventory,
   head,
+  inventory,
   selectedPath,
   onSelectPath,
-  onSelectRepositoryPath = onSelectPath,
-  impact,
-  onSelectEdge,
+  onOpenDiff = onSelectPath,
+  onAskInChat = onSelectPath,
+  onClear,
   revision,
   revisionState,
   findings,
@@ -36,15 +31,15 @@ export function LandedMap({
 }: {
   repository?: RepositorySummary;
   merge?: MergeRecord;
-  inventory?: Loadable<MergeInventory>;
-  /** Newest known revision, used to map the whole repository while no merge is selected. */
+  /** Default branch head, read from the newest recorded merge. */
   head?: Loadable<string | undefined>;
+  inventory?: Loadable<MergeInventory>;
   selectedPath?: string;
   onSelectPath: (path: string) => void;
-  /** Called when a changed file is picked in the Repository view. */
-  onSelectRepositoryPath?: (path: string) => void;
-  impact?: ImpactPathSelection;
-  onSelectEdge: (index: number) => void;
+  /** Opens the Diff for a file. */
+  onOpenDiff?: (path: string) => void;
+  onAskInChat?: (path: string) => void;
+  onClear: () => void;
   /** Revision the graph is drawn from: the landed commit of the selected PR, else the branch head. */
   revision?: string;
   revisionState: 'loading' | 'error' | 'ready';
@@ -53,29 +48,41 @@ export function LandedMap({
   onSelectImpact: (selection: ImpactSelection) => void;
   onMergesFor: (path: string) => void;
 }) {
+  const headRevision = head?.state === 'ready' ? head.value : undefined;
+  // A large repository opens at package level; the scene would read too much of its tree.
+  const packages = useLoad(
+    repository && headRevision ? (signal) => readPackageMap(repository, headRevision, undefined, signal) : undefined,
+    `package-map:${repository?.id}:${headRevision}`,
+  );
+  const large = packages?.state === 'ready' && usesPackageMap(packages.value) ? packages.value : undefined;
+  const decided = !headRevision || (!!packages && packages.state !== 'loading');
+  const highlighted = useLoad(
+    repository && headRevision && large && merge ? (signal) => readPackageMap(repository, headRevision, merge.number, signal) : undefined,
+    `package-map:${repository?.id}:${headRevision}:${merge?.number}`,
+  );
+  const packageMap = large && (highlighted?.state === 'ready' ? highlighted.value : large);
+  const landed = inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : noFiles;
+  const files = useMemo(() => landed, [landed]);
+
   let body;
-  if (!repository || !merge || !inventory) body = null;
-  else if (inventory.state === 'loading') body = <Skeleton label="Reading the changed paths…" rows={5} />;
-  else if (inventory.state === 'error' || inventory.value.state === 'unavailable') {
+  if (!repository) body = null;
+  else if (headRevision && packageMap) {
     body = (
-      <div className="unavailable" role="status">
-        <strong>Graph unavailable</strong>
-        <p>No landed files are highlighted because the comparison for this merge is unavailable.</p>
-      </div>
-    );
-  } else if (!inventory.value.files.length) {
-    body = <p role="status">The pinned revisions have identical trees, so no files are highlighted.</p>;
-  } else body = (
-      <FileGraphView
+      <PackageMapView
         repository={repository}
-        files={inventory.value.files}
+        revision={headRevision}
+        map={packageMap}
+        mergeNumber={highlighted?.state === 'ready' ? merge?.number : undefined}
+        files={files}
         selectedPath={selectedPath}
-        onSelectPath={onSelectPath}
+        onSelectPath={merge ? onOpenDiff : onSelectPath}
       />
     );
-  if (repository) {
+  } else if (!decided) {
+    body = <Skeleton label="Reading the repository tree…" rows={5} />;
+  } else {
     body = (
-      <MapViews
+      <SceneView
         key={`${repository.id}:${merge?.number ?? ''}`}
         repository={repository}
         merge={merge}
@@ -85,85 +92,49 @@ export function LandedMap({
         impactSelection={impactSelection}
         onSelectImpact={onSelectImpact}
         onMergesFor={onMergesFor}
-        onSelectChangedPath={onSelectPath}
-        files={inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : []}
+        files={files}
         selectedPath={selectedPath}
-        onSelectPath={onSelectRepositoryPath}
-        changes={body}
-        path={impact ? <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} /> : undefined}
+        onSelectPath={onSelectPath}
+        onOpenDiff={onOpenDiff}
+        onAskInChat={onAskInChat}
+        onClear={onClear}
       />
     );
   }
 
-  if (!impact && repository && !merge) {
-    if (!head || head.state === 'loading') body = <Skeleton label="Reading the repository map…" rows={5} />;
-    else if (head.state === 'ready' && head.value) {
-      body = <WholeMap repository={repository} revision={head.value} selectedPath={selectedPath} onSelectPath={onSelectRepositoryPath} />;
-    } else {
-      body = (
-        <div className="unavailable" role="status">
-          <strong>{isPending(repository.status) ? 'Building the repository map' : 'Repository map unavailable'}</strong>
-          <p>
-            {isPending(repository.status)
-              ? 'The map appears as soon as the first merged pull requests are recorded.'
-              : 'The map needs at least one recorded merged pull request.'}
-          </p>
-        </div>
-      );
-    }
-  }
-
   return (
     <section className="panel map-area" aria-labelledby="map-heading">
-      <h1 id="map-heading">Map</h1>
+      <h1 id="map-heading" className="sr-only">
+        Map
+      </h1>
       <p className="sr-only">{merge ? `Merge scope: PR #${merge.number}` : 'The whole repository. Select a merged PR in the Merged PRs tab to mark the files it landed.'}</p>
       {merge && <MergeBanner merge={merge} />}
+      {merge && (inventory?.state === 'error' || (inventory?.state === 'ready' && inventory.value.state === 'unavailable')) && (
+        <Notice title="Landed files unavailable">The comparison for this merge is unavailable, so no files are highlighted. Pick another merge or try again later.</Notice>
+      )}
+      {merge && inventory?.state === 'ready' && inventory.value.state === 'available' && !files.length && (
+        <Notice title="No files changed" tone="info">The pinned revisions have identical trees, so no files are highlighted.</Notice>
+      )}
       {body}
     </section>
   );
 }
 
-function WholeMap({
-  repository,
-  revision,
-  selectedPath,
-  onSelectPath,
-}: {
-  repository: RepositorySummary;
-  revision: string;
-  selectedPath?: string;
-  onSelectPath: (path: string) => void;
-}) {
-  const directory = useWorkspace((state) => state.mapDirectory);
-  return (
-    <RepositoryMap
-      key={`${repository.id}:${revision}`}
-      repository={repository}
-      revision={revision}
-      files={[]}
-      directory={directory}
-      onOpenDirectory={workspaceStore().getState().setMapDirectory}
-      selectedPath={selectedPath}
-      onSelectPath={onSelectPath}
-    />
-  );
-}
-
-function MapViews({
+function SceneView({
   repository,
   merge,
   files,
   selectedPath,
   onSelectPath,
-  changes,
+  onOpenDiff,
+  onAskInChat,
+  onClear,
   revision,
   revisionState,
   findings,
   impactSelection,
   onSelectImpact,
   onMergesFor,
-  onSelectChangedPath,
-  path,
 }: {
   repository: RepositorySummary;
   merge?: MergeRecord;
@@ -173,71 +144,41 @@ function MapViews({
   impactSelection?: ImpactSelection;
   onSelectImpact: (selection: ImpactSelection) => void;
   onMergesFor: (path: string) => void;
-  onSelectChangedPath: (path: string) => void;
   files: readonly ChangedPath[];
   selectedPath?: string;
   onSelectPath: (path: string) => void;
-  changes: ReactNode;
-  /** The call path of the selected impact, drawn as a list-style graph. */
-  path?: ReactNode;
+  onOpenDiff: (path: string) => void;
+  onAskInChat: (path: string) => void;
+  onClear: () => void;
 }) {
-  const scene = useWorkspace((state) => state);
-  const { mapView, mapDirectory: directory, sceneView, filters, focus, hops, expandedPackages } = scene;
+  const { sceneView, filters, focus, hops, expandedPackages } = useWorkspace((state) => state);
   const actions = workspaceStore().getState();
-  const graph = {
-    id: 'graph',
-    label: 'Graph',
-    content: (
-      <MapCanvas
-        repository={repository}
-        revision={revision}
-        revisionState={revisionState}
-        mergeNumber={merge?.number}
-        changed={files}
-        findings={findings}
-        selectedPath={selectedPath}
-        onSelectPath={onSelectChangedPath}
-        impactSelection={impactSelection}
-        onSelectImpact={onSelectImpact}
-        view={sceneView}
-        onView={actions.setSceneView}
-        filters={filters}
-        onToggleFilter={actions.toggleFilter}
-        focus={focus}
-        hops={hops}
-        onFocus={actions.setFocus}
-        onHops={actions.setHops}
-        expanded={expandedPackages}
-        onTogglePackage={actions.togglePackage}
-        onMergesFor={onMergesFor}
-      />
-    ),
-  };
-  const tabs = merge
-    ? [
-        graph,
-        { id: 'changes', label: 'Changed files', content: changes },
-        {
-          id: 'repository',
-          label: 'Folders',
-          content: (
-            <RepositoryMap
-              repository={repository}
-              revision={merge.landed}
-              files={files}
-              directory={directory}
-              onOpenDirectory={actions.setMapDirectory}
-              selectedPath={selectedPath}
-              onSelectPath={onSelectPath}
-            />
-          ),
-        },
-      ]
-    : [graph];
-  if (path) tabs.splice(1, 0, { id: 'path', label: 'Impact path', content: path });
   return (
-    <div className="map-views" data-single={tabs.length === 1 ? 'true' : undefined}>
-      <Tabs label="Map view" idPrefix="map" active={mapView} onChange={(id) => actions.setMapView(id as MapView)} tabs={tabs} />
-    </div>
+    <MapCanvas
+      repository={repository}
+      revision={revision}
+      revisionState={revisionState}
+      mergeNumber={merge?.number}
+      changed={files}
+      findings={findings}
+      selectedPath={selectedPath}
+      onSelectPath={onSelectPath}
+      onOpenDiff={onOpenDiff}
+      onAskInChat={onAskInChat}
+      onClear={onClear}
+      impactSelection={impactSelection}
+      onSelectImpact={onSelectImpact}
+      view={sceneView}
+      onView={actions.setSceneView}
+      filters={filters}
+      onToggleFilter={actions.toggleFilter}
+      focus={focus}
+      hops={hops}
+      onFocus={actions.setFocus}
+      onHops={actions.setHops}
+      expanded={expandedPackages}
+      onTogglePackage={actions.togglePackage}
+      onMergesFor={onMergesFor}
+    />
   );
 }

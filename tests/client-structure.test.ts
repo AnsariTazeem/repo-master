@@ -36,3 +36,31 @@ test("the report dock keeps its header, resize handle and collapse control", () 
   assert.match(dock, /DockToggle/);
   assert.match(dock, /Tabs/);
 });
+
+test("the merged PR list shows no revision range", () => {
+  const list = read("panels/merged-prs.tsx");
+  assert.doesNotMatch(list, /shortRevision/);
+  assert.doesNotMatch(list, /merge\.(before|landed)/);
+});
+
+test("the report dock shows short revisions only", () => {
+  const dock = read("panels/report-dock.tsx");
+  assert.match(dock, /shortHead\(merge\.before\)/);
+  assert.match(dock, /shortHead\(merge\.landed\)/);
+  assert.doesNotMatch(dock, /\{merge\.(before|landed)\}/);
+  assert.doesNotMatch(read("panels/diff.tsx"), /\{merge\.(before|landed)\}/);
+});
+
+test("the 3D scene adds a bloom pass and stays dark in both themes", () => {
+  const canvas = read("panels/map-3d-canvas.tsx");
+  assert.match(canvas, /UnrealBloomPass/);
+  assert.match(canvas, /EffectComposer/);
+  assert.match(canvas, /attach="background"/);
+  assert.match(read("style.css"), /\[data-theme='light'\] \.map3d \{[^}]*--background: oklch\(0\.145 0 0\)/);
+});
+
+test("unfinished easing snaps to its targets after a deadline so the frame loop can go idle", () => {
+  const canvas = read("panels/map-3d-canvas.tsx");
+  assert.match(canvas, /deadline/);
+  assert.match(canvas, /now > state\.deadline/);
+});

@@ -4,20 +4,10 @@ import type { PatchHunk } from './api.ts';
 import { changeVisible, type MapFilters } from './map-scene.ts';
 import { plural } from './format.ts';
 
-export const shortRevision7 = (revision: string) => revision.slice(0, 7);
-
 interface GroupLike {
   label: string;
   count: number;
   files: readonly { path: string; status: ChangedPath['status'] }[];
-}
-
-/** One sentence naming the merge scale and its largest groups. */
-export function overviewSummary(report: { changedFiles: number; groups: readonly GroupLike[] }): string {
-  if (!report.changedFiles) return 'The merge changed no files.';
-  const names = report.groups.slice(0, 2).map((group) => group.label.toLowerCase());
-  const where = names.length ? ` Most of it is in ${names.join(' and ')}.` : '';
-  return `This merge changed ${plural(report.changedFiles, 'file')} in ${plural(report.groups.length, 'group')}.${where}`;
 }
 
 const statusWords = { A: 'added', D: 'deleted', M: 'edited', T: 'edited' } as const;
@@ -78,9 +68,6 @@ export function patchCounts(hunks: readonly PatchHunk[]): { added: number; remov
   }
   return { added, removed };
 }
-
-/** Next hunk index for Previous or Next, kept inside the patch. */
-export const stepHunk = (index: number, total: number, direction: 1 | -1) => Math.min(Math.max(index + direction, 0), Math.max(total - 1, 0));
 
 export interface CallBox {
   id: string;

@@ -2,15 +2,29 @@ import { rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { directoryBytes } from '../git/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
+import { forgetWorkspaces } from '../packages/index.ts';
 import { type GithubClient, GithubError, RequestError, findRepository, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
 import type { Store } from '../store/index.ts';
 import type { Importer } from './importer.ts';
 
 export interface ImportService {
   /** Validates the request, resolves the repository on GitHub, queues the import and returns promptly. */
-  submit(input: { url?: unknown; branch?: unknown }, visitorId?: string): Promise<{ id: string; owner: string; name: string; defaultBranch: string; branch: string; status: string }>;
+  submit(input: { url?: unknown; branch?: unknown }, visitorId?: string): Promise<ImportSummary>;
   /** Queues the next page of older merged pull requests for a repository that was imported before. */
-  loadOlder(owner: string, name: string): { id: string; owner: string; name: string; defaultBranch: string; branch: string; status: string };
+  loadOlder(owner: string, name: string): ImportSummary;
+}
+
+export interface ImportSummary {
+  id: string;
+  owner: string;
+  name: string;
+  defaultBranch: string;
+  branch: string;
+  status: string;
+  /** Place in the job queue while the import waits, starting at 1. */
+  queuePosition?: number;
+  /** Why the import waits, for example until the GitHub API budget resets. */
+  failureReason?: string;
 }
 
 export interface ImportLimits {
@@ -36,7 +50,7 @@ export function createImportService({
 }: {
   store: Store;
   github: GithubClient;
-  importer: Importer;
+  importer: Pick<Importer, 'kick'>;
   now?: () => number;
   limits?: ImportLimits;
   /** Directory holding the Git data; required for the Git data cap. */
@@ -59,6 +73,7 @@ export function createImportService({
       const path = localRepositoryPath(gitRoot, victim);
       const size = await directoryBytes(path);
       store.removeRepository(victim.owner, victim.name);
+      forgetWorkspaces(path);
       await rm(path, { recursive: true, force: true });
       await rmdir(dirname(path)).catch(() => undefined);
       used -= size;
@@ -76,14 +91,52 @@ export function createImportService({
     throw error;
   };
 
-  const summarize = (repository: NonNullable<ReturnType<typeof findRepository>>) => ({
-    id: repositoryId(repository),
-    owner: repository.owner,
-    name: repository.name,
-    defaultBranch: repository.defaultBranch,
-    branch: repository.branch ?? repository.defaultBranch,
-    status: repository.status === 'active' ? 'ready' : (repository.status ?? 'queued'),
-  });
+  const resetTime = () => {
+    const resetAt = github.status?.().resetAt;
+    return resetAt ? Math.max(now(), resetAt * 1000) : now() + 60_000;
+  };
+  const queueUntilReset = (ref: { owner: string; name: string }, branch: string | undefined, visitorId: string | undefined) => {
+    const known = findRepository(store, ref.owner, ref.name);
+    if (!known) {
+      if (maxRepositories && store.repositories().length >= maxRepositories) {
+        throw new RequestError(`This server already holds its limit of ${maxRepositories} repositories. Try again later.`, 'storage-full');
+      }
+      if (visitorId && maxPerVisitor && store.members(visitorId).size >= maxPerVisitor) {
+        throw new RequestError(`Your collection already holds ${maxPerVisitor} repositories. Remove one to add another.`, 'forbidden');
+      }
+      const at = resetTime();
+      store.enqueueImport(
+        {
+          owner: ref.owner,
+          name: ref.name,
+          defaultBranch: '',
+          branch,
+          visitorId,
+          runAfter: at,
+          reason: `The GitHub API rate limit was reached. Retrying after ${new Date(at).toISOString()}.`,
+        },
+        now(),
+      );
+    }
+    if (visitorId) store.add(visitorId, ref.owner, ref.name);
+    importer.kick();
+    return summarize(findRepository(store, ref.owner, ref.name)!);
+  };
+
+  const summarize = (repository: NonNullable<ReturnType<typeof findRepository>>): ImportSummary => {
+    const status = repository.status === 'active' ? 'ready' : (repository.status ?? 'queued');
+    const position = status === 'queued' ? store.queuePosition(repository.owner, repository.name, now()) : undefined;
+    return {
+      id: repositoryId(repository),
+      owner: repository.owner,
+      name: repository.name,
+      defaultBranch: repository.defaultBranch,
+      branch: repository.branch ?? repository.defaultBranch,
+      status,
+      ...(position ? { queuePosition: position } : {}),
+      ...(status === 'queued' && repository.failureReason ? { failureReason: repository.failureReason } : {}),
+    };
+  };
 
   return {
     loadOlder(owner, name) {
@@ -103,7 +156,12 @@ export function createImportService({
       const ref = parseRepositoryUrl(url);
       const branch = parseBranch(requested);
       checkOwner(ref.owner);
-      const identity = await github.repository(ref.owner, ref.name).catch(unavailable);
+      const identity = await github.repository(ref.owner, ref.name).catch((error: unknown) => {
+        // When the shared GitHub API budget is spent, the import waits in the queue instead of failing.
+        if (error instanceof GithubError && error.status === 429) return undefined;
+        return unavailable(error);
+      });
+      if (!identity) return queueUntilReset(ref, branch, visitorId);
       checkOwner(identity.owner);
       if (maxRepositories) {
         const known = store.repositories();
@@ -124,9 +182,11 @@ export function createImportService({
       const existing = findRepository(store, identity.owner, identity.name);
       const reusable =
         visitorId && existing && existing.status !== 'failed' && (!branch || branch === (existing.branch ?? existing.defaultBranch));
-      if (!reusable) {
-        await makeRoom(identity);
-        store.enqueueImport({ ...identity, branch }, now());
+      // A repository whose last import stopped at its time limit continues where it stopped.
+      const unfinished = existing?.merges.some((merge) => merge.status === 'queued') ?? false;
+      if (!reusable || unfinished) {
+        if (!reusable) await makeRoom(identity);
+        store.enqueueImport({ ...identity, branch, visitorId }, now());
       }
       if (visitorId) store.add(visitorId, identity.owner, identity.name);
       const repository = findRepository(store, identity.owner, identity.name)!;

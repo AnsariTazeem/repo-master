@@ -9,7 +9,15 @@ export const maxWorkerCount = 8;
 export const defaultCollectionLimit = 20;
 export const defaultFetchLimits = { maxBytes: 64 * 1024 * 1024, maxFiles: 4000 };
 export const defaultSieModel = 'Qwen/Qwen3-Reranker-0.6B';
+export const defaultSieEmbedModel = 'BAAI/bge-m3';
+export const defaultChunkCap = 2000;
+export const defaultEmbedBatch = 16;
+export const defaultChatPerDay = 200;
+export const defaultOverviewPerDay = 40;
 export const defaultSieUrl = 'https://api.superlinked.com';
+
+export const defaultQueue = { concurrency: 2, importsPerVisitor: 1, indexJobsPerVisitor: 1, repositoryMs: 15 * 60_000, mergeMs: 2 * 60_000 };
+export const defaultTree = { maxFiles: 1_000_000, timeMs: 60_000, mapNodes: 200 };
 
 export class ConfigError extends Error {}
 
@@ -51,6 +59,8 @@ function parsePort(value: string | undefined): number {
 export interface Config {
   host: string;
   port: number;
+  /** Shared value presented by the reverse proxy when this API is private to that proxy. */
+  originSecret?: string;
   /** Absolute path of the SQLite database. */
   databasePath: string;
   /** Absolute path of the directory that holds local Git data. */
@@ -64,8 +74,14 @@ export interface Config {
   fetch: { maxBytes: number; maxFiles: number };
   github: { token?: string };
   imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number };
-  limits: { importPerHour: number; chatPerMinute: number; trustProxy?: string };
-  sie: { apiKey?: string; model: string; baseUrl: string };
+  limits: { importPerHour: number; chatPerMinute: number; chatPerDay: number; overviewPerDay: number; trustProxy?: string };
+  sie: { apiKey?: string; model: string; embedModel: string; baseUrl: string };
+  /** Job queue: imports run at once, per-visitor running limits, and time limits per repository import and per merge. */
+  queue: { concurrency: number; importsPerVisitor: number; indexJobsPerVisitor: number; repositoryMs: number; mergeMs: number };
+  /** Reading one revision's tree: most files, longest listing time, and most nodes in the package map. */
+  tree: { maxFiles: number; timeMs: number; mapNodes: number };
+  /** Semantic index: most embedded chunks kept per repository and texts sent per embedding call. */
+  embeddings: { chunkCap: number; batchSize: number };
 }
 
 /** Builds the settings from an environment; defaults apply to unset values and invalid values are rejected where noted. */
@@ -74,6 +90,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     host: env.HOST ?? '127.0.0.1',
     port: parsePort(env.PORT),
+    originSecret: env.ORIGIN_SECRET || undefined,
     databasePath: resolve(env.REPO_MASTER_DATA ?? defaultDatabasePath),
     gitRoot: resolve(env.REPO_MASTER_GIT_ROOT ?? defaultGitRoot),
     workers: workerCount(env.REPO_MASTER_WORKERS),
@@ -93,12 +110,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     limits: {
       importPerHour: parseLimit(env.REPO_MASTER_IMPORT_LIMIT) ?? 20,
       chatPerMinute: parseLimit(env.REPO_MASTER_CHAT_LIMIT) ?? 30,
+      chatPerDay: parseLimit(env.REPO_MASTER_CHAT_DAILY_LIMIT) ?? defaultChatPerDay,
+      overviewPerDay: parseLimit(env.REPO_MASTER_OVERVIEW_DAILY_LIMIT) ?? defaultOverviewPerDay,
       trustProxy: parseTrustProxy(env.REPO_MASTER_TRUST_PROXY),
     },
     sie: {
       apiKey: env.SIE_API_KEY?.trim() || undefined,
       model: env.SIE_RERANK_MODEL?.trim() ?? defaultSieModel,
+      embedModel: env.SIE_EMBED_MODEL?.trim() || defaultSieEmbedModel,
       baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
+    },
+    queue: {
+      concurrency: Math.min(positiveInteger(env.REPO_MASTER_IMPORT_CONCURRENCY, defaultQueue.concurrency), maxWorkerCount),
+      importsPerVisitor: positiveInteger(env.REPO_MASTER_VISITOR_IMPORTS, defaultQueue.importsPerVisitor),
+      indexJobsPerVisitor: positiveInteger(env.REPO_MASTER_VISITOR_INDEX_JOBS, defaultQueue.indexJobsPerVisitor),
+      repositoryMs: positiveInteger(env.REPO_MASTER_IMPORT_TIME_MS, defaultQueue.repositoryMs),
+      mergeMs: positiveInteger(env.REPO_MASTER_MERGE_TIME_MS, defaultQueue.mergeMs),
+    },
+    tree: {
+      maxFiles: positiveInteger(env.REPO_MASTER_TREE_FILES, defaultTree.maxFiles),
+      timeMs: positiveInteger(env.REPO_MASTER_TREE_TIME_MS, defaultTree.timeMs),
+      mapNodes: Math.max(2, positiveInteger(env.REPO_MASTER_MAP_NODES, defaultTree.mapNodes)),
+    },
+    embeddings: {
+      chunkCap: positiveInteger(env.REPO_MASTER_EMBED_CHUNK_CAP, defaultChunkCap),
+      batchSize: Math.min(positiveInteger(env.REPO_MASTER_EMBED_BATCH, defaultEmbedBatch), 128),
     },
   };
 }

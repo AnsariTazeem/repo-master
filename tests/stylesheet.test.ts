@@ -44,10 +44,11 @@ test("design tokens define the dark and light themes and the status colours", ()
   for (const colour of ["#ef4444", "#22c55e", "#f59e0b", "#6b7280"]) assert.ok(root.includes(colour), `${colour} is missing`);
 });
 
-test("the stylesheet has thin scrollbars, a glass surface and no motion under reduced motion", () => {
+test("the stylesheet has thin scrollbars, flat surfaces and no motion under reduced motion", () => {
   const css = stylesheet();
   assert.match(css, /::-webkit-scrollbar\s*\{[^}]*width:\s*4px/);
-  assert.match(css, /\.glass\s*\{[^}]*backdrop-filter:\s*blur\(12px\)/);
+  assert.ok(!/backdrop-filter/.test(css), "surfaces are solid, without blur");
+  assert.match(css, /\.map3d-card\s*\{[^}]*background:\s*var\(--card\)|\.map3d-card,[^{]*\{[^}]*background:\s*var\(--card\)/);
   const reduced = css.slice(css.indexOf("prefers-reduced-motion"));
   assert.match(reduced, /animation:\s*none/);
   for (const name of ["fade-in", "slide-in", "blur-in"]) assert.ok(css.includes(`@keyframes ${name}`), `${name} keyframes missing`);
@@ -63,4 +64,10 @@ test("repository rows set their own background and text colour so dark theme sta
 test("the start page shows while the repository list is loading and nothing is selected", () => {
   const main = readFileSync(new URL("../src/client/main.tsx", import.meta.url), "utf8");
   assert.match(main, /!selection\.repository \|\|/);
+});
+
+test("the report dock has a solid surface so the 2D map does not show through", () => {
+  const css = readFileSync(new URL("../src/client/style.css", import.meta.url), "utf8");
+  const rule = css.match(/\.dock\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(rule, /background:\s*var\(--card\)/);
 });

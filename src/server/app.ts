@@ -1,17 +1,25 @@
 import fastifyStatic from '@fastify/static';
 import fastify from 'fastify';
-import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, defaultCatalog, isIndexing, useRepository } from './repositories/index.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
 import { createChatLogs } from './chat/index.ts';
+import type { WorkspaceBudget } from './packages/index.ts';
 import type { VisitorCollections } from './visitors/index.ts';
+import type { SemanticSearch } from './embeddings/index.ts';
+import type { SieUsageStore } from './sie/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
 import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
+  originSecret?: string;
   /** Directory holding read-only local Git data; missing data is reported as unavailable. */
   gitRoot?: string;
+  /** Most nodes the package map returns. */
+  mapNodeCap?: number;
+  /** Limits for reading one revision's package structure. */
+  workspaceBudget?: WorkspaceBudget;
   /** In-memory repositories, mainly for tests. Ignored when `store` is given. */
   catalog?: RepositoryRecord[];
   /** Persistent source of repositories and merges. */
@@ -28,6 +36,10 @@ export interface AppOptions {
   patchLimit?: number;
   /** Settings for the hosted reranker, mainly a replacement `fetch` for tests. */
   rerank?: RankOptions;
+  /** Semantic search over embedded code; without it search stays lexical. */
+  semantic?: SemanticSearch;
+  /** Per-day record of hosted model calls; its credit total is part of the health report. */
+  sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
   /** Per-client request limits for a public deployment; without them requests are not limited. */
   limits?: RateLimitSettings;
   /** Gives each visitor a private collection of repositories; without it every request sees every repository. */
@@ -36,8 +48,11 @@ export interface AppOptions {
 
 export function createApp({
   clientRoot,
+  originSecret,
   gitRoot,
-  catalog = defaultCatalog,
+  mapNodeCap,
+  workspaceBudget,
+  catalog = [],
   store,
   imports,
   github,
@@ -45,11 +60,13 @@ export function createApp({
   backgroundIndexing,
   patchLimit,
   rerank,
+  semantic,
+  sieUsage,
   limits,
   visitors,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
-  applySecurity(app);
+  applySecurity(app, originSecret);
   registerErrorHandler(app);
   if (visitors) registerVisitors(app);
   const source: CatalogSource = store ?? { repositories: () => catalog };
@@ -65,12 +82,16 @@ export function createApp({
   registerRoutes(app, {
     source,
     gitRoot,
+    mapNodeCap,
+    workspaceBudget,
     imports,
     github,
     graph,
     backgroundIndexing,
     patchLimit,
     rerank,
+    semantic,
+    sieUsage,
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
     visitors,

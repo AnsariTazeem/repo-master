@@ -1,0 +1,462 @@
+// Browser check of the whole workflow against the public Rocket.Chat #40991 fixture. Populate it with `npm run fixture:fetch`.
+import { fixtureGitRoot } from './support/repository-fixtures.ts';
+import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { chromium, type Page } from 'playwright-core';
+import { horizontalScroll, lowContrastText, overlappingControls } from './support/page-checks.ts';
+import { buildClient, startWorkflowApp, type WorkflowApp } from './support/workflow-app.ts';
+
+const gitRoot = fixtureGitRoot;
+const shots = process.env.REPO_MASTER_SCREENSHOTS;
+const submitRepository = async (page: Page) => {
+  await page.getByLabel('Public GitHub URL').fill('https://github.com/RocketChat/Rocket.Chat');
+  await page.getByRole('button', { name: 'Open repository', exact: true }).click();
+};
+const repositoryUrl = '/?repository=RocketChat%2FRocket.Chat';
+const hash = /\b[0-9a-f]{8,40}\b/;
+const placeholders = /lorem|undefined|\bnull\b|NaN|\[object|TODO|placeholder/i;
+
+/** Moves over the map until a node is under the cursor; returns that point. */
+async function findNode(page: any) {
+  const box = await page.locator('.map3d canvas').boundingBox();
+  for (let y = box.y + 30; y < box.y + box.height - 10; y += 12) {
+    for (let x = box.x + 20; x < box.x + box.width - 10; x += 12) {
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(25);
+      if (await page.locator('.map3d-hover:not([hidden])').count()) return { x, y };
+    }
+  }
+  throw new Error('no node found under the cursor');
+}
+
+const frameCount = (page: any): Promise<number> => page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => Number(canvas.dataset.frames ?? 0));
+
+/** Waits until the map stops drawing, so the camera and the nodes are at rest. */
+async function settle(page: any) {
+  let last = await frameCount(page);
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    await page.waitForTimeout(700);
+    const now = await frameCount(page);
+    if (now === last) return;
+    last = now;
+  }
+  throw new Error('the map kept drawing');
+}
+
+let app: WorkflowApp;
+let removeClient: () => void;
+let browser: any;
+const hostedKey = process.env.SIE_API_KEY;
+before(async () => {
+  delete process.env.SIE_API_KEY;
+  const client = buildClient();
+  removeClient = client.remove;
+  app = await startWorkflowApp(client.directory, gitRoot);
+  browser = await chromium.launch();
+});
+after(async () => {
+  if (hostedKey !== undefined) process.env.SIE_API_KEY = hostedKey;
+  await browser?.close();
+  await app?.close();
+  removeClient?.();
+});
+
+/** A visitor's browser window that records console errors and checks the screen after every step. */
+async function visitor(viewport = { width: 1440, height: 900 }, options: Record<string, unknown> = {}) {
+  const context = await browser.newContext({ viewport, ...options });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('console', (message: any) => message.type() === 'error' && errors.push(message.text()));
+  page.on('pageerror', (error: Error) => errors.push(String(error)));
+  let count = 0;
+  const check = async (step: string, { contrast = true } = {}) => {
+    const problems = [
+      ...errors.splice(0).map((error) => `console error: ${error}`),
+      ...(await horizontalScroll(page)),
+      ...(await overlappingControls(page)),
+      ...(contrast ? await lowContrastText(page) : []),
+    ];
+    // Source code and file names may contain any word, so only the interface text is checked for placeholders.
+    const text: string = await page.evaluate(() => {
+      const copy = document.body.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('code, .hunk, .line-text, .chat-question').forEach((node) => node.remove());
+      document.body.append(copy);
+      const visible = copy.innerText;
+      copy.remove();
+      return visible;
+    });
+    if (hash.test(text)) problems.push(`raw hash on screen: ${hash.exec(text)![0]}`);
+    if (placeholders.test(text)) problems.push(`placeholder text on screen: ${placeholders.exec(text)![0]}`);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `${String(++count).padStart(2, '0')}-${viewport.width}-${step.replace(/\W+/g, '-')}.png`) });
+    }
+    deepStrictEqual(problems, [], `${step} at ${viewport.width}px`);
+  };
+  return { context, page, check };
+}
+
+test('a visitor can follow the whole workflow in the browser', async () => {
+  const { context, page, check } = await visitor();
+  try {
+    await page.goto(app.url);
+    await page.getByRole('heading', { name: 'Open a repository' }).waitFor();
+    await check('start page');
+
+    await page.getByLabel('Public GitHub URL').fill('not a url');
+    await page.getByRole('button', { name: 'Open repository' }).click();
+    await page.getByRole('alert').filter({ hasText: 'Enter a repository as owner/name' }).waitFor();
+    strictEqual(await page.getByLabel('Public GitHub URL').getAttribute('aria-invalid'), 'true');
+    await check('bad address');
+
+    await submitRepository(page);
+    const navigation = page.getByRole('complementary', { name: 'Repository navigation' });
+    await navigation.getByRole('button', { name: 'apps', exact: true }).waitFor();
+    const map = page.locator('.map3d[data-ready="true"]');
+    await map.waitFor();
+    ok(Number(await map.getAttribute('data-nodes')) > 0, 'the 3D map draws the repository');
+    strictEqual(await map.getAttribute('data-highlight'), 'false');
+    // The WebGL buffer is not kept between frames, so the drawn pixels are read from a screenshot.
+    const shot: Buffer = await page.locator('.map3d canvas').screenshot();
+    const colours = await page.evaluate(async (source: string) => {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+      const copy = document.createElement('canvas');
+      copy.width = 64;
+      copy.height = 64;
+      const context = copy.getContext('2d')!;
+      context.drawImage(image, 0, 0, 64, 64);
+      const pixels = context.getImageData(0, 0, 64, 64).data;
+      return new Set(Array.from({ length: pixels.length / 4 }, (_, index) => pixels.slice(index * 4, index * 4 + 3).join())).size;
+    }, `data:image/png;base64,${shot.toString('base64')}`);
+    ok(colours > 8, 'the 3D canvas is not blank');
+    await check('repository opened');
+
+    const display = page.getByRole('group', { name: 'Map display' });
+    for (const name of ['Labels', 'Clusters']) {
+      await display.getByRole('button', { name, exact: true }).click();
+      strictEqual(await display.getByRole('button', { name, exact: true }).getAttribute('aria-pressed'), 'false');
+    }
+    await page.locator('.map3d-label').first().waitFor({ state: 'detached' });
+    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    await page.locator('.map3d[data-edges="0"]').waitFor();
+    await check('map toggles off');
+    for (const name of ['Labels', 'Edges', 'Clusters']) await display.getByRole('button', { name, exact: true }).click();
+    ok(Number(await map.getAttribute('data-edges')) > 0, 'edges are drawn again');
+    await page.locator('.map3d-label').first().waitFor();
+
+    // The scene draws only on demand: once it settles, no further frames are drawn.
+    await settle(page);
+    const idleStart = await frameCount(page);
+    await page.waitForTimeout(1200);
+    strictEqual(await frameCount(page), idleStart, 'an idle map draws no frames');
+
+    // Orbit with and without edges; the frame rates are printed for the record.
+    ok(Number(await map.getAttribute('data-edges')) > 0);
+    const canvasBox = await page.locator('.map3d canvas').boundingBox();
+    const orbitRate = async () => {
+      const startFrames = await frameCount(page);
+      const started = performance.now();
+      await page.mouse.move(canvasBox.x + 300, canvasBox.y + 300);
+      await page.mouse.down();
+      for (let step = 0; step < 20; step += 1) {
+        await page.mouse.move(canvasBox.x + 300 + step * 6, canvasBox.y + 300 + Math.sin(step / 8) * 40);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      }
+      await page.mouse.up();
+      const rate = ((await frameCount(page)) - startFrames) / ((performance.now() - started) / 1000);
+      await settle(page);
+      return rate;
+    };
+    const withEdges = await orbitRate();
+    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    await page.locator('.map3d[data-edges="0"]').waitFor();
+    const withoutEdges = await orbitRate();
+    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    console.log(`orbit frame rate: ${withEdges.toFixed(1)} fps with edges, ${withoutEdges.toFixed(1)} fps without`);
+    // The rate depends on the machine's graphics, so the check only asks that orbiting with edges keeps drawing.
+    ok(withEdges > 0 && withoutEdges > 0, 'the map draws while orbiting');
+    await settle(page);
+
+    // The hover label belongs to the node under the cursor: it sits beside the node and names it.
+    const at = await findNode(page);
+    const hover = page.locator('.map3d-hover');
+    const nodePath = (await hover.getAttribute('data-node'))!;
+    const name = await page.locator('.map3d-hover-name').innerText();
+    strictEqual(name, nodePath.slice(nodePath.lastIndexOf('/') + 1));
+    const nodeAt = { x: Number(await hover.getAttribute('data-node-x')), y: Number(await hover.getAttribute('data-node-y')) };
+    ok(Math.hypot(nodeAt.x - at.x, nodeAt.y - at.y) < 14, 'the hovered node is under the cursor');
+    const labelBox = await page.locator('.map3d-hover-name').boundingBox();
+    const nearestX = Math.max(labelBox.x, Math.min(nodeAt.x, labelBox.x + labelBox.width));
+    const nearestY = Math.max(labelBox.y, Math.min(nodeAt.y, labelBox.y + labelBox.height));
+    ok(Math.hypot(nearestX - nodeAt.x, nearestY - nodeAt.y) < 60, 'the label sits next to its node');
+    ok((await page.locator('.map3d-node-label').count()) === 0, 'other labels are hidden while hovering');
+    strictEqual(await page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => canvas.style.cursor), 'pointer');
+    await page.mouse.move(canvasBox.x + 2, canvasBox.y + 2);
+    await page.locator('.map3d-hover[hidden]').waitFor({ state: 'attached' });
+    strictEqual(await page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => canvas.style.cursor), '');
+
+    // Clicking selects the hovered node; 2D and 3D show the same graph and keep the selection.
+    const again = await findNode(page);
+    const clicked = (await hover.getAttribute('data-node'))!;
+    await page.mouse.click(again.x, again.y);
+    await page.locator(`.map3d[data-focus="${clicked}"]`).waitFor();
+    await page.getByRole('region', { name: 'Selected file' }).getByText(clicked).waitFor();
+    const dimension = page.getByRole('group', { name: 'Map dimension' });
+    const nodes = await map.getAttribute('data-nodes');
+    await dimension.getByRole('button', { name: '2D' }).click();
+    await page.locator('.map3d[data-mode="2d"]').waitFor();
+    strictEqual(await map.getAttribute('data-nodes'), nodes, 'the 2D map has the same nodes');
+    strictEqual(await map.getAttribute('data-focus'), clicked, 'the selection survives the switch to 2D');
+    await check('repository 2D');
+    await dimension.getByRole('button', { name: '3D' }).click();
+    await page.locator('.map3d[data-mode="3d"]').waitFor();
+    strictEqual(await map.getAttribute('data-focus'), clicked, 'the selection survives the switch to 3D');
+    await check('repository 3D again');
+    ok((await page.getByRole('region', { name: 'Report dock' }).count()) === 0, 'the repository view has no dock');
+    await page.getByRole('button', { name: 'Close file details' }).click();
+    await page.locator('.map3d[data-focus=""]').waitFor();
+    await map.waitFor();
+
+    await page.getByRole('tab', { name: 'Merged PRs' }).click();
+    await page.getByPlaceholder('PR number, title or author').fill('40991');
+    const row = page.getByRole('button', { name: /#40991/ });
+    await row.waitFor();
+    await page.getByRole('button', { name: /#43647/ }).waitFor({ state: 'detached' });
+    await check('merged PRs searched');
+
+    await row.click();
+    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+    const banner = page.getByRole('status', { name: 'Pull request summary' });
+    ok((await banner.innerText()).includes('#40991'), 'the banner names the selected PR');
+    await check('merge highlighted in 3D');
+
+    await display.getByRole('button', { name: 'Filter' }).click();
+    const filter = page.getByRole('group', { name: 'Filter the map' });
+    const shown = Number(await map.getAttribute('data-visible-nodes'));
+    await filter.getByRole('button', { name: 'Added', exact: true }).click();
+    strictEqual(await filter.getByRole('button', { name: 'Added', exact: true }).getAttribute('aria-pressed'), 'false');
+    await filter.getByText('1 hidden').waitFor();
+    strictEqual(Number(await map.getAttribute('data-visible-nodes')), shown - 1);
+    await check('3D filter');
+    await filter.getByRole('button', { name: 'Reset' }).click();
+    await filter.getByText('0 hidden').waitFor();
+    strictEqual(Number(await map.getAttribute('data-visible-nodes')), shown);
+    await page.keyboard.press('Escape');
+    await filter.waitFor({ state: 'detached' });
+    strictEqual(new URL(page.url()).searchParams.get('merge'), '40991', 'closing the filter keeps the merge');
+
+    // Wide windows always show the legend; narrow ones put it behind an info button.
+    ok(!(await page.getByRole('button', { name: 'Colour legend' }).isVisible()), 'the legend needs no toggle on a wide window');
+    const legend = await page.getByRole('list', { name: 'Colours' }).innerText();
+    ok(legend.includes('Changed') && legend.includes('Added'), 'the legend lists the colours in view');
+    ok(!legend.includes('Deleted'), 'the legend leaves out colours not in view');
+
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    await dock.waitFor();
+    strictEqual(await page.locator('.map3d').getAttribute('data-highlight'), 'true');
+    await check('merge selected');
+
+    await navigation.getByRole('tab', { name: 'Explorer' }).click();
+    const files = navigation.getByRole('list', { name: /Landed files in PR #40991/ });
+    await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).click();
+    strictEqual(await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).getAttribute('aria-pressed'), 'true');
+    ok(await files.isVisible());
+    await page.locator('.map3d[data-focus="apps/meteor/client/views/room/providers/RoomProvider.tsx"]').waitFor();
+    await check('file focused');
+
+    const card = page.getByRole('region', { name: 'Selected file' });
+    ok((await card.innerText()).includes('RoomProvider.tsx'), 'the node card shows the focused file');
+    await check('node card');
+    await card.getByRole('button', { name: 'Open diff' }).click();
+    strictEqual(await dock.getByRole('tab', { name: 'Diff' }).getAttribute('aria-selected'), 'true');
+    await dock.getByText('RoomProvider.tsx').first().waitFor();
+    await check('node card opened the diff');
+
+    // Leaving the PR: the explorer and the map return to the default branch head.
+    await navigation.getByRole('heading', { name: /^PR #40991 landed revision @ [0-9a-f]{7}$/ }).waitFor();
+    await page.getByRole('button', { name: 'Back to repository' }).first().click();
+    await navigation.getByRole('heading', { name: /^develop @ [0-9a-f]{7}$/ }).waitFor();
+    await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
+    strictEqual(new URL(page.url()).searchParams.get('merge'), null);
+    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
+    strictEqual(await page.getByRole('button', { name: 'Back to repository' }).count(), 0);
+    strictEqual(await map.getAttribute('data-nodes'), nodes, 'the map shows the whole repository again');
+    await check('back to the repository');
+    await page.getByRole('tab', { name: 'Merged PRs' }).click();
+    await page.getByRole('button', { name: /#40991/ }).click();
+    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+    await page.getByRole('region', { name: 'Report dock' }).waitFor();
+    await navigation.getByRole('tab', { name: 'Explorer' }).click();
+    await navigation.getByRole('button', { name: 'Back to repository' }).click();
+    await page.locator('.map3d[data-highlight="false"]').waitFor();
+    await page.getByRole('tab', { name: 'Merged PRs' }).click();
+    await page.getByRole('button', { name: /#40991/ }).click();
+    await page.locator('.map3d[data-highlight="true"]').waitFor();
+    await page.getByRole('region', { name: 'Report dock' }).waitFor();
+
+    await dock.getByRole('tab', { name: 'Overview' }).click();
+    await dock.getByText(/Coverage:/).waitFor();
+    await check('overview');
+    await dock.getByRole('tab', { name: 'Impact' }).click();
+    await dock.getByText(/possible effects/).waitFor();
+    await banner.getByText(/changed symbols? ·/).waitFor();
+    ok(/\d+ impacted files?/.test(await banner.innerText()), 'the banner counts impacted files');
+    await check('impact');
+    await dock.getByRole('tab', { name: 'Diff' }).click();
+    await dock.getByRole('button', { name: /useOpenRoom\.ts/ }).click();
+    await dock.getByRole('region', { name: /./ }).first().waitFor().catch(() => undefined);
+    await page.locator('.hunks .line').first().waitFor();
+    const steps = page.getByRole('group', { name: 'Step through hunks' });
+    await steps.getByText(/^Hunk 1 of \d+$/).waitFor();
+    const hunks = await page.locator('.hunk').count();
+    if (hunks > 1) {
+      await steps.getByRole('button', { name: 'Next hunk' }).click();
+      await steps.getByText(`Hunk 2 of ${hunks}`).waitFor();
+      strictEqual(await page.locator('.hunk[aria-current="true"]').getAttribute('data-hunk'), '1');
+      await steps.getByRole('button', { name: 'Previous hunk' }).click();
+      await steps.getByText(`Hunk 1 of ${hunks}`).waitFor();
+    } else {
+      ok(await steps.getByRole('button', { name: 'Next hunk' }).isDisabled(), 'a single hunk cannot be stepped');
+    }
+    await check('diff hunks');
+
+    const separator = page.getByRole('separator', { name: 'Resize report' });
+    const before = Number(await separator.getAttribute('aria-valuenow'));
+    await separator.focus();
+    await page.keyboard.press('ArrowUp');
+    ok(Number(await separator.getAttribute('aria-valuenow')) > before, 'the dock grows');
+    await check('dock resized');
+    await page.getByRole('button', { name: 'Collapse report' }).click();
+    await page.getByRole('button', { name: 'Expand report' }).waitFor();
+    await check('dock collapsed');
+    await page.getByRole('button', { name: 'Expand report' }).click();
+    await page.getByRole('button', { name: 'Collapse report' }).waitFor();
+
+    const input = page.getByPlaceholder('Ask a question about the code');
+    await input.fill('hi');
+    await input.press('Enter');
+    const reply = page.locator('.chat-answer').first();
+    await reply.waitFor();
+    ok((await reply.innerText()).length < 200, 'a greeting gets a short reply');
+    strictEqual(await reply.locator('.citation').count(), 0);
+    await check('greeting answered');
+
+    await input.fill('Does this apply to embedded rooms too, and what happens while the room data loads?');
+    await input.press('Enter');
+    const answer = page.locator('.chat-answer').nth(1);
+    await answer.waitFor();
+    const citations = answer.locator('.citation');
+    ok((await citations.count()) > 0, 'the answer cites source lines');
+    ok((await answer.innerText()).includes('useOpenRoom'));
+    await check('code question answered');
+
+    await citations.first().click();
+    await page.getByRole('region', { name: 'Cited source' }).locator('.line').first().waitFor();
+    await check('citation opened');
+
+    await page.keyboard.press('Escape');
+    await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
+    await banner.waitFor({ state: 'detached' });
+    strictEqual(new URL(page.url()).searchParams.get('merge'), null);
+    await check('back to the repository view');
+
+    const picker = page.getByRole('combobox', { name: 'Repository' });
+    strictEqual(await picker.inputValue(), 'RocketChat/Rocket.Chat');
+    await picker.selectOption({ label: 'Add repository…' });
+    await page.getByRole('heading', { name: 'Open a repository' }).waitFor();
+    await page.getByRole('heading', { name: 'Your repositories' }).waitFor();
+    await check('start page again');
+  } finally {
+    await context.close();
+  }
+});
+
+test('each visitor sees only their own repositories', async () => {
+  const first = await visitor();
+  const second = await visitor();
+  try {
+    await first.page.goto(app.url);
+    await submitRepository(first.page);
+    await first.page.getByRole('combobox', { name: 'Repository' }).waitFor();
+    await first.page.getByPlaceholder('Ask a question about the code').fill('hi');
+    await first.page.getByPlaceholder('Ask a question about the code').press('Enter');
+    await first.page.locator('.chat-answer').first().waitFor();
+
+    await second.page.goto(app.url + repositoryUrl);
+    await second.page.getByRole('heading', { name: 'Open a repository' }).waitFor();
+    await second.page.getByText('Repositories you open appear here.').waitFor();
+    strictEqual(await second.page.getByRole('combobox').count(), 0);
+    await second.check('second visitor start page');
+
+    const listed = async (visitorPage: any) =>
+      (await visitorPage.evaluate(() => fetch('/api/repositories').then((reply) => reply.json()))).repositories.map((item: { id: string }) => item.id);
+    deepStrictEqual(await listed(first.page), ['RocketChat/Rocket.Chat']);
+    deepStrictEqual(await listed(second.page), []);
+
+    await second.page.goto(app.url + repositoryUrl + '&merge=40991');
+    await second.page.getByRole('heading', { name: 'Open a repository' }).waitFor();
+    strictEqual(await second.page.locator('.chat-answer').count(), 0, 'chat history is not shared');
+    await first.check('first visitor keeps the repository');
+  } finally {
+    await first.context.close();
+    await second.context.close();
+  }
+});
+
+for (const viewport of [
+  { width: 1024, height: 768 },
+  { width: 390, height: 844 },
+]) {
+  test(`the workspace fits a ${viewport.width}px window`, async () => {
+    const { context, page, check } = await visitor(viewport);
+    try {
+      await page.goto(app.url);
+      await check('start page');
+      await submitRepository(page);
+      await page.getByRole('combobox', { name: 'Repository' }).waitFor();
+      await check('repository');
+      await page.goto(app.url + repositoryUrl + '&merge=40991');
+      await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+      await check('merge selected');
+      const legendToggle = page.getByRole('button', { name: 'Colour legend' });
+      const colours = page.getByRole('list', { name: 'Colours' });
+      if (viewport.width < 600) {
+        ok(!(await colours.isVisible()), 'the legend starts hidden on a narrow window');
+        await legendToggle.click();
+        strictEqual(await legendToggle.getAttribute('aria-expanded'), 'true');
+        await colours.waitFor();
+        await check('legend opened');
+        await legendToggle.click();
+        await colours.waitFor({ state: 'hidden' });
+      } else {
+        ok(await colours.isVisible(), 'the legend is shown on a wide window');
+      }
+      await page.keyboard.press('Escape');
+      await page.locator('.map3d[data-highlight="false"]').waitFor();
+      strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
+      await page.getByRole('group', { name: 'Map dimension' }).getByRole('button', { name: '2D' }).click();
+      await page.locator('.map3d[data-mode="2d"]').waitFor();
+      await check('repository 2D');
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test('dark theme and reduced motion keep the start page readable', async () => {
+  const { context, page, check } = await visitor({ width: 1440, height: 900 }, { reducedMotion: 'reduce', colorScheme: 'dark' });
+  try {
+    await page.goto(app.url);
+    await page.getByRole('button', { name: /Switch to (dark|light) theme/ }).waitFor();
+    await check('start page');
+    await submitRepository(page);
+    await page.getByRole('combobox', { name: 'Repository' }).waitFor();
+    await check('repository');
+  } finally {
+    await context.close();
+  }
+});

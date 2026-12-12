@@ -47,12 +47,13 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - Impact traversal walks the graph from changed symbols up to a fixed depth. Each dependent comes with the evidenced path that reaches it.
 - Retrieval ranks evidence for a question using exact matches, keyword matches and graph neighbours.
 - When `SIE_API_KEY` is set, the ranked evidence can be reranked with Superlinked SIE. Without it, the keyword ranking is used.
+- After a merge is indexed, the background worker embeds the symbols and code chunks of its landed revision with `BAAI/bge-m3` (dense and sparse outputs). Vectors are stored in SQLite by content hash, so unchanged code is never embedded twice, and the number of chunks per repository is capped. Search then fuses the keyword matches with the nearest dense neighbours and the sparse matches by reciprocal rank fusion before the rerank. Until embeddings finish, or when SIE is unavailable, search uses the keyword ranking and the rerank alone.
 - Answers cite the evidence they use, and each answer has an action log that lists the steps taken.
 
 ## Command line
 
 - `npm run index -- <owner/name> <commit-sha>` indexes one commit of a repository that is already in local Git data.
-- `npm run eval:retrieval [-- --ranker sie]` reports retrieval quality for the baseline ranker, or for SIE reranking when `--ranker sie` is given.
+- `npm run eval:retrieval [-- --ranker baseline|sie|hybrid]` reports recall@3 on the labeled questions for lexical search, rerank only (`sie`) and hybrid search with rerank (`hybrid`). Without `--ranker` it runs lexical search, and also the other two when `SIE_API_KEY` is set.
 
 ## Configuration
 
@@ -62,18 +63,33 @@ An import fetches only the commits each merge needs, as commits and trees withou
 | `PORT` | `3001` | Port the server listens on. |
 | `REPO_MASTER_DATA` | `.cache/data/repo-master.db` | Path of the SQLite database. |
 | `REPO_MASTER_GIT_ROOT` | `.cache/git` | Directory for local Git data. |
+| `REPO_MASTER_WORKERS` | `1` | Indexing jobs the API process runs concurrently. Use `0` when running the worker separately. |
+| `ORIGIN_SECRET` | unset | When set, API requests must carry this value in the `x-origin-secret` header. A health check made on the server itself is exempt. |
 | `REPO_MASTER_FETCH_BASE` | `https://github.com/` | Remote prefix used when fetching pinned revisions. |
 | `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
 | `REPO_MASTER_FETCH_FILES` | `4000` | Largest number of files fetched for one merge. |
 | `REPO_MASTER_INDEX_BUDGET` | `600` | Maximum number of files `npm run index` reads for one commit. |
+| `REPO_MASTER_IMPORT_CONCURRENCY` | `2` | Repository imports the server runs at the same time (at most 8). |
+| `REPO_MASTER_VISITOR_IMPORTS` | `1` | Imports one visitor may have running at once; waiting imports are served round-robin across visitors. |
+| `REPO_MASTER_VISITOR_INDEX_JOBS` | `1` | Indexing jobs one visitor's imports may have running at once. |
+| `REPO_MASTER_IMPORT_TIME_MS` | `900000` (15 minutes) | Time limit for one import job; merges left over stay queued and the import continues on the next open. |
+| `REPO_MASTER_MERGE_TIME_MS` | `120000` (2 minutes) | Time limit for importing one merged pull request. |
+| `REPO_MASTER_TREE_FILES` | `1000000` | Most files read from one revision's tree for the package map; larger trees are marked partial. |
+| `REPO_MASTER_TREE_TIME_MS` | `60000` | Longest time spent listing one revision's tree for the package map. |
+| `REPO_MASTER_MAP_NODES` | `200` | Most packages shown in the package map; smaller packages are grouped into one block. |
 | `GITHUB_TOKEN` | unset | GitHub API token for imports. Without it GitHub allows 60 API calls per hour; with it, 5,000. The server logs at startup whether a token is configured, never its value. |
 | `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |
 | `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
-| `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking. |
+| `SIE_EMBED_MODEL` | `BAAI/bge-m3` | Model used to embed code and questions. |
+| `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking and embedding. |
+| `REPO_MASTER_EMBED_CHUNK_CAP` | `2000` | Most embedded symbols and chunks kept per revision of a repository. |
+| `REPO_MASTER_EMBED_BATCH` | `16` | Texts sent to SIE in one embedding call (at most 128). |
+| `REPO_MASTER_CHAT_DAILY_LIMIT` | `200` | Chat messages one visitor may send per day. |
+| `REPO_MASTER_OVERVIEW_DAILY_LIMIT` | `40` | Overviews one visitor may generate per day. |
 
 ## API
 
-- `GET /api/health` returns the server status and `github: { authenticated, remaining, resetAt }`: whether a token is configured, the API calls left in the current window and when it resets. The token itself is never returned.
+- `GET /api/health` returns the server status, `github: { authenticated, remaining, resetAt }` (whether a token is configured, the API calls left in the current window and when it resets) and `sie: { creditsToday }`, the SIE credits charged on the current UTC day. The token itself is never returned.
 - `GET /api/repositories` lists repositories.
 - `POST /api/repositories` imports a repository from a GitHub URL and optional branch.
 - `GET /api/repositories/:owner/:name/merges` lists the merges of a repository.
@@ -94,17 +110,21 @@ An import fetches only the commits each merge needs, as commits and trees withou
 - Analysis is static. Runtime wiring such as dynamic dispatch is not seen.
 - Only public GitHub repositories can be imported.
 - Imports share the GitHub API rate limit. When few calls are left, imports wait in the queue instead of failing, the page shows "Waiting for GitHub until HH:MM", and they resume automatically after the reset. Set `GITHUB_TOKEN` to raise the limit from 60 to 5,000 calls per hour.
-- Reranking needs `SIE_API_KEY` and network access. Without them only the keyword ranking is available.
+- Reranking and semantic search need `SIE_API_KEY` and network access. Without them only the keyword ranking is available.
 
 ## Development and testing
 
 ```sh
+npm ci
+npx playwright-core install chromium
+npm run fixture:fetch     # fetch pinned commits for the integration tests
 npm run verify            # typecheck, tests and build
-npm run examples:prepare  # fetch and index the reference merges
 npm run check:clean-start # start from an empty data directory and check the server
 ```
 
-The reference merges are pinned merges from public repositories used by the test suite and the clean-start check.
+On Linux, use `npx playwright-core install --with-deps chromium` if Chromium's system libraries are missing.
+
+The integration tests use pinned public commits in a separate fixture directory. The clean-start check uses empty temporary storage and needs no GitHub access.
 
 ## License
 

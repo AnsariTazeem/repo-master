@@ -1,10 +1,12 @@
+import { fixtureCatalog } from './support/repository-fixtures.ts';
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { defaultCatalog, findMerge, listMerges, listRepositories, type RepositoryRecord } from '../src/server/repositories/catalog.ts';
+import { findMerge, listMerges, listRepositories, type RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { migrations, openStore, schemaVersion } from '../src/server/store/store.ts';
 
 const tempDatabase = (context: { after(fn: () => void): void }) => {
@@ -13,7 +15,7 @@ const tempDatabase = (context: { after(fn: () => void): void }) => {
   return join(dir, 'nested', 'repo-master.db');
 };
 
-test('runs migrations once and seeds the default catalog without duplicates', (context) => {
+test('runs migrations once and keeps the default catalog empty', (context) => {
   const path = tempDatabase(context);
   const first = openStore(path);
   const snapshot = first.repositories();
@@ -24,10 +26,7 @@ test('runs migrations once and seeds the default catalog without duplicates', (c
   context.after(() => second.close());
   strictEqual(schemaVersion(path), migrations.length);
   deepStrictEqual(second.repositories(), snapshot);
-  strictEqual(snapshot.length, defaultCatalog.length);
-  strictEqual(snapshot[0].merges.length, defaultCatalog[0].merges.length);
-  strictEqual(snapshot[0].merges[0].basis, 'squash');
-  strictEqual(snapshot[0].status, 'active');
+  deepStrictEqual(snapshot, []);
 });
 
 test('keeps imported data after closing and reopening', (context) => {
@@ -46,16 +45,16 @@ test('keeps imported data after closing and reopening', (context) => {
   const reopened = openStore(path, []);
   context.after(() => reopened.close());
   const repositories = listRepositories(reopened);
-  deepStrictEqual(repositories.map((repository) => `${repository.owner}/${repository.name}`), ['RocketChat/Rocket.Chat', 'acme/widgets', 'cli/cli']);
+  deepStrictEqual(repositories.map((repository) => `${repository.owner}/${repository.name}`), ['acme/widgets']);
   strictEqual(findMerge(reopened, 'acme', 'widgets', 3)?.basis, 'rebase');
   deepStrictEqual(listMerges(reopened, 'acme', 'missing'), []);
 });
 
 test('serves the same API responses from the store and from an injected catalog', async (context) => {
-  const store = openStore(tempDatabase(context));
+  const store = openStore(tempDatabase(context), fixtureCatalog);
   context.after(() => store.close());
   const fromStore = createApp({ store });
-  const fromCatalog = createApp({ catalog: defaultCatalog });
+  const fromCatalog = createApp({ catalog: fixtureCatalog });
   context.after(() => Promise.all([fromStore.close(), fromCatalog.close()]));
 
   for (const url of ['/api/repositories', '/api/repositories/RocketChat/Rocket.Chat/merges']) {
@@ -69,7 +68,6 @@ test('serves the same API responses from the store and from an injected catalog'
 });
 
 test('upgrades a database created before indexing jobs were added', async (context) => {
-  const { DatabaseSync } = await import('node:sqlite');
   const { mkdirSync } = await import('node:fs');
   const { dirname } = await import('node:path');
   const path = tempDatabase(context);
@@ -86,4 +84,29 @@ test('upgrades a database created before indexing jobs were added', async (conte
   const columns = (check.prepare('PRAGMA table_info(import_jobs)').all() as { name: string }[]).map((c) => c.name);
   check.close();
   for (const name of ['kind', 'merge_number', 'progress_done', 'mode']) strictEqual(columns.includes(name), true, name);
+});
+
+test('removes legacy seeded collections while preserving explicitly imported repositories', (context) => {
+  const path = tempDatabase(context);
+  const original = openStore(path, fixtureCatalog);
+  const [seeded, imported] = fixtureCatalog;
+  original.add('visitor', seeded.owner, seeded.name);
+  const { jobId } = original.enqueueImport(imported, 0);
+  original.add('visitor', imported.owner, imported.name);
+  original.close();
+  // Return the database to the schema it had before the cleanup migration ran.
+  const cleanup = migrations.findIndex((migration) => migration.includes('DELETE FROM repositories WHERE id IN'));
+  const previous = new DatabaseSync(path);
+  previous.exec('ALTER TABLE import_jobs DROP COLUMN visitor_id; ALTER TABLE import_jobs DROP COLUMN claimed_at;');
+  previous.exec(`PRAGMA user_version = ${cleanup}`);
+  previous.close();
+
+  const upgraded = openStore(path);
+  context.after(() => upgraded.close());
+  const remaining = `${imported.owner}/${imported.name}`;
+  deepStrictEqual([...upgraded.members('visitor')], [remaining]);
+  deepStrictEqual(upgraded.repositories().map(({ owner, name }) => `${owner}/${name}`), [remaining]);
+  strictEqual(upgraded.jobState(jobId)?.status, 'queued');
+  strictEqual(upgraded.enqueueImport(seeded, 1).created, true);
+  deepStrictEqual(listMerges(upgraded, seeded.owner, seeded.name), []);
 });

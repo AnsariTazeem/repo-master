@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { MergeRecord } from '../api.ts';
-import { shortRevision7 } from '../dock-view.ts';
+import { shortHead } from '../explorer-source.ts';
 import { DockClose, DockResizer, DockToggle } from './shell.tsx';
 import { Tabs, type TabDefinition } from './tabs.tsx';
 
@@ -37,7 +37,7 @@ export function ReportDock({
       {merge?.label && <span className="chip">{merge.label}</span>}
       {merge && open && (
         <code className="dock-revisions" aria-label="Before and landed revisions">
-          {shortRevision7(merge.before)} → {shortRevision7(merge.landed)}
+          {shortHead(merge.before)} → {shortHead(merge.landed)}
         </code>
       )}
       <DockToggle open={open} controls={`report-${tab}-panel`} onToggle={onToggle} />

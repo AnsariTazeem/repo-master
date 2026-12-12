@@ -1,8 +1,9 @@
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
@@ -53,6 +54,11 @@ test('overview groups files, lists changed symbols and states full coverage', as
   strictEqual(report.scope, `acme/app · PR #7 · ${merge.before.slice(0, 7)} → ${merge.landed.slice(0, 7)}`);
   deepStrictEqual(report.groups.map((group) => `${group.id}:${group.count}`), ['source:1', 'tests:1', 'docs:1', 'changesets:1']);
   deepStrictEqual(report.symbols, [{ path: 'lib/util.ts', symbols: [{ id: 'symbol:lib/util.ts#helper', name: 'helper', kind: 'function', side: 'landed' }] }]);
+  strictEqual(report.additions, 7);
+  strictEqual(report.deletions, 1);
+  deepStrictEqual(report.languages, ['Markdown', 'TypeScript']);
+  strictEqual(report.baseLabel, merge.before.slice(0, 7));
+  strictEqual(report.mergeLabel, merge.landed.slice(0, 7));
   strictEqual(report.coverage.state, 'full');
   ok(report.coverage.sentence.startsWith('Analyzed symbols in all 1 changed source file.'), report.coverage.sentence);
 });
@@ -93,7 +99,7 @@ test('overview of a docs-only change needs no symbols', async (context) => {
 });
 
 test('overview is unavailable without local Git data and unknown merges are rejected', async (context) => {
-  const app = createApp({});
+  const app = createApp({ catalog: fixtureCatalog });
   context.after(() => app.close());
   const unavailable = (await app.inject('/api/repositories/RocketChat/Rocket.Chat/merges/40991/overview')).json() as { state: string; reason: string };
   strictEqual(unavailable.state, 'unavailable');
@@ -101,11 +107,11 @@ test('overview is unavailable without local Git data and unknown merges are reje
 });
 
 // Integration checks against the public fixtures. Populate them with `npm run fixture:fetch`.
-const gitRoot = resolve(process.env.REPO_MASTER_GIT_ROOT ?? '.cache/git');
+const gitRoot = fixtureGitRoot;
 
 async function fixtureOverview(context: TestContext, path: string) {
   const store = openStore(':memory:', []);
-  const app = createApp({ gitRoot, graph: store.graph });
+  const app = createApp({ gitRoot, catalog: fixtureCatalog, graph: store.graph });
   context.after(async () => {
     await app.close();
     store.close();

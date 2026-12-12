@@ -95,9 +95,10 @@ function Workspace() {
     impact?.state === 'ready' && impact.value.state === 'available' ? impact.value.findings : undefined,
   );
   const showDock = !!selection.merge && !dockClosed;
+  const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
-    repository && !selection.merge ? (signal) => readHeadRevision(repository, signal) : undefined,
-    `head:${repository?.id}:${repository?.status}`,
+    repository ? (signal) => readHeadRevision(repository, signal) : undefined,
+    `head:${repository?.id}:${repository?.status}:${headAttempt}`,
   );
   const revision = merge?.landed ?? (head?.state === 'ready' ? head.value : undefined);
   const revisionState = selection.merge ? (selectedMerge?.state ?? 'loading') : (head?.state ?? 'loading');
@@ -161,6 +162,7 @@ function Workspace() {
                     merge={merge}
                     inventory={inventory}
                     head={head}
+                    onRetry={() => setHeadAttempt((value) => value + 1)}
                     selectedPath={selectedPath}
                     onSelectPath={actions.openFile}
                   />
@@ -192,13 +194,18 @@ function Workspace() {
           <LandedMap
             repository={repository}
             merge={merge}
-            inventory={inventory}
             head={head}
+            inventory={inventory}
             selectedPath={selectedPath}
             onSelectPath={selectPath}
-            onSelectRepositoryPath={actions.openFile}
-            impact={reportTab === 'impact' ? resolvedImpact : undefined}
-            onSelectEdge={(edge) => impactSelection && actions.setImpactSelection({ ...impactSelection, edge })}
+            onClear={() => actions.selectPath(undefined)}
+            onOpenDiff={actions.openFile}
+            onAskInChat={(path) => {
+              selectPath(path);
+              actions.setCompactPane('chat');
+              if (!rightOpen) actions.toggleRight();
+              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat textarea')?.focus());
+            }}
             revision={revision}
             revisionState={revisionState}
             findings={findings}
@@ -244,6 +251,7 @@ function Workspace() {
                       resolved={resolvedImpact}
                       onSelect={focusImpact}
                       onExpand={(endpoint) => actions.setImpactExpansion({ endpoint, depth: 5 })}
+                      onFocus={actions.focusOnMap}
                     />
                   ),
                 },

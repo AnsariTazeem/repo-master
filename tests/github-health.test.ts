@@ -24,6 +24,7 @@ test('health reports the token state and the latest rate limit without the token
   deepStrictEqual(response.json(), {
     status: 'ok',
     github: { authenticated: true, remaining: 4990, resetAt: new Date(4_000_000_000_000).toISOString() },
+    sie: { creditsToday: 0 },
   });
   strictEqual(response.body.includes(secret), false);
 });

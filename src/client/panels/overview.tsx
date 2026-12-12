@@ -5,11 +5,11 @@ import {
   type OverviewResult,
 } from '../api.ts';
 import { IndexingNotice } from './indexing.tsx';
-import { initiallyOpenGroups, overviewBudget, visibleItems } from '../overview-view.ts';
+import { initiallyOpenGroups, overviewBudget, overviewStats, overviewSummary, visibleItems } from '../overview-view.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
 import { RetryNotice, Skeleton } from './states.tsx';
-import { overviewFacts, overviewSummary } from '../dock-view.ts';
+import { overviewFacts } from '../dock-view.ts';
 
 function OverviewGroups({
   report,
@@ -33,6 +33,22 @@ function OverviewGroups({
   return (
     <div className="overview">
       <p className="overview-summary">{overviewSummary(report)}</p>
+      <dl className="overview-stats" aria-label="Pull request statistics">
+        {overviewStats(report).map((stat) => (
+          <div key={stat.label} className="overview-stat">
+            <dt>{stat.label}</dt>
+            <dd className={stat.tone}>
+              {stat.action ? (
+                <button type="button" className="count-link" onClick={onOpenDiff} title="Open the full inventory in Diff">
+                  {stat.value}
+                </button>
+              ) : (
+                stat.value
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
       {report.groups.length > 0 && (
         <ul className="fact-cards" aria-label="What changed">
           {overviewFacts(report.groups).map((fact) => (

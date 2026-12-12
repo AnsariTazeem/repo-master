@@ -33,7 +33,8 @@ import {
   type SceneView,
   type ScenePackage,
 } from '../map-scene.ts';
-import { plural } from '../format.ts';
+import { X } from 'lucide-react';
+import { plural, statusLabels } from '../format.ts';
 
 const maxFileNodes = 24;
 const maxLabelled = 10;
@@ -137,6 +138,9 @@ export function MapCanvas({
   findings,
   selectedPath,
   onSelectPath,
+  onOpenDiff,
+  onAskInChat,
+  onClear,
   impactSelection,
   onSelectImpact,
   view,
@@ -161,6 +165,11 @@ export function MapCanvas({
   findings?: readonly ImpactFinding[];
   selectedPath?: string;
   onSelectPath: (path: string) => void;
+  /** Opens the Diff of a landed file. */
+  onOpenDiff: (path: string) => void;
+  onAskInChat: (path: string) => void;
+  /** Clears the selected file. */
+  onClear: () => void;
   impactSelection?: ImpactSelection;
   onSelectImpact: (selection: ImpactSelection) => void;
   view: SceneView;
@@ -599,11 +608,20 @@ export function MapCanvas({
   }
 
   const ready = loaded?.state === 'ready';
+  const selectedFile = selectedPath ? changed.find((file) => file.path === selectedPath) : undefined;
   const neighbors = reach ? reach.size - 1 : 0;
   const status = statusLine({ shown: packages.length, omitted, focusName, neighbors });
 
   return (
-    <div className="map-card" onKeyDown={onKeyDown}>
+    <div
+      className="map-card"
+      onKeyDown={onKeyDown}
+      data-ready={ready}
+      data-view={view}
+      data-nodes={nodes.length}
+      data-highlight={changed.length > 0}
+      data-focus={focus ?? ''}
+    >
       <div className="map-canvas" data-view={view} ref={canvas}>
         {body}
         <div className="canvas-chips">
@@ -723,6 +741,27 @@ export function MapCanvas({
               </li>
             ))}
           </ul>
+        )}
+        {selectedFile && (
+          <div className="canvas-card" role="region" aria-label="Selected file" key={selectedFile.path}>
+            <div className="canvas-card-head">
+              <code title={selectedFile.path}>{selectedFile.path}</code>
+              <button type="button" className="icon-button" aria-label="Close file details" onClick={onClear}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <p className="canvas-card-meta">
+              <span className={`status status-${selectedFile.status}`}>{statusLabels[selectedFile.status]}</span>
+            </p>
+            <div className="canvas-card-actions">
+              <button type="button" onClick={() => onOpenDiff(selectedFile.path)}>
+                Open diff
+              </button>
+              <button type="button" onClick={() => onAskInChat(selectedFile.path)}>
+                Ask in chat
+              </button>
+            </div>
+          </div>
         )}
       </div>
       <div className="canvas-status">

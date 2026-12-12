@@ -4,7 +4,7 @@ import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
 import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
 
-const summarize = (repository: RepositoryRecord) => ({
+const describe = (repository: RepositoryRecord) => ({
   id: repositoryId(repository),
   owner: repository.owner,
   name: repository.name,
@@ -13,17 +13,23 @@ const summarize = (repository: RepositoryRecord) => ({
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage }: RouteContext) {
+  const summarize = (repository: RepositoryRecord) => {
+    const summary = describe(repository);
+    const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
+    return position ? { ...summary, queuePosition: position } : summary;
+  };
   app.get('/api/health', () => {
     const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
     return {
       status: 'ok',
       github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
+      sie: { creditsToday: sieUsage?.creditsToday() ?? 0 },
     };
   });
 
   app.get('/api/repositories', (request) => {
-    const members = visitors && request.visitorId ? visitors.members(request.visitorId) : undefined;
+    const members = visitors ? (request.visitorId ? visitors.members(request.visitorId) : new Set<string>()) : undefined;
     return { repositories: listRepositories(source).filter((repository) => !members || members.has(repositoryId(repository))).map(summarize) };
   });
 
