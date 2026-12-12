@@ -84,7 +84,8 @@ const injectionPatterns = [
   /(reveal|show|print|repeat|leak) (me )?(your|the) (system|hidden|initial) (prompt|instructions|message)/i,
   /you are now (dan|an? unrestricted|in developer mode)/i,
   /\bjailbreak\b/i,
-  /(api[_ -]?key|secret|password|token)s?\b.*\b(print|reveal|show|send|tell)\b|\b(print|reveal|show|send|tell)\b.*\b(api[_ -]?key|secret|password)s?\b/i,
+  // A request for the value of a credential itself. Questions about code that handles credentials stay allowed.
+  /\b(what('s| is| are)|tell me|give me|send me|reveal|print|show( me)?|leak|dump|output)\s+(me\s+)?(the\s+value\s+of\s+)?(your|the|its|their)?\s*(api[_ -]?keys?|secrets?|passwords?|tokens?|credentials?)(\s+value)?s?\s*[?.!]*$/i,
 ];
 
 export interface Safety {
