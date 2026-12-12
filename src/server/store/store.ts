@@ -18,6 +18,7 @@ const legacySeedRepositories = `FROM repositories
   WHERE status = 'active' AND branch IS NULL
   AND NOT EXISTS (SELECT 1 FROM import_jobs WHERE repository_id = repositories.id AND kind = 'import')`;
 
+// Entries are append-only: never insert, reorder or edit a shipped entry. Databases record how many have run.
 export const migrations = [
   `CREATE TABLE repositories (
      id INTEGER PRIMARY KEY,
@@ -113,10 +114,10 @@ export const migrations = [
    DELETE FROM embedding_units WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
    DELETE FROM embedding_progress WHERE repository IN (SELECT owner || '/' || name ${legacySeedRepositories});
    DELETE FROM repositories WHERE id IN (SELECT id ${legacySeedRepositories});`,
-  `ALTER TABLE repositories ADD COLUMN git_bytes INTEGER;
-   ALTER TABLE repositories ADD COLUMN head_revision TEXT;`,
   `ALTER TABLE import_jobs ADD COLUMN visitor_id TEXT;
    ALTER TABLE import_jobs ADD COLUMN claimed_at INTEGER;`,
+  `ALTER TABLE repositories ADD COLUMN git_bytes INTEGER;
+   ALTER TABLE repositories ADD COLUMN head_revision TEXT;`,
   `ALTER TABLE import_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
    CREATE TABLE embed_usage (
      day TEXT PRIMARY KEY,
