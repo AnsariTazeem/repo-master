@@ -124,22 +124,33 @@ function spans(body: unknown): Span[] {
   );
 }
 
-/** Replaces personal data and secrets before text reaches the chat log. */
-export async function redact(text: string, options: ScreenOptions = {}): Promise<string> {
-  let out = redactByRules(text);
-  const model = loadConfig().sie.redactModel;
-  const key = contentKey('redact', model, text);
-  let found: Span[] | undefined;
-  const cached = options.cache?.get(key);
-  if (cached) found = JSON.parse(cached) as Span[];
-  else {
-    const call = await callSie('extract', model, { items: [{ text }], params: { labels: redactLabels } }, { timeoutMs: screenTimeoutMs, ...options });
-    if (call.status === 'ok') {
-      found = spans(call.body);
-      options.cache?.set(key, JSON.stringify(found));
-    }
+/** Reads a cached span list; a damaged row counts as a cache miss. */
+function cachedSpans(cache: SieCache | undefined, key: string): Span[] | undefined {
+  try {
+    const value = cache?.get(key);
+    if (!value) return undefined;
+    const rows = JSON.parse(value);
+    return Array.isArray(rows) ? spans({ items: [{ entities: rows }] }) : undefined;
+  } catch {
+    return undefined;
   }
-  if (found?.length) {
+}
+
+/** Replaces personal data and secrets before text reaches the chat log. Never throws. */
+export async function redact(text: string, options: ScreenOptions = {}): Promise<string> {
+  const local = redactByRules(text);
+  try {
+    const model = loadConfig().sie.redactModel;
+    const key = contentKey('redact', model, text);
+    let found = cachedSpans(options.cache, key);
+    if (!found) {
+      const call = await callSie('extract', model, { items: [{ text }], params: { labels: redactLabels } }, { timeoutMs: screenTimeoutMs, ...options });
+      if (call.status === 'ok') {
+        found = spans(call.body);
+        options.cache?.set(key, JSON.stringify(found));
+      }
+    }
+    if (!found?.length) return local;
     // Spans index the original text, so they are applied to it and the local rules run afterwards.
     let rebuilt = '';
     let at = 0;
@@ -148,7 +159,8 @@ export async function redact(text: string, options: ScreenOptions = {}): Promise
       rebuilt += `${text.slice(at, span.start)}[${span.label}]`;
       at = span.end;
     }
-    out = redactByRules(rebuilt + text.slice(at));
+    return redactByRules(rebuilt + text.slice(at));
+  } catch {
+    return local;
   }
-  return out;
 }

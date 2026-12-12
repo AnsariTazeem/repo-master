@@ -272,3 +272,15 @@ test('keeps personal data and keys out of every logged tool step', async (contex
   ok(!logged.includes('sk-abcdef'));
   ok(logged.includes('Searched code for'));
 });
+
+test('treats a damaged cache row as a miss and still completes the stream', async (context) => {
+  const { ask, store } = setup(context);
+  const question = 'Where is loadRoom used?';
+  await ask(question);
+  const { contentKey } = await import('../src/server/sie/index.ts');
+  const key = contentKey('redact', 'superlinked/pii-redact', question);
+  store.sieCache.set(key, '{not json');
+  const again = await ask(question);
+  strictEqual(again.events.at(-1)!.type, 'done');
+  ok(!again.events.some((event) => event.type === 'error'));
+});
