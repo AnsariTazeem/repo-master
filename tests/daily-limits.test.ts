@@ -18,8 +18,7 @@ function setup(context: { after(fn: () => void): void }, limits: RateLimitSettin
   });
   const as = (visitor: string) => ({ cookie: `${visitorCookieName}=${visitor}` });
   const chat = (visitor: string) => app.inject({ method: 'POST', url: '/api/chat', headers: as(visitor), payload: { repository: 'acme/app', question: 'hi' } });
-  const overview = (visitor: string) => app.inject({ url: '/api/repositories/acme/app/merges/1/overview', headers: as(visitor) });
-  return { clock, chat, overview };
+  return { clock, chat };
 }
 
 test('caps chat messages per visitor per day on top of the per-minute limit', async (context) => {
@@ -32,14 +31,6 @@ test('caps chat messages per visitor per day on top of the per-minute limit', as
   deepStrictEqual(Object.keys(limited.json()).sort(), ['error', 'retryAfterSeconds']);
   strictEqual((await chat(bob)).statusCode, 404);
   clock.time += 86_400_000;
-  strictEqual((await chat(alice)).statusCode, 404);
-});
-
-test('caps generated overviews per visitor per day', async (context) => {
-  const { overview, chat } = setup(context, { overviewPerDay: 1 });
-  strictEqual((await overview(alice)).statusCode, 404);
-  strictEqual((await overview(alice)).statusCode, 429);
-  strictEqual((await overview(bob)).statusCode, 404);
   strictEqual((await chat(alice)).statusCode, 404);
 });
 

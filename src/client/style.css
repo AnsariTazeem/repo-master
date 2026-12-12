@@ -3469,3 +3469,72 @@ textarea:disabled {
 .inventory .line-counts { white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
 .inventory .count-add { color: var(--added-text); }
 .inventory .count-remove { color: var(--changed-text); }
+
+
+.summary {
+  margin: 0 0 0.75rem;
+  padding: 0.75rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+}
+
+.summary-text {
+  margin: 0 0 0.625rem;
+  overflow-wrap: anywhere;
+}
+
+.summary-facts,
+.summary-risk ul,
+.summary-downstream ul {
+  margin: 0.25rem 0 0.625rem;
+  padding-left: 1.25rem;
+}
+
+.summary-facts {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.summary-fact {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  overflow-wrap: anywhere;
+}
+
+.summary-paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.summary-risk[data-risk='high'] > strong {
+  color: var(--ripple-text);
+}
+
+.summary-caption {
+  margin: 0.25rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.summary-regenerate {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+}
+
+.summary-regenerate:disabled {
+  cursor: default;
+  text-decoration: none;
+}

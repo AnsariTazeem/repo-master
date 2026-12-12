@@ -6,6 +6,7 @@ import { createGithubClient, tokenNotice } from './repositories/index.ts';
 import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker } from './jobs/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
 import { createSemanticService, dailyEmbedBudget, embedSettings } from './embeddings/index.ts';
+import { createSummaryService } from './summary/index.ts';
 import { isStoreBusy, openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 import { defaultWorkspaceBudget } from './packages/index.ts';
@@ -21,6 +22,7 @@ const usage = {
     console.info(JSON.stringify({ event: 'sie-call', ...entry }));
   },
 };
+const summaries = createSummaryService({ store: store.summaries, usage: store.sieUsage, sie: { usage } });
 // Embedding calls are summarised once per job by the embedding worker, so they are recorded without a line each.
 const embedUsage = { record: (entry: SieUsageEntry) => store.sieUsage.record(entry) };
 const semantic = createSemanticService({
@@ -57,6 +59,8 @@ const app = createApp({
   semantic: semantic.search,
   sieUsage: store.sieUsage,
   chat: { usage, budget: store.sieBudget, cache: store.sieCache },
+  summaries,
+  sieBudget: { inputTokens: config.sie.dailyInputTokens, outputTokens: config.sie.dailyOutputTokens },
   queue,
   backgroundIndexing: true,
   limits: config.limits,

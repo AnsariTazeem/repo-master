@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { loadConfig } from '../../config/index.ts';
+import { defaultDailyInputTokens, defaultDailyOutputTokens, loadConfig } from '../../config/index.ts';
 import { AppError } from '../../errors.ts';
 import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
 import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
@@ -17,15 +17,13 @@ const describe = (repository: RepositoryRecord) => ({
 });
 
 /** Today's generation tokens and what is left of the site-wide daily budget. */
-function dailyTokens(budget: NonNullable<RouteContext['chat']>['budget'] & object, override?: { dailyInputTokens: number; dailyOutputTokens: number }) {
-  const { sie } = loadConfig();
-  const limits = override ?? { dailyInputTokens: sie.dailyInputTokens, dailyOutputTokens: sie.dailyOutputTokens };
+function chatTokens(budget: NonNullable<RouteContext['chat']>['budget'] & object, limits: { dailyInputTokens: number; dailyOutputTokens: number }) {
   const used = budget.today();
   const left = budget.remaining(limits);
   return { inputToday: used.input, outputToday: used.output, inputRemaining: left.input, outputRemaining: left.output, resetsAt: new Date(Math.floor(Date.now() / 86_400_000 + 1) * 86_400_000).toISOString() };
 }
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, chat, queue }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, chat, queue }: RouteContext) {
   const summarize = (repository: RepositoryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -33,10 +31,23 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
   };
   app.get('/api/health', () => {
     const { authenticated, remaining, resetAt } = github?.status?.() ?? { authenticated: false, remaining: null, resetAt: null };
+    const today = sieUsage?.usageToday?.() ?? { credits: sieUsage?.creditsToday() ?? 0, inputTokens: 0, outputTokens: 0 };
+    const { sie } = loadConfig();
+    const budgetLimits = { dailyInputTokens: sie.dailyInputTokens, dailyOutputTokens: sie.dailyOutputTokens };
+    const budget = sieBudget ?? { inputTokens: defaultDailyInputTokens, outputTokens: defaultDailyOutputTokens };
     return {
       status: 'ok',
       github: { authenticated, remaining, resetAt: resetAt === null ? null : new Date(resetAt * 1000).toISOString() },
-      sie: { creditsToday: sieUsage?.creditsToday() ?? 0, ...(chat?.budget ? { tokens: dailyTokens(chat.budget, chat.limits) } : {}) },
+      sie: {
+        creditsToday: today.credits,
+        inputTokensToday: today.inputTokens,
+        outputTokensToday: today.outputTokens,
+        remaining: {
+          inputTokens: Math.max(0, budget.inputTokens - today.inputTokens),
+          outputTokens: Math.max(0, budget.outputTokens - today.outputTokens),
+        },
+        ...(chat?.budget ? { tokens: chatTokens(chat.budget, chat.limits ?? budgetLimits) } : {}),
+      },
       ...(queue ? queue.health() : {}),
     };
   });

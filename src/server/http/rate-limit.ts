@@ -69,18 +69,21 @@ export function createRateLimiter(settings: RateLimitSettings = {}) {
     return undefined;
   }
 
+  /** Takes one of the requester's daily allowances; returns the seconds to wait when none is left. */
+  function takeDaily(kind: 'chatDaily' | 'overviewDaily', request: Pick<FastifyRequest, 'headers' | 'ip' | 'visitorId'>): number | undefined {
+    // A daily cap belongs to the visitor; the address stands in only when visitors are not tracked.
+    return take(kind, request.visitorId ? `visitor:${request.visitorId}` : clientAddress(request, settings.trustProxy));
+  }
+
   /** A route hook that answers 429 with Retry-After once the client is over the limit. */
   const guard = (kind: LimitKind) => async (request: FastifyRequest, reply: FastifyReply) => {
-    // A daily cap belongs to the visitor; the address stands in only when visitors are not tracked.
     const daily = kind === 'chatDaily' || kind === 'overviewDaily';
-    const waits = daily
-      ? [take(kind, request.visitorId ? `visitor:${request.visitorId}` : clientAddress(request, settings.trustProxy))]
-      : [take(kind, clientAddress(request, settings.trustProxy))];
+    const waits = daily ? [takeDaily(kind, request)] : [take(kind, clientAddress(request, settings.trustProxy))];
     if (!daily && request.visitorId) waits.push(take(kind, `visitor:${request.visitorId}`));
     const wait = waits.reduce<number | undefined>((longest, next) => (next === undefined ? longest : Math.max(longest ?? 0, next)), undefined);
     if (wait === undefined) return;
     return reply.code(429).header('retry-after', String(wait)).send({ error: messages[kind], retryAfterSeconds: wait });
   };
 
-  return { take, guard };
+  return { take, takeDaily, guard };
 }

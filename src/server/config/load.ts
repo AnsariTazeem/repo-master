@@ -16,6 +16,7 @@ export const defaultEmbedBatch = 16;
 export const defaultDailyEmbedTokens = 200_000;
 export const defaultChatPerDay = 200;
 export const defaultOverviewPerDay = 40;
+export const defaultSieOverviewModel = 'Qwen/Qwen3.8-27B-FP8';
 export const defaultSieUrl = 'https://api.superlinked.com';
 export const defaultChatModel = 'Qwen/Qwen3.8-27B-FP8';
 export const defaultRouterModel = 'knowledgator/gliclass-instruct-large-v1.0';
@@ -89,6 +90,8 @@ export interface Config {
     apiKey?: string;
     model: string;
     embedModel: string;
+    /** Model that writes merged pull request overviews. */
+    overviewModel: string;
     baseUrl: string;
     chatModel: string;
     routerModel: string;
@@ -144,6 +147,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       apiKey: env.SIE_API_KEY?.trim() || undefined,
       model: env.SIE_RERANK_MODEL?.trim() ?? defaultSieModel,
       embedModel: env.SIE_EMBED_MODEL?.trim() || defaultSieEmbedModel,
+      overviewModel: env.SIE_OVERVIEW_MODEL?.trim() || defaultSieOverviewModel,
       baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
       chatModel: env.SIE_CHAT_MODEL?.trim() || defaultChatModel,
       routerModel: env.SIE_ROUTER_MODEL?.trim() || defaultRouterModel,
