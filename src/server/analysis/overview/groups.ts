@@ -1,75 +1,8 @@
 import { posix } from 'node:path';
-import { isSourcePath } from '../../indexing/index.ts';
+import { classifyPath, groupIds, groupLabels, isSourcePath, type GroupId } from '../../indexing/index.ts';
 
-export const groupIds = ['source', 'tests', 'docs', 'config', 'changesets', 'generated', 'other'] as const;
-export type GroupId = (typeof groupIds)[number];
-
-export const groupLabels: Record<GroupId, string> = {
-  source: 'Source',
-  tests: 'Tests',
-  docs: 'Docs',
-  config: 'Config / CI',
-  changesets: 'Changesets',
-  generated: 'Generated',
-  other: 'Other',
-};
-
-const lockfiles = new Set([
-  'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'npm-shrinkwrap.json', 'bun.lockb', 'bun.lock', 'cargo.lock',
-  'go.sum', 'poetry.lock', 'pipfile.lock', 'gemfile.lock', 'composer.lock', 'packages.lock.json',
-]);
-const generatedSuffixes = ['.snap', '.min.js', '.min.css', '.map', '.pb.go', '.pb.ts', '.g.dart'];
-const generatedMarkers = ['.generated.', '_generated.', '.gen.', '_gen.'];
-const generatedDirectories = ['dist', 'build', 'generated', '__generated__', 'node_modules', '__snapshots__'];
-const testDirectories = ['test', 'tests', '__tests__', '__mocks__', '__fixtures__', 'spec', 'specs', 'e2e', 'cypress', 'testdata'];
-const docDirectories = ['docs', 'doc', 'documentation'];
-const docExtensions = ['.md', '.mdx', '.rst', '.adoc', '.txt'];
-const configExtensions = ['.json', '.jsonc', '.json5', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.properties', '.lock'];
-const configNames = ['dockerfile', 'makefile', 'procfile', 'jenkinsfile', 'codeowners', 'package.json'];
-const configDirectories = ['.github', '.circleci', '.gitlab', '.buildkite', '.husky', '.vscode', '.devcontainer'];
-const sourceExtensions = [
-  '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.go', '.py', '.rs', '.java', '.kt', '.kts', '.rb', '.php',
-  '.cs', '.c', '.h', '.cc', '.cpp', '.hpp', '.swift', '.scala', '.vue', '.svelte', '.css', '.scss', '.sass', '.less',
-  '.html', '.sh', '.sql', '.graphql', '.gql', '.proto',
-];
-
-const testFileName = /(?:\.|_|-)(?:test|spec)\.[^.]+$|^test_.+\.py$|_test\.(?:go|py|rb|rs)$|(?:Tests?|Spec)\.(?:java|kt|cs|swift|scala)$/;
-
-/** The first matching group in a fixed order, so every path belongs to exactly one group. */
-export function classifyPath(path: string): GroupId {
-  const segments = path.split('/');
-  const name = segments[segments.length - 1];
-  const lowerName = name.toLowerCase();
-  const directories = segments.slice(0, -1).map((segment) => segment.toLowerCase());
-  const extension = posix.extname(lowerName);
-
-  if (directories[0] === '.changeset' || directories.includes('.changeset')) return 'changesets';
-  if (
-    lockfiles.has(lowerName) ||
-    generatedSuffixes.some((suffix) => lowerName.endsWith(suffix)) ||
-    generatedMarkers.some((marker) => lowerName.includes(marker)) ||
-    directories.some((directory) => generatedDirectories.includes(directory))
-  ) {
-    return 'generated';
-  }
-  if (testFileName.test(name) || directories.some((directory) => testDirectories.includes(directory))) return 'tests';
-  if (directories.some((directory) => docDirectories.includes(directory)) && docExtensions.includes(extension)) return 'docs';
-  if (docExtensions.includes(extension) || /^(?:readme|changelog|license|contributing|authors|notice)(?:\.|$)/.test(lowerName)) return 'docs';
-  if (directories.some((directory) => docDirectories.includes(directory))) return 'docs';
-  if (
-    directories.some((directory) => configDirectories.includes(directory)) ||
-    configNames.includes(lowerName) ||
-    lowerName.startsWith('dockerfile') ||
-    lowerName.startsWith('docker-compose') ||
-    /\.config\.[cm]?[jt]s$/.test(lowerName) ||
-    (!directories.length && lowerName.startsWith('.') && !sourceExtensions.includes(extension)) ||
-    configExtensions.includes(extension)
-  ) {
-    return 'config';
-  }
-  if (sourceExtensions.includes(extension)) return 'source';
-  return 'other';
-}
+export { classifyPath, groupIds, groupLabels };
+export type { GroupId };
 
 export interface GroupedFile {
   status: string;
