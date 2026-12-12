@@ -119,3 +119,10 @@ test('workspace globs', () => {
   deepStrictEqual(matchDirectories(['a/**'], dirs), ['a', 'a/b', 'a/b/c']);
   deepStrictEqual(matchDirectories(['**', '!x'], dirs), ['a', 'a/b', 'a/b/c']);
 });
+
+test('pathological workspace globs match in bounded time', () => {
+  const started = Date.now();
+  const out = matchDirectories(['*a*a*a*a*a*a*a*a*a*a*a*a*a*b', 'a/**/**/**/x'], new Set(['a'.repeat(200), 'a/b/x']));
+  deepStrictEqual(out, ['a/b/x']);
+  if (Date.now() - started > 1000) throw new Error('glob matching too slow');
+});

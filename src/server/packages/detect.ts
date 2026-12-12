@@ -60,21 +60,64 @@ const join = (directory: string, child: string) => {
 const parent = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-function globPattern(glob: string): RegExp {
-  const source = join('', glob)
-    .split('/')
-    .map((segment) => (segment === '**' ? '(?:[^/]+/)*[^/]+' : segment.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')))
-    .join('/')
-    .replace(/\/\(\?:\[\^\/\]\+\/\)\*\[\^\/\]\+/g, '(?:/[^/]+)*');
-  return new RegExp(`^${source}$`);
+const MAX_GLOBS = 200;
+const MAX_GLOB_LENGTH = 300;
+
+/** Linear-time wildcard match of one path segment: `*` any run, `?` one character. */
+function matchSegment(pattern: string, text: string): boolean {
+  let p = 0;
+  let t = 0;
+  let star = -1;
+  let mark = 0;
+  while (t < text.length) {
+    if (p < pattern.length && pattern[p] === '*') {
+      star = p++;
+      mark = t;
+    } else if (p < pattern.length && (pattern[p] === '?' || pattern[p] === text[t])) {
+      p++;
+      t++;
+    } else if (star >= 0) {
+      p = star + 1;
+      t = ++mark;
+    } else return false;
+  }
+  while (p < pattern.length && pattern[p] === '*') p++;
+  return p === pattern.length;
+}
+
+function matchSegments(pattern: string[], path: string[]): boolean {
+  let row = new Array<boolean>(path.length + 1).fill(false);
+  row[0] = true;
+  for (const part of pattern) {
+    const next = new Array<boolean>(path.length + 1).fill(false);
+    if (part === '**') {
+      let any = false;
+      for (let i = 0; i <= path.length; i++) {
+        any = any || row[i];
+        next[i] = any;
+      }
+    } else {
+      for (let i = 0; i < path.length; i++) if (row[i] && matchSegment(part, path[i])) next[i + 1] = true;
+    }
+    row = next;
+  }
+  return row[path.length];
+}
+
+function globMatcher(glob: string): ((directory: string) => boolean) | undefined {
+  if (glob.length > MAX_GLOB_LENGTH) return undefined;
+  const pattern = join('', glob).split('/').filter((part, i, all) => !(part === '**' && all[i - 1] === '**'));
+  return (directory) => matchSegments(pattern, directory.split('/'));
 }
 
 /** Directories among `candidates` selected by workspace globs; globs starting with `!` remove directories. */
 export function matchDirectories(globs: readonly string[], candidates: ReadonlySet<string>): string[] {
-  const include = globs.filter((glob) => !glob.startsWith('!')).map(globPattern);
-  const exclude = globs.filter((glob) => glob.startsWith('!')).map((glob) => globPattern(glob.slice(1)));
+  const limited = globs.slice(0, MAX_GLOBS);
+  const compile = (list: string[]) => list.map(globMatcher).filter((m): m is (directory: string) => boolean => m !== undefined);
+  const include = compile(limited.filter((glob) => !glob.startsWith('!')));
+  const exclude = compile(limited.filter((glob) => glob.startsWith('!')).map((glob) => glob.slice(1)));
   return [...candidates]
-    .filter((directory) => directory && include.some((p) => p.test(directory)) && !exclude.some((p) => p.test(directory)))
+    .filter((directory) => directory && include.some((m) => m(directory)) && !exclude.some((m) => m(directory)))
     .sort();
 }
 
