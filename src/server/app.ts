@@ -8,7 +8,8 @@ import { createChatLogs } from './chat/index.ts';
 import type { WorkspaceBudget } from './packages/index.ts';
 import type { VisitorCollections } from './visitors/index.ts';
 import type { SemanticSearch } from './embeddings/index.ts';
-import type { SieUsageStore } from './sie/index.ts';
+import type { DailyBudget, SieUsageStore } from './sie/index.ts';
+import type { SummaryService } from './summary/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
 import type { QueueHooks } from './jobs/index.ts';
 import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
@@ -40,7 +41,11 @@ export interface AppOptions {
   /** Semantic search over embedded code; without it search stays lexical. */
   semantic?: SemanticSearch;
   /** Per-day record of hosted model calls; its credit total is part of the health report. */
-  sieUsage?: Pick<SieUsageStore, 'creditsToday'>;
+  sieUsage?: Pick<SieUsageStore, 'creditsToday'> & Partial<Pick<SieUsageStore, 'usageToday'>>;
+  /** Writes the overview summary of a merge; without it only the computed overview is served. */
+  summaries?: SummaryService;
+  /** Site-wide daily generation budget that `/api/health` reports against. */
+  sieBudget?: DailyBudget;
   /** Background job queue hooks: priority for merges in use, embedding on use, and the health report. */
   queue?: QueueHooks;
   /** Per-client request limits for a public deployment; without them requests are not limited. */
@@ -65,6 +70,8 @@ export function createApp({
   rerank,
   semantic,
   sieUsage,
+  summaries,
+  sieBudget,
   queue,
   limits,
   visitors,
@@ -99,6 +106,8 @@ export function createApp({
     rerank,
     semantic,
     sieUsage,
+    summaries,
+    sieBudget,
     queue,
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),

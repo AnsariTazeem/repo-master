@@ -8,11 +8,14 @@ const retryStatuses = new Set([429, 503]);
 /** One finished call, as reported to the usage sink. It never carries the key or any text sent. */
 export interface SieUsageEntry {
   model: string;
-  operation: 'encode' | 'score';
+  operation: 'encode' | 'score' | 'chat';
   latencyMs: number;
   /** Credits SIE charged for the call; 0 when the reply did not say. */
   creditsCharged: number;
   ok: boolean;
+  /** Tokens the reply's usage field reports; 0 when it did not say. */
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 export interface SieUsageSink {
@@ -44,7 +47,13 @@ function credits(body: unknown, headers: Headers): number {
   return Number.isFinite(fromHeader) && fromHeader > 0 ? fromHeader : 0;
 }
 
-/** Posts a JSON body to `/v1/<operation>/<model>` and returns the parsed JSON reply. */
+function tokenUsage(body: unknown): { inputTokens: number; outputTokens: number } | undefined {
+  const usage = (body as { usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } | null)?.usage;
+  const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0);
+  return usage ? { inputTokens: count(usage.prompt_tokens), outputTokens: count(usage.completion_tokens) } : undefined;
+}
+
+/** Posts a JSON body to `/v1/<operation>/<model>` (or `/v1/chat/completions` for chat) and returns the parsed JSON reply. */
 export async function callSie(
   operation: SieUsageEntry['operation'],
   model: string,
@@ -60,11 +69,12 @@ export async function callSie(
   const send = options.fetch ?? fetch;
   const sleep = options.sleep ?? wait;
   const body = JSON.stringify(payload);
-  const url = `${baseUrl}/v1/${operation}/${encodeURIComponent(model)}`;
+  const url = operation === 'chat' ? `${baseUrl}/v1/chat/completions` : `${baseUrl}/v1/${operation}/${encodeURIComponent(model)}`;
   const began = Date.now();
   const remaining = () => timeoutMs - (Date.now() - began);
   const finish = (result: SieCallResult, creditsCharged = 0): SieCallResult => {
-    options.usage?.record({ model, operation, latencyMs: Date.now() - began, creditsCharged, ok: result.status === 'ok' });
+    const tokens = result.status === 'ok' ? tokenUsage(result.body) : undefined;
+    options.usage?.record({ model, operation, latencyMs: Date.now() - began, creditsCharged, ok: result.status === 'ok', ...tokens });
     return result;
   };
 

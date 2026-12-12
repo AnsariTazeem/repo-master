@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   type IndexingState,
+  type RepositorySummary,
   type OverviewReport,
   type OverviewResult,
 } from '../api.ts';
@@ -9,14 +10,17 @@ import { initiallyOpenGroups, overviewBudget, overviewStats, overviewSummary, vi
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
 import { Skeleton } from './states.tsx';
+import { OverviewSummary } from './overview-summary.tsx';
 
 function OverviewGroups({
   report,
+  repository,
   fallbackTitle,
   onOpenDiff,
   onSelectPath,
 }: {
   report: OverviewReport;
+  repository?: RepositorySummary;
   fallbackTitle?: string;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
@@ -36,6 +40,7 @@ function OverviewGroups({
           <code>{report.baseLabel}</code> → <code>{report.mergeLabel}</code>
         </p>
       </header>
+      {repository && <OverviewSummary repository={repository} merge={report.merge} onSelectPath={onSelectPath} />}
       <p className="overview-summary">{overviewSummary(report)}</p>
       <dl className="overview-stats" aria-label="Pull request statistics">
         {overviewStats(report).map((stat) => (
@@ -117,12 +122,14 @@ function OverviewGroups({
 export function OverviewPanel({
   overview,
   title,
+  repository,
   onOpenDiff,
   onSelectPath,
 }: {
   /** Title the merge list already shows, used until the report carries one. */
   title?: string;
   overview?: Loadable<OverviewResult | IndexingState>;
+  repository?: RepositorySummary;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
@@ -146,5 +153,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} repository={repository} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }

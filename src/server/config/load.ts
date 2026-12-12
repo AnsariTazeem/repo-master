@@ -16,6 +16,9 @@ export const defaultEmbedBatch = 16;
 export const defaultDailyEmbedTokens = 200_000;
 export const defaultChatPerDay = 200;
 export const defaultOverviewPerDay = 40;
+export const defaultSieOverviewModel = 'Qwen/Qwen3.8-27B-FP8';
+export const defaultDailyInputTokens = 2_000_000;
+export const defaultDailyOutputTokens = 200_000;
 export const defaultSieUrl = 'https://api.superlinked.com';
 
 export const defaultQueue = { concurrency: 2, importsPerVisitor: 1, indexJobsPerVisitor: 1, repositoryMs: 15 * 60_000, mergeMs: 2 * 60_000 };
@@ -77,7 +80,17 @@ export interface Config {
   github: { token?: string };
   imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number; mergeConcurrency: number };
   limits: { importPerHour: number; chatPerMinute: number; chatPerDay: number; overviewPerDay: number; trustProxy?: string };
-  sie: { apiKey?: string; model: string; embedModel: string; baseUrl: string };
+  sie: {
+    apiKey?: string;
+    model: string;
+    embedModel: string;
+    /** Model that writes merged pull request overviews. */
+    overviewModel: string;
+    baseUrl: string;
+    /** Site-wide tokens generation may use per UTC day. */
+    dailyInputTokens: number;
+    dailyOutputTokens: number;
+  };
   /** Job queue: imports run at once, per-visitor running limits, and time limits per repository import and per merge. */
   queue: { concurrency: number; importsPerVisitor: number; indexJobsPerVisitor: number; repositoryMs: number; mergeMs: number };
   /** Reading one revision's tree: most files, longest listing time, and most nodes in the package map. */
@@ -121,6 +134,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       apiKey: env.SIE_API_KEY?.trim() || undefined,
       model: env.SIE_RERANK_MODEL?.trim() ?? defaultSieModel,
       embedModel: env.SIE_EMBED_MODEL?.trim() || defaultSieEmbedModel,
+      overviewModel: env.SIE_OVERVIEW_MODEL?.trim() || defaultSieOverviewModel,
+      dailyInputTokens: positiveInteger(env.SIE_DAILY_INPUT_TOKENS, defaultDailyInputTokens),
+      dailyOutputTokens: positiveInteger(env.SIE_DAILY_OUTPUT_TOKENS, defaultDailyOutputTokens),
       baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
     },
     queue: {
