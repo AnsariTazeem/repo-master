@@ -116,13 +116,13 @@ test('accepts an http origin', async () => {
   assert.equal(calls[0].url, 'http://backend.test:8080/api/health');
 });
 
-test('asks the backend for an identity-encoded body for chat streams, forwards other clients accept-encoding', async () => {
+test('requests identity encoding for all routes', async () => {
   await proxy(new Request('https://site.example/api/chat', { headers: { 'accept-encoding': 'gzip, br' } }));
   assert.equal(calls[0].init.headers.get('accept-encoding'), 'identity');
   await proxy(new Request('https://site.example/api/repositories', { headers: { 'accept-encoding': 'gzip, br' } }));
-  assert.equal(calls[1].init.headers.get('accept-encoding'), 'gzip, br');
+  assert.equal(calls[1].init.headers.get('accept-encoding'), 'identity');
   await proxy(new Request('https://site.example/api/health'));
-  assert.equal(calls[2].init.headers.get('accept-encoding'), null);
+  assert.equal(calls[2].init.headers.get('accept-encoding'), 'identity');
 });
 
 test('removes length and hop-by-hop headers from the response; content-encoding stripped for non-pinned', async () => {
@@ -173,7 +173,7 @@ test('passes the visitor cookie to the backend and the new cookie back to the br
   assert.equal(response!.headers.get('cache-control'), 'private, no-store');
 });
 
-test('a pinned upstream response passes its cache-control and etag through unchanged', async () => {
+test('a pinned merge view revalidates privately with the upstream etag', async () => {
   reply = () =>
     new Response('{"view":1}', {
       status: 200,
@@ -184,18 +184,18 @@ test('a pinned upstream response passes its cache-control and etag through uncha
       },
     });
   const response = (await proxy(new Request('https://site.example/api/repositories/acme/app/merges/7/view'))) as Response;
-  assert.equal(response.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal(response.headers.get('cache-control'), 'private, no-cache');
   assert.equal(response.headers.get('etag'), '"abc123"');
 });
 
-test('a pinned immutable-keyed response also passes through', async () => {
+test('immutable upstream views revalidate before they are reused', async () => {
   reply = () =>
     new Response('{"view":1}', {
       status: 200,
       headers: { 'cache-control': 'private, max-age=0, immutable', etag: '"xyz"' },
     });
   const response = (await proxy(new Request('https://site.example/api/repositories/acme/app/merges/7/view'))) as Response;
-  assert.equal(response.headers.get('cache-control'), 'private, max-age=0, immutable');
+  assert.equal(response.headers.get('cache-control'), 'private, no-cache');
 });
 
 test('public cache-control is never passed through', async () => {
@@ -206,18 +206,20 @@ test('public cache-control is never passed through', async () => {
 });
 
 test('a 304 from the upstream passes through with its etag', async () => {
-  reply = () => new Response(null, { status: 304, headers: { etag: '"abc123"' } });
+  reply = () => new Response(null, { status: 304, headers: { etag: '"abc123"', 'cache-control': 'private, no-cache' } });
   const response = (await proxy(
     new Request('https://site.example/api/repositories/acme/app/merges/7/view', { headers: { 'if-none-match': '"abc123"' } }),
   )) as Response;
   assert.equal(response.status, 304);
   assert.equal(response.headers.get('etag'), '"abc123"');
+  assert.equal(response.headers.get('vary'), 'cookie');
+  assert.equal(response.headers.get('cache-control'), 'private, no-cache');
   assert.equal(await response.text(), '');
 });
 
-test('gzip passes through with vary for a pinned response', async () => {
+test('a decoded upstream response loses its stale encoding and etag', async () => {
   reply = () =>
-    new Response('compressed', {
+    new Response('{"view":1}', {
       status: 200,
       headers: {
         'cache-control': 'private, max-age=31536000, immutable',
@@ -229,9 +231,10 @@ test('gzip passes through with vary for a pinned response', async () => {
   const response = (await proxy(
     new Request('https://site.example/api/repositories/acme/app/merges/7/view', { headers: { 'accept-encoding': 'gzip' } }),
   )) as Response;
-  assert.equal(response.headers.get('content-encoding'), 'gzip');
-  assert.equal(response.headers.get('vary'), 'accept-encoding');
-  assert.equal(response.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal(response.headers.get('content-encoding'), null);
+  assert.equal(response.headers.get('etag'), null);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(await response.json(), { view: 1 });
 });
 
 test('if-none-match is forwarded to the backend', async () => {

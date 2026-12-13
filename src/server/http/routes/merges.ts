@@ -4,7 +4,7 @@ import { buildImpactReport, buildOverviewReport, impactDefaults } from '../../an
 import { summaryInput } from '../../views/index.ts';
 import { indexStatusBody, localGitPath, readFilePatch, readMergeInventory, resolveMerge } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
-import { encodeBody, matchesTag, pinnedCacheControl } from '../view-response.ts';
+import { encodeBody, matchesTag } from '../view-response.ts';
 import type { MergeParams, RouteContext } from '../context.ts';
 
 const unknownMerge = () => new AppError('not-found', 'Unknown merged pull request');
@@ -55,9 +55,9 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
     const body = await encodeBody(JSON.stringify(result.view), request.headers['accept-encoding']);
     reply
       .header('content-type', 'application/json; charset=utf-8')
-      .header('vary', 'accept-encoding')
+      .header('vary', 'accept-encoding, cookie')
       .header('etag', body.etag)
-      .header('cache-control', result.pinned ? pinnedCacheControl : 'private, no-cache')
+      .header('cache-control', 'private, no-cache')
       .header('server-timing', [
         `view;desc="${result.source}";dur=${Math.round(result.computeMs * 10) / 10}`,
         ...(result.partMs

@@ -6,7 +6,6 @@ const gzipAsync = promisify(gzip);
 
 /** Bodies larger than this are compressed for clients that accept it. */
 export const compressAbove = 1024;
-export const pinnedCacheControl = 'private, max-age=31536000, immutable';
 
 export interface EncodedBody {
   payload: Buffer;
