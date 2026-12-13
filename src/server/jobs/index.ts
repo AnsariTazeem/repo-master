@@ -9,3 +9,5 @@ export { createQueueHooks } from './queue-hooks.ts';
 export type { QueueHealth, QueueHooks } from './queue-hooks.ts';
 export { createSummaryWorker } from './summary-worker.ts';
 export type { SummaryJobOutcome, SummaryWorker } from './summary-worker.ts';
+export { createViewWorker } from './view-worker.ts';
+export type { ViewWorker } from './view-worker.ts';
