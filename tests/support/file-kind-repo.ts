@@ -68,11 +68,14 @@ export function createFileKindRepo(context: TestContext) {
     'package.json': manifest('18.3.1', 'tsc --noEmit'),
     'package-lock.json': lock('18.3.1'),
   });
+  // Each merge starts from its own commit, as merges of unrelated branches do.
+  const beforeDocs = commit({ 'NOTES.txt': 'between merges\n' });
   const docs = commit({
     'README.md': '# Shop\n\n## Usage\n\nRun it twice.\n\n## Support\n\nAsk.\n',
     'config.yml': 'name: shop\nretries: 5\n',
     '.github/workflows/ci.yml': workflow('npm run check'),
   });
+  const beforeOther = commit({ 'NOTES.txt': 'between merges again\n' });
   const other = commit({ 'lib/report.rb': 'puts "report"\n', 'Tool/Program.cs': 'class Program {}\n' });
   const repository: RepositoryRecord = {
     owner: 'acme',
@@ -80,8 +83,8 @@ export function createFileKindRepo(context: TestContext) {
     defaultBranch: 'main',
     merges: [
       [kindMerges.mixed, base, mixed],
-      [kindMerges.docsAndConfig, mixed, docs],
-      [kindMerges.otherLanguages, docs, other],
+      [kindMerges.docsAndConfig, beforeDocs, docs],
+      [kindMerges.otherLanguages, beforeOther, other],
     ].map(([number, before, landed]) => ({ number: number as number, url: `https://github.com/acme/app/pull/${number}`, before: before as string, landed: landed as string })),
   };
   return { root, catalog: [repository] };

@@ -168,7 +168,7 @@ function styleEffect({ before, after, hunks, dependents, classUsers }: EffectInp
   lines.push(...dependents, ...(classUsers ?? []));
   const users = dependents.length;
   return {
-    summary: users ? `Styles ${count(users, 'file')} that import or link this stylesheet` : 'No file that imports or links this stylesheet was found in the indexed files',
+    summary: users ? `Imported or linked by ${count(users, 'file')}` : 'No file that imports or links this stylesheet was found in the indexed files',
     lines,
   };
 }
@@ -290,7 +290,7 @@ function dataEffect(input: EffectInput): Pick<FileEffect, 'summary' | 'lines'> {
   const diff = diffMaps(topLevel(input.file.path, input.before), topLevel(input.file.path, input.after));
   const lines = [...describeDiff('Top-level keys', diff), ...input.dependents];
   return {
-    summary: input.dependents.length ? `Read by ${count(input.dependents.length, 'file')} of code` : 'No code in the indexed files imports this data file',
+    summary: input.dependents.length ? `Read by ${count(input.dependents.length, 'code file')}` : 'No code in the indexed files imports this data file',
     lines,
   };
 }
