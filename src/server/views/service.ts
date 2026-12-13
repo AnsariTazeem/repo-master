@@ -10,7 +10,10 @@ import type { ViewCache, ViewKey } from './cache.ts';
 import { summaryInput } from './prepare-summary.ts';
 
 /** The written summary as the view reports it: ready, still being written, or the reason it stands aside. */
-export type ViewSummary = SummaryOutcome | { state: 'pending' };
+export type ViewSummary =
+  | Omit<Extract<SummaryOutcome, { state: 'ready' }>, 'cached'>
+  | Exclude<SummaryOutcome, { state: 'ready' }>
+  | { state: 'pending' };
 
 export interface ViewParts {
   status: IndexStatusBody;
@@ -116,16 +119,25 @@ export function createViewService(options: ViewServiceOptions) {
     return work;
   }
 
+  /** The view carries only what the stored record fixes; a ready summary is always read back from the store. */
+  function storedSummary(repository: RepositoryRecord, merge: MergeRecord): ViewSummary | undefined {
+    const stored = summaries?.peek(request(repository, merge));
+    return stored && { state: 'ready', summary: stored.summary, model: stored.model, generatedAt: stored.generatedAt };
+  }
+
   async function summaryOf(repository: RepositoryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<ViewSummary> {
     if (!summaries) return unavailable;
-    const stored = summaries.peek(request(repository, merge));
+    const stored = storedSummary(repository, merge);
     if (stored) return stored;
     const key = summaries.cacheKey(request(repository, merge));
     const hold = failed.get(key);
     if (hold && hold.until > now() && !writing.has(key)) return hold.outcome;
     const work = write(repository, merge, takeVisitorCap);
     // A refusal such as an exhausted budget settles at once; a model call is still pending after one turn of the loop.
-    return (await Promise.race([work, new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)))])) ?? { state: 'pending' };
+    const outcome = await Promise.race([work, new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)))]);
+    if (!outcome) return { state: 'pending' };
+    if (outcome.state !== 'ready') return outcome;
+    return storedSummary(repository, merge) ?? { state: 'pending' };
   }
 
   return {
@@ -149,7 +161,8 @@ export function createViewService(options: ViewServiceOptions) {
       const summary: ViewSummary = indexing ? { state: 'pending' } : await summaryOf(repository, merge, takeVisitorCap);
       return {
         view: { state: 'available', repository: key.repository, merge: merge.number, ...done.parts, summary },
-        pinned: done.pinned && summary.state === 'ready',
+        // Pinned only when every part comes from stored, revision-keyed data.
+        pinned: done.pinned && summary.state === 'ready' && storedSummary(repository, merge)?.state === 'ready',
         source: shared ? 'shared' : done.source,
         computeMs: done.ms,
       };
