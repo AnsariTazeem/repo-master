@@ -100,7 +100,7 @@ test('removes legacy seeded collections while preserving explicitly imported rep
   previous.exec('ALTER TABLE import_jobs DROP COLUMN visitor_id; ALTER TABLE import_jobs DROP COLUMN claimed_at; ALTER TABLE import_jobs DROP COLUMN priority; DROP TABLE embed_usage; DROP TABLE sie_budget; DROP TABLE sie_cache;');
   previous.exec('ALTER TABLE repositories DROP COLUMN git_bytes; ALTER TABLE repositories DROP COLUMN head_revision;');
   previous.exec('ALTER TABLE sie_usage DROP COLUMN input_tokens; ALTER TABLE sie_usage DROP COLUMN output_tokens; DROP TABLE overview_summaries; DROP TABLE merge_views;');
-  previous.exec('DROP TABLE graph_blob_parses; ALTER TABLE graph_snapshots DROP COLUMN scope;');
+  previous.exec('DROP TABLE graph_blob_parses; ALTER TABLE graph_snapshots DROP COLUMN scope; ALTER TABLE import_jobs DROP COLUMN index_version;');
   previous.exec(`PRAGMA user_version = ${cleanup}`);
   previous.close();
 

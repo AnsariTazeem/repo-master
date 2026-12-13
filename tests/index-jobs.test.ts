@@ -2,7 +2,10 @@ import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { createApp } from '../src/server/app.ts';
+import { createQueueHooks } from '../src/server/jobs/index.ts';
 import type { PublishInput } from '../src/server/indexing/graph-store.ts';
 import { findRepository, type RepositoryRecord } from '../src/server/repositories/catalog.ts';
 import { openStore } from '../src/server/store/store.ts';
@@ -102,6 +105,45 @@ test('publishes both snapshots and finishes the job together', (context) => {
   strictEqual(db.graph.findSnapshot({ repository: 'acme/widgets', commit: job.landed }) !== undefined, true);
   deepStrictEqual(indexOf(db), { status: 'indexed' });
   strictEqual(db.enqueueIndex(repositoryId, 7, 5).created, false);
+});
+
+test('opening a merge with older snapshots queues one refresh instead of indexing inside the request', async (context) => {
+  const dir = mkdtempSync(join(tmpdir(), 'repo-master-index-upgrade-'));
+  const path = join(dir, 'repo-master.db');
+  const db = openStore(path, seed);
+  const { repositoryId } = db.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main' }, 0);
+  const queued = db.enqueueIndex(repositoryId, 7, 0);
+  const original = db.claimIndexJob(0, 1000)!;
+  strictEqual(db.publishIndex(original, [original.before, original.landed].map((commit) => ({ ...snapshot(commit), indexerVersion: 'previous-version' })), 'indexed'), true);
+  const legacy = new DatabaseSync(path);
+  legacy.prepare('UPDATE import_jobs SET index_version = NULL WHERE id = ?').run(original.id);
+  legacy.close();
+  const queue = createQueueHooks({ store: db, dailyEmbedTokens: 0, now: () => 5 });
+  const app = createApp({ store: db, graph: db.graph, queue, backgroundIndexing: true });
+  context.after(async () => {
+    await app.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const url = '/api/repositories/acme/widgets/merges/7/overview';
+  strictEqual((await app.inject(url)).json().state, 'indexing');
+  strictEqual((await app.inject(url)).json().state, 'indexing');
+  const refreshed = db.claimIndexJob(5, 1000)!;
+  strictEqual(refreshed.id, queued.jobId);
+  strictEqual(refreshed.attempt, 1);
+  strictEqual(db.claimIndexJob(5, 1000), undefined);
+  strictEqual(db.publishIndex(refreshed, [snapshot(refreshed.before), snapshot(refreshed.landed)], 'indexed'), true);
+  strictEqual(db.reindexStale('acme', 'widgets', 7, 6), false);
+});
+
+test('a current index job with no graph snapshots is still considered up to date', (context) => {
+  const { db, repositoryId } = open(context);
+  db.enqueueIndex(repositoryId, 7, 0);
+  const job = db.claimIndexJob(0, 1000)!;
+  strictEqual(db.publishIndex(job, [], 'indexed'), true);
+  strictEqual(db.reindexStale('acme', 'widgets', 7, 5), false);
+  strictEqual(db.claimIndexJob(5, 1000), undefined);
 });
 
 test('a superseded attempt cannot publish', (context) => {

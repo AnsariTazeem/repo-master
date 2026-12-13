@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultDatabasePath } from '../config/index.ts';
-import { type GraphStore, type PublishInput, blobParseMigration, createGraphStore, graphMigration } from '../indexing/index.ts';
+import { type GraphStore, type PublishInput, blobParseMigration, createGraphStore, graphMigration, indexerVersion } from '../indexing/index.ts';
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
 import { type SieBudget, type SieCache, type SieUsageStore, createSieBudget, createSieCache, createSieUsageStore, sieBudgetMigration, sieTokenMigration, sieUsageMigration } from '../sie/index.ts';
 import { type SummaryStore, createSummaryStore, summaryMigration } from '../summary/index.ts';
@@ -128,6 +128,7 @@ export const migrations = [
   sieBudgetMigration,
   blobParseMigration,
   `ALTER TABLE graph_snapshots ADD COLUMN scope TEXT;`,
+  `ALTER TABLE import_jobs ADD COLUMN index_version TEXT;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -339,6 +340,8 @@ export interface Store extends CatalogSource, VisitorCollections {
   publishIndex(job: JobLease, snapshots: PublishInput[], outcome: 'indexed' | 'partial'): boolean;
   /** Moves a waiting index job of the merge to the front of the queue; false when it was not waiting or already moved. */
   bumpIndex(owner: string, name: string, number: number): boolean;
+  /** Queues an older completed index when its merge is opened. */
+  reindexStale(owner: string, name: string, number: number, now: number): boolean;
   /** True when an index job is due or its lease expired, which keeps embedding jobs waiting. */
   indexDue(now: number): boolean;
   /**
@@ -416,6 +419,12 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   const selectIndexJobs = db.prepare(
     `SELECT merge_number, status, outcome, failure_reason, progress_done, progress_total
      FROM import_jobs WHERE repository_id = ? AND kind = 'index' ORDER BY id`,
+  );
+  const selectStaleIndex = db.prepare(
+    `SELECT j.id, j.status FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
+     WHERE r.owner = ? AND r.name = ? AND j.merge_number = ? AND j.kind = 'index'
+       AND (j.index_version IS NULL OR j.index_version <> ?)
+     ORDER BY j.id DESC LIMIT 1`,
   );
   const indexOf = (row: Record<string, unknown>): MergeIndex => {
     const progress = { done: Number(row.progress_done), total: Number(row.progress_total) };
@@ -838,9 +847,9 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         if (!ownsJob(job)) return false;
         for (const snapshot of snapshots) graph.publishSnapshot(snapshot);
         db.prepare(
-          `UPDATE import_jobs SET status = 'done', outcome = ?, failure_reason = NULL, progress_done = progress_total,
+          `UPDATE import_jobs SET status = 'done', outcome = ?, index_version = ?, failure_reason = NULL, progress_done = progress_total,
            attempt_token = NULL, lease_expires_at = NULL WHERE id = ?`,
-        ).run(outcome, job.id);
+        ).run(outcome, indexerVersion, job.id);
         const row = db.prepare('SELECT repository_id, merge_number FROM import_jobs WHERE id = ?').get(job.id);
         if (row) enqueueSummary(Number(row.repository_id), Number(row.merge_number));
         return true;
@@ -862,6 +871,23 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         if (!row) return false;
         const top = Number(db.prepare("SELECT COALESCE(MAX(priority), 0) AS top FROM import_jobs WHERE kind = 'index'").get()?.top);
         db.prepare('UPDATE import_jobs SET priority = ? WHERE id = ?').run(top + 1, row.id as number);
+        return true;
+      });
+    },
+
+    reindexStale: (owner, name, number, now) => {
+      const stale = () => selectStaleIndex.get(owner, name, number, indexerVersion);
+      const job = stale();
+      if (!job) return false;
+      if (job.status !== 'done') return true;
+      return transaction(() => {
+        const current = stale();
+        if (!current || current.status !== 'done') return true;
+        db.prepare(
+          `UPDATE import_jobs SET status = 'queued', run_after = ?, attempts = 0,
+           outcome = NULL, failure_reason = NULL, claimed_at = NULL, progress_done = 0, progress_total = 0
+           WHERE id = ?`,
+        ).run(now, Number(current.id));
         return true;
       });
     },

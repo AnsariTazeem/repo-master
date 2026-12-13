@@ -7,6 +7,7 @@ export { adapterConfigured } from './languages/index.ts';
 export { fileNodeId } from './parse-file.ts';
 export { isSourcePath, listRevisionFiles, readRevisionBlobs } from './revision-files.ts';
 export type { EdgeKind, GraphEdge, GraphNode, SourceSpan } from './types.ts';
+export { indexerVersion } from './types.ts';
 export { workspaceScope } from './workspace-scope.ts';
 export type { WorkspaceScope } from './workspace-scope.ts';
 export { classifyPath, fileKind, fileKindNames, fileKinds, groupIds, groupLabels, isCodeKind, isIndexInput, isReferenceSource, isReferenceTarget } from './file-kinds.ts';

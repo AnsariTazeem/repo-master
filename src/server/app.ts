@@ -99,6 +99,10 @@ export function createApp({
       return indexingState(repository, merge);
     }
     if (merge.index?.status === 'failed') return unavailableMerge(repository, { ...merge, reason: merge.index.reason });
+    if ((merge.index?.status === 'indexed' || merge.index?.status === 'partial') &&
+      queue?.reindexStale(repository.owner, repository.name, merge.number)) {
+      return indexingState(repository, merge);
+    }
     return undefined;
   };
 

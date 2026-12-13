@@ -5,6 +5,8 @@ import { isStoreBusy, type Store } from '../store/index.ts';
 export interface QueueHooks {
   /** Moves the merge's waiting index job to the front of the queue. */
   prioritize(owner: string, name: string, number: number): void;
+  /** Refreshes a graph from an older index format in the background. */
+  reindexStale(owner: string, name: string, number: number): boolean;
   /** Notes that a visitor used chat or search on the repository, which allows embedding it. */
   requestEmbedding(owner: string, name: string): void;
   /** Queue length, running count and oldest waiting age per job kind, and the day's embedding tokens. */
@@ -45,6 +47,17 @@ export function createQueueHooks({ store, dailyEmbedTokens, onPrioritized, now =
       quietly(() => {
         if (store.bumpIndex(owner, name, number)) onPrioritized?.();
       }),
+    reindexStale: (owner, name, number) => {
+      try {
+        if (!store.reindexStale(owner, name, number, now())) return false;
+        store.bumpIndex(owner, name, number);
+        onPrioritized?.();
+        return true;
+      } catch (error) {
+        if (!isStoreBusy(error)) console.error('Could not refresh the index job.', error);
+        return true;
+      }
+    },
     requestEmbedding: (owner, name) => quietly(() => void store.requestEmbedding(owner, name, now())),
     health: () => {
       const counts = store.queueCounts(now());
