@@ -265,6 +265,18 @@ export interface IndexJob {
   token: string;
 }
 
+/** A claimed job that writes the overview summary of one merge. Every later write must present its attempt token. */
+export interface SummaryJob {
+  id: number;
+  repositoryId: number;
+  owner: string;
+  name: string;
+  number: number;
+  attempt: number;
+  maxAttempts: number;
+  token: string;
+}
+
 type JobLease = Pick<ImportJob, 'id' | 'token'>;
 
 export const defaultIndexAttempts = 3;
@@ -272,6 +284,9 @@ export const defaultIndexAttempts = 3;
 export const upfrontIndexCount = 5;
 const idlePriority = -1;
 const defaultEmbedAttempts = 2;
+const defaultSummaryAttempts = 2;
+/** Newest merges of a repository that get a summary before anyone opens them. */
+export const summaryMergeCount = 5;
 const indexStalled = 'Indexing stopped responding too many times.';
 
 export interface JobState {
@@ -328,6 +343,11 @@ export interface Store extends CatalogSource, VisitorCollections {
   requestEmbedding(owner: string, name: string, now: number, merges?: number): number;
   /** Leases the next embedding job whose merge is indexed, unless an index job is due. */
   claimEmbedJob(now: number, leaseMs: number): EmbedJob | undefined;
+  /**
+   * Leases the next summary job: newest merge first, only when no import or index job is due, and skipping
+   * repositories that already started `perRepositoryDaily` summaries on the UTC day of `now`.
+   */
+  claimSummaryJob(now: number, leaseMs: number, perRepositoryDaily: number): SummaryJob | undefined;
   /** Queue length, running count and oldest waiting age for index and embedding jobs. */
   queueCounts(now: number): { index: QueueCounts; embed: QueueCounts };
   /** Input tokens sent for embedding on the UTC day of `now`, across all visitors. */
@@ -514,6 +534,22 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         )
         .get(now, now),
     );
+  /** Queues a summary for a freshly indexed merge when it is among the repository's newest and a visitor has the repository open. */
+  const enqueueSummary = (repositoryId: number, number: number) => {
+    if (!db.prepare('SELECT 1 FROM collection_entries WHERE repository_id = ? LIMIT 1').get(repositoryId)) return;
+    const newest = db
+      .prepare(`SELECT number FROM merges WHERE repository_id = ? AND status IN ('ready', 'partial') ORDER BY merged_at DESC, number DESC LIMIT ?`)
+      .all(repositoryId, summaryMergeCount);
+    if (!newest.some((row) => Number(row.number) === number)) return;
+    const known = db
+      .prepare("SELECT 1 FROM import_jobs WHERE repository_id = ? AND kind = 'summary' AND merge_number = ? AND status IN ('queued', 'running', 'done')")
+      .get(repositoryId, number);
+    if (known) return;
+    db.prepare(
+      `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
+       VALUES (?, '', 0, 'queued', ?, 0, 'summary', ?)`,
+    ).run(repositoryId, defaultSummaryAttempts, number);
+  };
   const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
   const store: Store = {
@@ -771,6 +807,8 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           `UPDATE import_jobs SET status = 'done', outcome = ?, failure_reason = NULL, progress_done = progress_total,
            attempt_token = NULL, lease_expires_at = NULL WHERE id = ?`,
         ).run(outcome, job.id);
+        const row = db.prepare('SELECT repository_id, merge_number FROM import_jobs WHERE id = ?').get(job.id);
+        if (row) enqueueSummary(Number(row.repository_id), Number(row.merge_number));
         return true;
       }),
 
@@ -871,6 +909,61 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         };
       }),
 
+    claimSummaryJob: (now, leaseMs, perRepositoryDaily) =>
+      transaction(() => {
+        db.prepare(
+          `UPDATE import_jobs SET status = 'failed', failure_reason = 'Summary writing stopped responding too many times.', attempt_token = NULL, lease_expires_at = NULL
+           WHERE kind = 'summary' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts`,
+        ).run(now);
+        const importDue = db
+          .prepare(
+            `SELECT 1 FROM import_jobs WHERE kind = 'import' AND ((status = 'queued' AND run_after <= ?) OR (status = 'running' AND lease_expires_at <= ?)) LIMIT 1`,
+          )
+          .get(now, now);
+        if (importDue || indexDue(now)) return undefined;
+        const dayStart = Date.parse(`${utcDay(now)}T00:00:00Z`);
+        const started = db.prepare("SELECT COUNT(*) AS total FROM import_jobs WHERE repository_id = ? AND kind = 'summary' AND claimed_at >= ?");
+        const underCap = (repositoryId: number) => perRepositoryDaily <= 0 || Number(started.get(repositoryId, dayStart)?.total) < perRepositoryDaily;
+        const expired = db.prepare("SELECT id FROM import_jobs WHERE kind = 'summary' AND status = 'running' AND lease_expires_at <= ? ORDER BY id LIMIT 1").get(now);
+        let next = expired ? Number(expired.id) : undefined;
+        if (next === undefined) {
+          const waiting = db
+            .prepare(
+              `SELECT j.id, j.repository_id FROM import_jobs j
+               JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number
+               WHERE j.kind = 'summary' AND j.status = 'queued' AND j.run_after <= ?
+               ORDER BY m.merged_at DESC, m.number DESC, j.id`,
+            )
+            .all(now);
+          next = waiting.find((row) => underCap(Number(row.repository_id)))?.id as number | undefined;
+          if (next === undefined) return undefined;
+        }
+        const row = db
+          .prepare(
+            `SELECT j.*, r.owner, r.name FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
+             JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number WHERE j.id = ?`,
+          )
+          .get(next);
+        if (!row) {
+          db.prepare("UPDATE import_jobs SET status = 'failed', failure_reason = 'The merge is no longer stored.' WHERE id = ?").run(next);
+          return undefined;
+        }
+        const token = randomUUID();
+        db.prepare(
+          "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, claimed_at = ? WHERE id = ?",
+        ).run(token, now + leaseMs, now, row.id as number);
+        return {
+          id: Number(row.id),
+          repositoryId: Number(row.repository_id),
+          owner: String(row.owner),
+          name: String(row.name),
+          number: Number(row.merge_number),
+          attempt: Number(row.attempts) + 1,
+          maxAttempts: Number(row.max_attempts),
+          token,
+        };
+      }),
+
     queueCounts: (now) => {
       const counts = (kind: 'index' | 'embed'): QueueCounts => {
         const row = db
@@ -930,7 +1023,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .prepare(
           `SELECT owner, name FROM repositories r
            WHERE NOT (owner = ? AND name = ?)
-             AND NOT EXISTS (SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND j.kind != 'embed' AND j.status IN ('queued', 'running'))
+             AND NOT EXISTS (SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND j.kind NOT IN ('embed', 'summary') AND j.status IN ('queued', 'running'))
            ORDER BY COALESCE(last_used_at, 0), id LIMIT 1`,
         )
         .get(exclude?.owner ?? '', exclude?.name ?? '');

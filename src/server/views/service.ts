@@ -4,7 +4,7 @@ import { buildImpactReport, buildOverviewReport } from '../analysis/index.ts';
 import type { ImpactResult, OverviewResult } from '../analysis/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
 import { type IndexStatusBody, type MergeInventory, indexStatusBody, readMergeInventory } from '../merges/index.ts';
-import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { type CatalogSource, type MergeRecord, type RepositoryRecord, repositoryId, useRepository } from '../repositories/index.ts';
 import type { SummaryOutcome, SummaryService } from '../summary/index.ts';
 import type { ViewCache, ViewKey } from './cache.ts';
 import { summaryInput } from './prepare-summary.ts';
@@ -162,3 +162,15 @@ export function createViewService(options: ViewServiceOptions) {
 }
 
 export type ViewService = ReturnType<typeof createViewService>;
+
+/** The background queue's way to write one merge's summary: finds the stored merge and shares writes already running. */
+export const summaryJobWriter =
+  (source: CatalogSource, views: Pick<ViewService, 'generate'>) =>
+  async ({ owner, name, number }: { owner: string; name: string; number: number }): Promise<'written' | 'unavailable' | 'budget'> => {
+    const repository = useRepository(source, owner, name);
+    const merge = repository?.merges.find((candidate) => candidate.number === number);
+    if (!repository || !merge) return 'unavailable';
+    const outcome = await views.generate(repository, merge);
+    if (outcome.state === 'ready') return 'written';
+    return outcome.reason === 'daily-budget' ? 'budget' : 'unavailable';
+  };
