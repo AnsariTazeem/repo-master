@@ -1187,10 +1187,15 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .prepare(
           `SELECT owner, name FROM repositories r
            WHERE NOT (owner = ? AND name = ?)
-             AND NOT EXISTS (SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND j.kind NOT IN ('embed', 'summary') AND j.status IN ('queued', 'running'))
+             AND NOT EXISTS (
+               SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND (
+                 (j.kind NOT IN ('embed', 'summary', 'view') AND j.status IN ('queued', 'running'))
+                 OR (j.kind = 'view' AND j.status = 'running' AND j.lease_expires_at > ?)
+               )
+             )
            ORDER BY COALESCE(last_used_at, 0), id LIMIT 1`,
         )
-        .get(exclude?.owner ?? '', exclude?.name ?? '');
+        .get(exclude?.owner ?? '', exclude?.name ?? '', Date.now());
       return row ? { owner: String(row.owner), name: String(row.name) } : undefined;
     },
 

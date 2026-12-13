@@ -15,6 +15,10 @@ const merge = (number: number): MergeRecord => ({
 });
 const day = Date.parse('2026-02-01T12:00:00Z');
 
+function completeViewJobs(store: Store) {
+  for (let job = store.claimViewJob(day, 60_000); job; job = store.claimViewJob(day, 60_000)) store.completeJob(job);
+}
+
 /** Imports merges and indexes each of them, the way the workers finish them. */
 function indexMerges(store: Store, name: string, numbers: number[], { open = true } = {}) {
   store.enqueueImport({ owner: 'acme', name, defaultBranch: 'main' }, 0);
@@ -26,6 +30,7 @@ function indexMerges(store: Store, name: string, numbers: number[], { open = tru
     const indexing = store.claimIndexJob(1 + index, 60_000)!;
     store.publishIndex(indexing, [], 'indexed');
   }
+  completeViewJobs(store);
 }
 const claimAll = (store: Store, cap = 100) => {
   const numbers: number[] = [];
@@ -66,6 +71,8 @@ test('summary jobs never outrank an index or import job', (context) => {
   store.enqueueImport({ owner: 'acme', name: 'other', defaultBranch: 'main' }, 0);
   strictEqual(store.claimSummaryJob(day, 60_000, 10), undefined, 'an import job is due');
   store.completeJob(store.claimJob(day, 60_000)!);
+  strictEqual(store.claimSummaryJob(day, 60_000, 10), undefined, 'a view job is due');
+  completeViewJobs(store);
   strictEqual(store.claimSummaryJob(day, 60_000, 10)?.number, 2);
 });
 
