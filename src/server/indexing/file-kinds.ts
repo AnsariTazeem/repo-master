@@ -112,3 +112,20 @@ export const isReferenceSource = (path: string) => {
   const kind = fileKind(path);
   return kind === 'style' || kind === 'markup';
 };
+
+/** Paths read as text during indexing: sources for symbols, and stylesheets and pages for the files they reference. */
+export const isIndexInput = (path: string) => isSourcePath(path) || isReferenceSource(path);
+
+const manifestLike = /(?:^|\/)(?:package\.json|(?:ts|js)config(?:\.[\w-]+)?\.json|composer\.json|deno\.json)$/i;
+
+/**
+ * True for changed files other files may point at, so the files near them are indexed to find who does:
+ * stylesheets, pages, assets, and data files that code imports (not manifests or CI files).
+ */
+export function isReferenceTarget(path: string) {
+  const kind = fileKind(path);
+  if (kind === 'style' || kind === 'markup' || kind === 'assets') return true;
+  if (kind !== 'data') return false;
+  const extension = posix.extname(path.toLowerCase());
+  return ['.json', '.jsonc', '.json5', '.yml', '.yaml', '.toml'].includes(extension) && !manifestLike.test(path) && !/(?:^|\/)\.[^/]+\//.test(path);
+}

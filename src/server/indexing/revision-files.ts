@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { inheritedEnvironment } from '../config/index.ts';
 import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
 import { adapterConfigured } from './languages/index.ts';
+import { isReferenceTarget } from './file-kinds.ts';
 
 export const defaultFileBudget = 600;
 export const maxBlobBytes = 1024 * 1024;
@@ -127,7 +128,7 @@ export function selectScope(allPaths: string[], changedPaths: string[], fileBudg
     byDirectory.set(directory, [...(byDirectory.get(directory) ?? []), path]);
   }
 
-  const changed = [...new Set(changedPaths)].filter((path) => present.has(path) && isSourcePath(path)).sort();
+  const changed = [...new Set(changedPaths)].filter((path) => present.has(path) && (isSourcePath(path) || isReferenceTarget(path))).sort();
   const directories = [...new Set(changed.map(parentOf))].sort();
   const ordered: string[] = [...changed];
   const addDirectory = (directory: string) => ordered.push(...(byDirectory.get(directory) ?? []));

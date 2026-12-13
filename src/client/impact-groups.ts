@@ -39,6 +39,14 @@ const verbs: Record<ImpactStep['kind'], string> = {
   reexports: 'Re-exports',
   'lazy-imports': 'Lazily imports',
   references: 'References',
+  requires: 'Requires',
+  'asset-urls': 'Loads',
+  'css-imports': 'Imports style',
+  'css-urls': 'Uses',
+  'html-scripts': 'Loads script',
+  'html-styles': 'Loads style',
+  'html-assets': 'Loads',
+  'html-links': 'Links to',
 };
 
 /** The reason a dependent is affected: tests exercise, otherwise the first relationship on its evidenced path. */

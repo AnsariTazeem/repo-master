@@ -9,5 +9,5 @@ export { defaultFileBudget, isSourcePath, listRevisionFiles, readRevisionBlobs, 
 export type { EdgeKind, GraphEdge, GraphNode, SourceSpan } from './types.ts';
 export { workspaceScope } from './workspace-scope.ts';
 export type { WorkspaceScope } from './workspace-scope.ts';
-export { classifyPath, fileKind, fileKinds, groupIds, groupLabels, isCodeKind, isReferenceSource } from './file-kinds.ts';
+export { classifyPath, fileKind, fileKinds, groupIds, groupLabels, isCodeKind, isIndexInput, isReferenceSource, isReferenceTarget } from './file-kinds.ts';
 export type { FileKind, GroupId } from './file-kinds.ts';
