@@ -71,3 +71,27 @@ test("the report dock has a solid surface so the 2D map does not show through", 
   const rule = css.match(/\.dock\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(rule, /background:\s*var\(--card\)/);
 });
+
+test("light-theme code token colours reach 4.5:1 on the code block backgrounds", () => {
+  const css = stylesheet();
+  const luminance = (hex: string) => {
+    const channels = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const rules = [...css.matchAll(/\[data-theme='light'\]\s+\.tok-[^{]*\{([^}]*)\}/g)];
+  assert.ok(rules.length >= 4, "light-theme token rules found");
+  for (const rule of rules) {
+    const colour = /color:\s*(#[0-9a-fA-F]{6})/.exec(rule[1])?.[1];
+    assert.ok(colour, "token rule has a hex colour");
+    for (const background of ["#f0f0f0", "#ffffff"]) {
+      assert.ok(ratio(colour, background) >= 4.5, `${colour} on ${background}`);
+    }
+  }
+});
