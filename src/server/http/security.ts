@@ -43,6 +43,6 @@ export function applySecurity(app: FastifyInstance, originSecret?: string) {
   }
   app.addHook('onSend', async (request, reply) => {
     reply.headers(securityHeaders);
-    if (isApiRequest(request)) reply.header('cache-control', 'private, no-store');
+    if (isApiRequest(request) && !reply.hasHeader('cache-control')) reply.header('cache-control', 'private, no-store');
   });
 }

@@ -85,3 +85,15 @@ export function createViewCache(db: DatabaseSync, capBytes = defaultViewCacheByt
     },
   };
 }
+
+/** A cache that lives in this process only, for an app started without a database. */
+export function createMemoryViewCache(): ViewCache {
+  const rows = new Map<string, string>();
+  const id = (key: ViewKey) => [key.repository, key.merge, key.before, key.landed, analysisVersion].join('\0');
+  return {
+    get: (key) => rows.get(id(key)),
+    put: (key, body) => void rows.set(id(key), body),
+    bytes: () => 0,
+    removeRepository: () => rows.clear(),
+  };
+}

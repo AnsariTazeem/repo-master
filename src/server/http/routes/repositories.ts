@@ -16,7 +16,7 @@ const describe = (repository: RepositoryRecord) => ({
   ...(repository.status === 'browsable' && repository.mergeProgress ? { mergeProgress: repository.mergeProgress } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, queue }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, queue, metrics, views }: RouteContext) {
   const summarize = (repository: RepositoryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -39,6 +39,8 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
         },
       },
       ...(queue ? queue.health() : {}),
+      routes: metrics.report(),
+      cache: { mergeViews: views.stats() },
     };
   });
 

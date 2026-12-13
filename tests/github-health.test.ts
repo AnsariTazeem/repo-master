@@ -21,7 +21,10 @@ test('health reports the token state and the latest rate limit without the token
   deepStrictEqual((await app.inject('/api/health')).json().github, { authenticated: true, remaining: null, resetAt: null });
   await github.repository('acme', 'widgets');
   const response = await app.inject('/api/health');
-  deepStrictEqual(response.json(), {
+  const { routes, cache, ...health } = response.json();
+  deepStrictEqual(Object.keys(routes), ['/api/health']);
+  deepStrictEqual(cache.mergeViews.hits, 0);
+  deepStrictEqual(health, {
     status: 'ok',
     github: { authenticated: true, remaining: 4990, resetAt: new Date(4_000_000_000_000).toISOString() },
     sie: { creditsToday: 0, inputTokensToday: 0, outputTokensToday: 0, remaining: { inputTokens: 2_000_000, outputTokens: 200_000 } },

@@ -1,16 +1,15 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError } from '../../errors.ts';
 import { buildImpactReport, buildOverviewReport, impactDefaults } from '../../analysis/index.ts';
-import { isSourcePath } from '../../indexing/index.ts';
-import { buildPrompt, promptBudget, systemPrompt } from '../../summary/index.ts';
-import { type PatchHunk, indexStatusBody, localGitPath, readFilePatch, readMergeInventory, resolveMerge } from '../../merges/index.ts';
+import { summaryInput } from '../../views/index.ts';
+import { indexStatusBody, localGitPath, readFilePatch, readMergeInventory, resolveMerge } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
+import { encodeBody, matchesTag, pinnedCacheControl } from '../view-response.ts';
 import type { MergeParams, RouteContext } from '../context.ts';
 
-const statusWords = { A: 'added', D: 'deleted', M: 'modified', T: 'type changed' } as const;
 const unknownMerge = () => new AppError('not-found', 'Unknown merged pull request');
 
-export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph, patchLimit, awaitingIndex, limiter, semantic, queue, summaries }: RouteContext) {
+export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph, patchLimit, awaitingIndex, limiter, semantic, queue, summaries, views }: RouteContext) {
   app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/inventory', async (request) => {
     const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();
@@ -43,6 +42,29 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
   });
 
   /**
+   * Everything the merge page shows in one reply: status, changed files, overview, impact and the written summary.
+   * A summary that is still being written is reported as pending while the other parts are complete.
+   */
+  app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/view', async (request, reply) => {
+    const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
+    if (resolved.state === 'not-found') throw unknownMerge();
+    if (resolved.state === 'unavailable') return resolved.body;
+    const { repository, merge } = resolved;
+    queue?.prioritize(repository.owner, repository.name, merge.number);
+    const result = await views.view(repository, merge, { takeVisitorCap: () => limiter.takeDaily('overviewDaily', request) });
+    const body = await encodeBody(JSON.stringify(result.view), request.headers['accept-encoding']);
+    reply
+      .header('content-type', 'application/json; charset=utf-8')
+      .header('vary', 'accept-encoding')
+      .header('etag', body.etag)
+      .header('cache-control', result.pinned ? pinnedCacheControl : 'private, no-cache')
+      .header('server-timing', `view;desc="${result.source}";dur=${Math.round(result.computeMs * 10) / 10}`);
+    if (matchesTag(request.headers['if-none-match'], body.etag)) return reply.code(304).send();
+    if (body.encoding) reply.header('content-encoding', body.encoding);
+    return reply.send(body.payload);
+  });
+
+  /**
    * The written summary of a merge. It is generated on first open and cached by merge revision; `regenerate`
    * writes a new one. Every outcome other than `ready` tells the client to show the computed overview.
    */
@@ -61,30 +83,7 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
       landed: merge.landed,
       regenerate,
       takeVisitorCap: () => limiter.takeDaily('overviewDaily', request),
-      prepare: async () => {
-        const inventory = await readMergeInventory(gitRoot, repository, merge);
-        const repositoryPath = localGitPath(gitRoot, repository);
-        if (inventory.state !== 'available' || !repositoryPath) return undefined;
-        const impact = await buildImpactReport(repository, merge, { gitRoot, graph });
-        const ordered = [...inventory.files].sort((a, b) => Number(isSourcePath(b.path)) - Number(isSourcePath(a.path)));
-        const hunks = new Map<string, PatchHunk[]>();
-        for (const file of ordered.slice(0, promptBudget.hunkFiles)) {
-          const patch = await readFilePatch(repositoryPath, merge.before, merge.landed, file.path, { maxBytes: patchLimit });
-          if (patch.state === 'available') hunks.set(file.path, patch.hunks);
-        }
-        const files = ordered.map((file) => ({ path: file.path, status: statusWords[file.status] }));
-        return {
-          paths: new Set(files.map((file) => file.path)),
-          system: systemPrompt,
-          prompt: buildPrompt({
-            repository: id,
-            merge: { number: merge.number, title: merge.title, author: merge.author, mergedAt: merge.mergedAt },
-            files,
-            hunks,
-            impact,
-          }),
-        };
-      },
+      prepare: summaryInput(repository, merge, { gitRoot, graph, patchLimit }),
     });
     return { repository: id, merge: merge.number, ...outcome };
   };

@@ -9,6 +9,8 @@ import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from 
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { WorkspaceBudget } from '../packages/index.ts';
 import type { FastifyRequest } from 'fastify';
+import type { ViewService } from '../views/index.ts';
+import type { RouteMetrics } from './metrics.ts';
 import type { createRateLimiter } from './rate-limit.ts';
 
 /** What every route needs: the services behind it and the settings it was started with. */
@@ -35,6 +37,10 @@ export interface RouteContext {
   sieBudget?: DailyBudget;
   /** Background job queue; without it opening or asking about a merge does not change the order of indexing. */
   queue?: QueueHooks;
+  /** Computes and caches the combined view of a merge. */
+  views: ViewService;
+  /** Response times per route, reported with the health check. */
+  metrics: RouteMetrics;
   limiter: ReturnType<typeof createRateLimiter>;
   chatLogs: ReturnType<typeof createChatLogs>;
   /** Per-visitor collections; without them every repository is visible to every request. */
