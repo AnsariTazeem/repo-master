@@ -12,9 +12,8 @@ import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, sourceWind
 import { useLoad, type Loadable } from '../hooks.ts';
 import { plural } from '../format.ts';
 import { assessRisk, groupByDistance } from '../impact-groups.ts';
-import { coverageBullets } from '../state-view.ts';
 import { IndexingNotice } from './indexing.tsx';
-import { Notice, Skeleton } from './states.tsx';
+import { Skeleton } from './states.tsx';
 
 export interface ImpactPathSelection {
   finding: ImpactFinding;
@@ -193,11 +192,6 @@ export function ImpactPanel({
   const risk = assessRisk(report);
   return (
     <div className="impact">
-      {report.coverage.limits.length > 0 && (
-        <Notice title="Partial coverage" items={coverageBullets(report.coverage.limits)}>
-          Not covered:
-        </Notice>
-      )}
       <p className="impact-summary">
         {plural(report.summary.endpoints, 'direct change')}, {plural(report.summary.dependents, 'possible effect')}. A source relationship
         shows what depends on a change. It does not show a runtime result.
@@ -214,6 +208,42 @@ export function ImpactPanel({
               ))}
             </ul>
           </section>
+          {report.effects.length > 0 && (
+            <section className="impact-effects" aria-label="What each changed file affects">
+              <h3>What each changed file affects</h3>
+              {report.effects.map((section) => (
+                <div key={section.group} className="impact-effect-group" data-effect-group={section.group}>
+                  <h4>
+                    {section.label} <span className="impact-note">{section.files.length}</span>
+                  </h4>
+                  <ul>
+                    {section.files.map((file) => (
+                      <li key={file.path} className="impact-effect" data-effect-path={file.path}>
+                        <code title={file.path}>{file.path}</code> <span className="impact-note">{file.summary}</span>
+                        {file.lines.length > 0 && (
+                          <ul>
+                            {file.lines.map((line, index) => (
+                              <li key={index}>
+                                {line.text}
+                                {line.path && line.line !== undefined && (
+                                  <>
+                                    {' '}
+                                    <code className="impact-evidence">
+                                      {line.path}:{line.line}
+                                    </code>
+                                  </>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </section>
+          )}
           {groups.map((group) => (
             <section key={group.id} className="impact-group" data-distance={group.id} aria-label={group.label}>
               <h3>
@@ -311,7 +341,7 @@ export function ImpactPanel({
           <h3>Coverage limits</h3>
           <ul>
             {report.coverage.limits.map((limit) => (
-              <li key={`${limit.kind}:${limit.language ?? limit.detail}`}>
+              <li key={`${limit.kind}:${limit.detail}`}>
                 {limit.detail} <span className="impact-note">({plural(limit.count, 'item')})</span>
               </li>
             ))}

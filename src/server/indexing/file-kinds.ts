@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { isSourcePath } from './revision-files.ts';
+import { isSourcePath } from './source-paths.ts';
 
 export const groupIds = ['source', 'tests', 'docs', 'config', 'changesets', 'generated', 'other'] as const;
 export type GroupId = (typeof groupIds)[number];
@@ -129,3 +129,15 @@ export function isReferenceTarget(path: string) {
   const extension = posix.extname(path.toLowerCase());
   return ['.json', '.jsonc', '.json5', '.yml', '.yaml', '.toml'].includes(extension) && !manifestLike.test(path) && !/(?:^|\/)\.[^/]+\//.test(path);
 }
+
+/** How a kind reads in a sentence about a changed file. */
+export const fileKindNames: Record<FileKind, string> = {
+  'code-indexed': 'indexed code',
+  'code-other': 'code in a language that is not indexed',
+  markup: 'page or template',
+  style: 'stylesheet',
+  data: 'data or configuration file',
+  docs: 'documentation file',
+  assets: 'asset',
+  generated: 'generated file',
+};

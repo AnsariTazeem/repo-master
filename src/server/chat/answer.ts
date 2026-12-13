@@ -1,6 +1,6 @@
 import { readSourceRange } from '../git/index.ts';
-import { type GraphStore, indexRevision } from '../indexing/index.ts';
-import type { ImpactResult } from '../analysis/index.ts';
+import { type GraphStore, fileKind, fileKindNames, indexRevision } from '../indexing/index.ts';
+import { type ImpactResult, sourceLanguage } from '../analysis/index.ts';
 import type { SemanticSearch } from '../embeddings/index.ts';
 import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank, reciprocalRankFusion, semanticFor } from '../retrieval/index.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
@@ -67,8 +67,12 @@ function describe(item: ChatEvidence): string {
       const hops = item.impact?.hops ?? 1;
       return `${item.name} ${where} depends on ${item.impact?.endpointName}, which changed in this merge (${hops} ${hops === 1 ? 'hop' : 'hops'})`;
     }
-    case 'changed-file':
-      return `${item.path} (${lineLabel(item)}) changed in this merge, and symbol-level analysis is unavailable for it`;
+    case 'changed-file': {
+      const kind = fileKind(item.path);
+      return kind === 'code-indexed'
+        ? `${item.path} (${lineLabel(item)}) changed in this merge, and symbol-level analysis is unavailable for it`
+        : `${item.path} (${lineLabel(item)}) is a ${fileKindNames[kind]} that changed in this merge; it has no symbols, so it is analyzed at file level`;
+    }
     default:
       return `${item.name} ${where} matches the question`;
   }
@@ -81,13 +85,13 @@ function coverageNotes(impact: ImpactResult | undefined, scope: ChatScope): stri
     notes.push(`Impact analysis was unavailable${impact?.state === 'unavailable' ? ` (${impact.reason})` : ''}, so dependents of this merge are unverified.`);
     return notes;
   }
+  const listed = impact.effects.find((section) => section.group === 'file-level')?.files ?? [];
+  if (listed.length) {
+    const languages = [...new Set(listed.map((file) => sourceLanguage(file.path)))].sort();
+    notes.push(`${languages.join(', ')} ${listed.length === 1 ? 'file is' : 'files are'} listed at file level; no claim is made about what calls ${listed.length === 1 ? 'it' : 'them'}.`);
+  }
   for (const limit of impact.coverage.limits) {
-    if (limit.kind === 'unindexed-language') {
-      const language = limit.language === 'Unrecognized files' ? 'unrecognized-language' : limit.language;
-      notes.push(
-        `The ${language} caller inventory is unverified: ${limit.count} changed ${limit.count === 1 ? 'file is' : 'files are'} not symbol-indexed, so no claim is made about what calls them.`,
-      );
-    } else if (limit.kind === 'out-of-scope') {
+    if (limit.kind === 'out-of-scope') {
       notes.push(`${limit.detail.replace(/\.$/, '')}; those parts are unverified.`);
     } else {
       notes.push(`${limit.detail.replace(/\.$/, '')}; callers reached through them are unverified.`);

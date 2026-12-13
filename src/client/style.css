@@ -3178,3 +3178,28 @@ textarea:disabled {
   cursor: default;
   text-decoration: none;
 }
+
+.impact-effects {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 0.8125rem;
+}
+
+.impact-effects h3,
+.impact-effects h4 {
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.impact-effects ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.1rem;
+  overflow-wrap: anywhere;
+}
+
+.impact-effect .impact-evidence {
+  color: var(--muted-foreground);
+}
