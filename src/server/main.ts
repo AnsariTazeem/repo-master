@@ -69,6 +69,7 @@ const app = createApp({
   rerank: { usage },
   semantic: semantic.search,
   sieUsage: store.sieUsage,
+  chat: { usage, budget: store.sieBudget, cache: store.sieCache },
   summaries,
   viewCache: store.viewCache,
   sieBudget: { inputTokens: config.sie.dailyInputTokens, outputTokens: config.sie.dailyOutputTokens },

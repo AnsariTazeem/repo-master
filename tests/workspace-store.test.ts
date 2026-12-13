@@ -143,3 +143,11 @@ test('going back to the repository clears the merge, its file and its report sta
   strictEqual(state.reportTab, 'overview');
   strictEqual(state.explorerQuery, '');
 });
+
+test('a cited file is tracked for the map and can be cleared', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'r' } });
+  store.getState().setCitedPath('src/a.ts');
+  strictEqual(store.getState().citedPath, 'src/a.ts');
+  store.getState().setCitedPath(undefined);
+  strictEqual(store.getState().citedPath, undefined);
+});

@@ -17,9 +17,15 @@ export const defaultDailyEmbedTokens = 200_000;
 export const defaultChatPerDay = 200;
 export const defaultOverviewPerDay = 40;
 export const defaultSieOverviewModel = 'Qwen/Qwen3.8-27B-FP8';
+export const defaultSieUrl = 'https://api.superlinked.com';
+export const defaultChatModel = 'Qwen/Qwen3.8-27B-FP8';
+export const defaultRouterModel = 'knowledgator/gliclass-instruct-large-v1.0';
+export const defaultGuardModel = 'fastino/gliguard-LLMGuardrails-300M';
+export const defaultRedactModel = 'superlinked/pii-redact';
+export const defaultChatMaxTokens = 700;
+export const defaultOverviewMaxTokens = 900;
 export const defaultDailyInputTokens = 2_000_000;
 export const defaultDailyOutputTokens = 200_000;
-export const defaultSieUrl = 'https://api.superlinked.com';
 
 export const defaultQueue = { concurrency: 2, importsPerVisitor: 1, indexJobsPerVisitor: 1, repositoryMs: 15 * 60_000, mergeMs: 2 * 60_000 };
 export const defaultTree = { maxFiles: 1_000_000, timeMs: 60_000, mapNodes: 200 };
@@ -87,7 +93,14 @@ export interface Config {
     /** Model that writes merged pull request overviews. */
     overviewModel: string;
     baseUrl: string;
-    /** Site-wide tokens generation may use per UTC day. */
+    chatModel: string;
+    routerModel: string;
+    guardModel: string;
+    redactModel: string;
+    /** Largest reply, in tokens, for a chat answer and for a generated overview. */
+    chatMaxTokens: number;
+    overviewMaxTokens: number;
+    /** Site-wide tokens of generation per UTC day; reaching either limit switches to evidence answers. */
     dailyInputTokens: number;
     dailyOutputTokens: number;
   };
@@ -137,9 +150,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       model: env.SIE_RERANK_MODEL?.trim() ?? defaultSieModel,
       embedModel: env.SIE_EMBED_MODEL?.trim() || defaultSieEmbedModel,
       overviewModel: env.SIE_OVERVIEW_MODEL?.trim() || defaultSieOverviewModel,
+      baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
+      chatModel: env.SIE_CHAT_MODEL?.trim() || defaultChatModel,
+      routerModel: env.SIE_ROUTER_MODEL?.trim() || defaultRouterModel,
+      guardModel: env.SIE_GUARD_MODEL?.trim() || defaultGuardModel,
+      redactModel: env.SIE_REDACT_MODEL?.trim() || defaultRedactModel,
+      chatMaxTokens: positiveInteger(env.SIE_CHAT_MAX_TOKENS, defaultChatMaxTokens),
+      overviewMaxTokens: positiveInteger(env.SIE_OVERVIEW_MAX_TOKENS, defaultOverviewMaxTokens),
       dailyInputTokens: positiveInteger(env.SIE_DAILY_INPUT_TOKENS, defaultDailyInputTokens),
       dailyOutputTokens: positiveInteger(env.SIE_DAILY_OUTPUT_TOKENS, defaultDailyOutputTokens),
-      baseUrl: (env.SIE_BASE_URL?.trim() ?? defaultSieUrl).replace(/\/+$/, ''),
     },
     summaries: { perRepositoryDaily: positiveInteger(env.REPO_MASTER_SUMMARY_REPOSITORY_DAILY, 10) },
     queue: {

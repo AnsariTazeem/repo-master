@@ -4,7 +4,7 @@ import { type CatalogSource, type GithubClient, type MergeRecord, type Repositor
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
-import { createChatLogs } from './chat/index.ts';
+import { createChatLogs, type ChatServices } from './chat/index.ts';
 import type { WorkspaceBudget } from './packages/index.ts';
 import type { VisitorCollections } from './visitors/index.ts';
 import type { SemanticSearch } from './embeddings/index.ts';
@@ -43,6 +43,8 @@ export interface AppOptions {
   semantic?: SemanticSearch;
   /** Per-day record of hosted model calls; its credit total is part of the health report. */
   sieUsage?: Pick<SieUsageStore, 'creditsToday'> & Partial<Pick<SieUsageStore, 'usageToday'>>;
+  /** Language model services for chat: usage log, daily token budget, result cache, and transport overrides for tests. */
+  chat?: ChatServices;
   /** Writes the overview summary of a merge; without it only the computed overview is served. */
   summaries?: SummaryService;
   /** Site-wide daily generation budget that `/api/health` reports against. */
@@ -73,6 +75,7 @@ export function createApp({
   rerank,
   semantic,
   sieUsage,
+  chat,
   summaries,
   sieBudget,
   queue,
@@ -114,6 +117,7 @@ export function createApp({
     rerank,
     semantic,
     sieUsage,
+    chat,
     summaries,
     sieBudget,
     queue,

@@ -50,6 +50,8 @@ export interface Map3dCanvasProps {
   /** Changes when the highlighted set changes, so the camera frames it again. */
   frameKey: string;
   selectedId?: string;
+  /** Node of a file cited in the chat; it gets the hover ring while its chip is active. */
+  citedId?: string;
   lines: ReadonlyMap<string, number>;
   showLabels: boolean;
   showEdges: boolean;
@@ -126,7 +128,7 @@ export default function Map3dCanvas(props: Map3dCanvasProps) {
   );
 }
 
-function Scene({ labelLayer, hoverLabel, graph, visible, edges, highlighted, frameKey, selectedId, lines, showLabels, showEdges, showClusters, mode, reducedMotion, onSelect }: Map3dCanvasProps & { labelLayer: RefObject<HTMLElement>; hoverLabel: RefObject<HTMLDivElement | null> }) {
+function Scene({ labelLayer, hoverLabel, graph, visible, edges, highlighted, frameKey, selectedId, citedId, lines, showLabels, showEdges, showClusters, mode, reducedMotion, onSelect }: Map3dCanvasProps & { labelLayer: RefObject<HTMLElement>; hoverLabel: RefObject<HTMLDivElement | null> }) {
   const { invalidate, camera, gl, controls } = useThree();
   const mesh = useRef<InstancedMesh>(null);
   const ring = useRef<Mesh>(null);
@@ -496,6 +498,16 @@ function Scene({ labelLayer, hoverLabel, graph, visible, edges, highlighted, fra
     // The handlers read the live scene state, so they only change with the graph.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graph, visible, camera, gl, onSelect]);
+
+  // A chip in the chat rings its file on the map like a hover does.
+  useEffect(() => {
+    const index = citedId ? graph.nodes.findIndex((node) => node.id === citedId) : -1;
+    const next = index >= 0 && visible.has(citedId!) ? index : undefined;
+    if (live.current.hover === next) return;
+    live.current.hover = next;
+    setHovered(next);
+    invalidate();
+  }, [citedId, graph, visible, invalidate]);
 
   // The cursor is a pointer only over a node.
   useEffect(() => {

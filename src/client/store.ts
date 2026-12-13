@@ -40,6 +40,8 @@ export interface WorkspaceState extends Selection {
   mapDirectory: string;
   /** A node the map should focus, set from the Impact report; the counter lets the same node be focused again. */
   mapFocus?: { path: string; count: number };
+  /** File whose source chip is under the pointer in the chat; the map rings its node. */
+  citedPath?: string;
   explorerMode: ExplorerMode;
   explorerQuery: string;
   impactSelection?: ImpactSelection;
@@ -75,6 +77,7 @@ export interface WorkspaceActions {
   setMapDirectory(directory: string): void;
   /** Focuses a file on the map without opening its Diff. */
   focusOnMap(path: string): void;
+  setCitedPath(path: string | undefined): void;
   setExplorerMode(mode: ExplorerMode): void;
   setExplorerQuery(query: string): void;
   setImpactSelection(selection: ImpactSelection | undefined): void;
@@ -198,6 +201,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       setCompactPane: (pane) => set({ compactPane: isPane(pane) ? pane : 'map' }),
       setMapView: (mapView) => set({ mapView }),
       setMapDirectory: (mapDirectory) => set({ mapDirectory }),
+      setCitedPath: (citedPath) => set({ citedPath }),
       focusOnMap: (path) => set({ mapFocus: { path, count: (get().mapFocus?.count ?? 0) + 1 } }),
       setExplorerMode: (explorerMode) => set({ explorerMode }),
       setExplorerQuery: (explorerQuery) => set({ explorerQuery }),

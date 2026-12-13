@@ -1,8 +1,8 @@
 import { fixtureCatalog } from './support/repository-fixtures.ts';
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
@@ -97,7 +97,7 @@ test('removes legacy seeded collections while preserving explicitly imported rep
   // Return the database to the schema it had before the cleanup migration ran.
   const cleanup = migrations.findIndex((migration) => migration.includes('DELETE FROM repositories WHERE id IN'));
   const previous = new DatabaseSync(path);
-  previous.exec('ALTER TABLE import_jobs DROP COLUMN visitor_id; ALTER TABLE import_jobs DROP COLUMN claimed_at; ALTER TABLE import_jobs DROP COLUMN priority; DROP TABLE embed_usage;');
+  previous.exec('ALTER TABLE import_jobs DROP COLUMN visitor_id; ALTER TABLE import_jobs DROP COLUMN claimed_at; ALTER TABLE import_jobs DROP COLUMN priority; DROP TABLE embed_usage; DROP TABLE sie_budget; DROP TABLE sie_cache;');
   previous.exec('ALTER TABLE repositories DROP COLUMN git_bytes; ALTER TABLE repositories DROP COLUMN head_revision;');
   previous.exec('ALTER TABLE sie_usage DROP COLUMN input_tokens; ALTER TABLE sie_usage DROP COLUMN output_tokens; DROP TABLE overview_summaries; DROP TABLE merge_views;');
   previous.exec(`PRAGMA user_version = ${cleanup}`);
@@ -111,4 +111,32 @@ test('removes legacy seeded collections while preserving explicitly imported rep
   strictEqual(upgraded.jobState(jobId)?.status, 'queued');
   strictEqual(upgraded.enqueueImport(seeded, 1).created, true);
   deepStrictEqual(listMerges(upgraded, seeded.owner, seeded.name), []);
+});
+
+test('a database created before the chat tables upgrades and gains them', (context) => {
+  const path = tempDatabase(context);
+  mkdirSync(dirname(path), { recursive: true });
+  const old = new DatabaseSync(path);
+  for (const sql of migrations.slice(0, -1)) old.exec(sql);
+  old.exec(`PRAGMA user_version = ${migrations.length - 1}`);
+  old.close();
+
+  const upgraded = openStore(path);
+  context.after(() => upgraded.close());
+  strictEqual(schemaVersion(path), migrations.length);
+  upgraded.sieBudget.add(5, 2);
+  deepStrictEqual(upgraded.sieBudget.today(), { input: 5, output: 2 });
+});
+
+test('chat and overview tokens count against one daily budget', (context) => {
+  const store = openStore(':memory:');
+  context.after(() => store.close());
+  const limits = { dailyInputTokens: 100, dailyOutputTokens: 50 };
+  store.sieBudget.add(60, 10);
+  store.sieUsage.record({ model: 'm', operation: 'chat', latencyMs: 1, creditsCharged: 0, ok: true, inputTokens: 30, outputTokens: 5 });
+  deepStrictEqual(store.sieBudget.today(), { input: 90, output: 15 });
+  deepStrictEqual(store.sieUsage.usageToday(), { credits: 0, inputTokens: 90, outputTokens: 15 });
+  strictEqual(store.sieBudget.exhausted(limits), false);
+  store.sieUsage.record({ model: 'm', operation: 'chat', latencyMs: 1, creditsCharged: 0, ok: true, inputTokens: 10, outputTokens: 0 });
+  strictEqual(store.sieBudget.exhausted(limits), true);
 });

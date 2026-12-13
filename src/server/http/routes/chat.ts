@@ -1,17 +1,33 @@
 import type { FastifyInstance } from 'fastify';
 import { AppError } from '../../errors.ts';
 import { buildImpactReport } from '../../analysis/index.ts';
-import { answerQuestion } from '../../chat/index.ts';
+import { answerQuestion, runChat, type HistoryTurn } from '../../chat/index.ts';
+import { securityHeaders } from '../security.ts';
 import { isTreePath } from '../../git/index.ts';
 import { isUsable, localGitPath } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
 import { isMergeNumber, isQuestion, isRankerChoice, isRevision, parseRepositoryName, questionError, rankerError } from '../../retrieval/index.ts';
 import type { RouteContext } from '../context.ts';
 
-export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, chatLogs, awaitingIndex, queue }: RouteContext) {
+const maxMessages = 24;
+const maxMessageChars = 2000;
+
+/** The conversation sent with a message: user and assistant turns, size-capped; undefined when malformed. */
+function parseHistory(value: unknown): HistoryTurn[] | undefined {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > maxMessages) return undefined;
+  const turns: HistoryTurn[] = [];
+  for (const entry of value as { role?: unknown; content?: unknown }[]) {
+    if ((entry?.role !== 'user' && entry?.role !== 'assistant') || typeof entry.content !== 'string') return undefined;
+    turns.push({ role: entry.role, content: entry.content.slice(0, maxMessageChars) });
+  }
+  return turns;
+}
+
+export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, chatLogs, awaitingIndex, chat, queue }: RouteContext) {
   app.post<{
-    Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown } | null;
-  }>('/api/chat', { preHandler: [limiter.guard('chat'), limiter.guard('chatDaily')] }, async (request) => {
+    Body: { repository?: unknown; merge?: unknown; path?: unknown; question?: unknown; ranker?: unknown; revision?: unknown; messages?: unknown; stream?: unknown } | null;
+  }>('/api/chat', { preHandler: [limiter.guard('chat'), limiter.guard('chatDaily')] }, async (request, reply) => {
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const { question, merge: mergeNumber, path, ranker = 'auto' } = body;
     const parsed = parseRepositoryName(body.repository);
@@ -32,10 +48,54 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
     const revision = merge?.landed ?? body.revision ?? repository.merges.at(-1)?.landed;
     if (!revision) throw new AppError('invalid', 'A revision or a merged pull request is required');
 
+    const history = parseHistory(body.messages);
+    if (!history) throw new AppError('invalid', 'The conversation must be a list of at most 24 messages');
+    const streaming = body.stream === true || String(request.headers.accept ?? '').includes('text/event-stream');
+
     const started = performance.now();
     const ready = merge && isUsable(merge);
     const waiting = ready ? awaitingIndex(repository, merge) : undefined;
     if ((waiting as { state?: string } | undefined)?.state === 'indexing') return waiting;
+    if (streaming) {
+      // The reply is a stream of server-sent events; a closed connection cancels the model call.
+      const controller = new AbortController();
+      reply.hijack();
+      reply.raw.on('close', () => controller.abort());
+      reply.raw.writeHead(200, { ...securityHeaders, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+      const write = (event: object) => {
+        if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      };
+      let failed = false;
+      let impact: Promise<Awaited<ReturnType<typeof buildImpactReport>> | undefined> | undefined;
+      const outcome = await runChat(
+        {
+          question,
+          history,
+          repository,
+          repositoryId: repositoryId(repository),
+          repositoryPath: localGitPath(gitRoot, repository),
+          gitRoot,
+          graph,
+          revision,
+          merge,
+          path,
+          impact: ready && !waiting ? () => (impact ??= buildImpactReport(repository, merge, { gitRoot, graph })) : undefined,
+          search: { ranker, rerank, semantic },
+        },
+        chat ?? {},
+        (event) => {
+          // The log entry exists before the final event so the client can link to it.
+          if (event.type === 'done') return;
+          if (event.type === 'error') failed = true;
+          write(event);
+        },
+        controller.signal,
+      );
+      const log = chatLogs.record(outcome.answer, Math.round(performance.now() - started), request.visitorId);
+      if (!failed) write({ type: 'done', id: log.id, log: `/api/chat/${log.id}/log`, mode: outcome.mode, unverified: outcome.answer.unverified, ranker: outcome.answer.ranker });
+      reply.raw.end();
+      return reply;
+    }
     const answer = await answerQuestion({
       graph,
       repository: repositoryId(repository),

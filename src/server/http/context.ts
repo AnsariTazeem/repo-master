@@ -4,7 +4,7 @@ import type { SemanticSearch } from '../embeddings/index.ts';
 import type { DailyBudget, SieUsageStore } from '../sie/index.ts';
 import type { SummaryService } from '../summary/index.ts';
 import type { RankOptions } from '../retrieval/index.ts';
-import type { createChatLogs } from '../chat/index.ts';
+import type { ChatServices, createChatLogs } from '../chat/index.ts';
 import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { WorkspaceBudget } from '../packages/index.ts';
@@ -31,6 +31,8 @@ export interface RouteContext {
   semantic?: SemanticSearch;
   /** Per-day record of hosted model calls; its credit total is part of the health report. */
   sieUsage?: Pick<SieUsageStore, 'creditsToday'> & Partial<Pick<SieUsageStore, 'usageToday'>>;
+  /** Language model services for chat: usage log, daily token budget, result cache. */
+  chat?: ChatServices;
   /** Writes the overview summary of a merge; without it only the computed overview is served. */
   summaries?: SummaryService;
   /** Site-wide daily generation budget that `/api/health` reports against. */

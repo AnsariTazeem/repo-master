@@ -1,242 +1,320 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FileCode, SendHorizontal, Sparkles } from 'lucide-react';
-import {
-  askQuestion,
-  readSource,
-  type ChatReply,
-  type IndexingState,
-  type Citation,
-  type RepositorySummary,
-} from '../api.ts';
-import { type ImpactSelection } from '../impact-graph.ts';
-import { citationImpact, citationLabel, errorMessage, inlineSegments, stripCitationMarkers, submitsOnKey } from '../chat-view.ts';
-import { useLoad, type Loadable } from '../hooks.ts';
-import { shortRevision } from '../format.ts';
-import { backoffDelay, isIndexingState } from '../indexing.ts';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { FileCode, Plus, SendHorizontal, Sparkles, Square, Wrench } from 'lucide-react';
+import { streamChat, type Citation, type IndexingState, type RepositorySummary } from '../api.ts';
+import { citationLabel, errorMessage, submitsOnKey } from '../chat-view.ts';
+import { applyEvent, historyFor, loadThread, saveThread, threadKey, type ThreadMessage } from '../chat-thread.ts';
+import { backoffDelay } from '../indexing.ts';
 import { IndexingNotice } from './indexing.tsx';
-import { canSend, rankerNote } from '../state-view.ts';
+import { Markdown } from './markdown.tsx';
+import { workspaceStore } from '../store.ts';
+import { canSend } from '../state-view.ts';
 
-function CitationSource({ repository, citation }: { repository: RepositorySummary; citation: Citation }) {
-  const range = { start: citation.startLine, end: citation.endLine };
-  const source = useLoad(
-    (signal) => readSource(repository, citation.revision, citation.path, range, signal),
-    `citation:${repository.id}:${citation.revision}:${citation.path}:${range.start}:${range.end}`,
-  );
+const storage = (): Storage | undefined => {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+};
+
+let counter = 0;
+const newId = () => `m${Date.now().toString(36)}${(counter += 1)}`;
+
+/** Marks the nodes of a cited file on the map while the pointer or focus is on its chip. */
+function highlightPath(path: string | undefined) {
+  workspaceStore().getState().setCitedPath(path);
+  document.querySelectorAll('.is-cited').forEach((element) => element.classList.remove('is-cited'));
+  if (!path) return;
+  document.querySelectorAll<HTMLElement>('[data-path]').forEach((element) => {
+    if (element.dataset.path === path) element.classList.add('is-cited');
+  });
+}
+
+const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+function CitationChips({ citations, onOpen }: { citations: Citation[]; onOpen: (citation: Citation) => void }) {
+  if (!citations.length) return null;
   return (
-    <section className="edge-source citation-source" aria-label="Cited source">
-      <h3>
-        <code>{citationLabel(citation)}</code>
-      </h3>
-      {!source || source.state === 'loading' ? (
-        <p role="status">Reading the source…</p>
-      ) : source.state === 'error' ? (
-        <p role="status">The source for this citation is unavailable.</p>
-      ) : (
-        <table className="hunk">
-          <tbody>
-            {source.value.lines.map((line) => (
-              <tr key={line.number} className="line line-span">
-                <td className="line-number">{line.number}</td>
-                <td className="line-text">
-                  <code>{line.text}</code>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </section>
+    <ul className="citation-chips" aria-label="Sources">
+      {citations.map((citation) => (
+        <li key={citation.id}>
+          <button
+            type="button"
+            className="citation"
+            title={`${citationLabel(citation)}: open in Diff`}
+            onClick={() => onOpen(citation)}
+            onPointerEnter={() => highlightPath(citation.path)}
+            onPointerLeave={() => highlightPath(undefined)}
+            onFocus={() => highlightPath(citation.path)}
+            onBlur={() => highlightPath(undefined)}
+          >
+            <FileCode size={12} aria-hidden="true" />
+            <span className="citation-id">{citation.id}</span>
+            <span className="citation-name">{baseName(citation.path)}:{citation.startLine}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-interface ChatTurn {
-  question: string;
-  scope: { merge?: number; path?: string };
-  result: Loadable<ChatReply>;
-  /** Set while the merge is still being indexed; the question is asked again until it can be answered. */
-  waiting?: IndexingState;
+function AnswerSkeleton() {
+  return (
+    <div className="chat-skeleton" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </div>
+  );
+}
+
+function Assistant({ message, onOpen, onRetry, busy }: { message: ThreadMessage; onOpen: (citation: Citation) => void; onRetry: () => void; busy: boolean }) {
+  const streaming = message.status === 'streaming';
+  const citations = message.citations ?? [];
+  const cited = useMemo(() => {
+    const ids = new Set([...message.text.matchAll(/\[(\d{1,3})\]/g)].map((match) => Number(match[1])));
+    const used = citations.filter((citation) => ids.has(citation.id));
+    return used.length ? used : citations.slice(0, 6);
+  }, [message.text, citations]);
+  const byId = (id: number) => citations.find((citation) => citation.id === id);
+  const tools = message.tools ?? [];
+  return (
+    <div className="chat-answer" data-status={message.status}>
+      {tools.length > 0 && (
+        <details className="chat-steps" open={streaming}>
+          <summary>
+            <Wrench size={12} aria-hidden="true" />
+            {streaming ? tools.at(-1)!.label : `Used ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`}
+          </summary>
+          <ul>
+            {tools.map((tool, at) => (
+              <li key={`${tool.id}${at}`}>{tool.label}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {message.notice && <p className="chat-notice" role="status">{message.notice}</p>}
+      {message.text ? (
+        <Markdown
+          source={message.text}
+          citeable={(id) => !!byId(id)}
+          onCite={(id) => {
+            const citation = byId(id);
+            if (citation) onOpen(citation);
+          }}
+        />
+      ) : streaming && !tools.length ? (
+        <AnswerSkeleton />
+      ) : null}
+      {streaming && (
+        <p role="status" className="chat-thinking">
+          <span className="typing" aria-hidden="true"><span /><span /><span /></span>
+          {message.text ? 'Writing…' : 'Thinking…'}
+        </p>
+      )}
+      {!streaming && <CitationChips citations={cited} onOpen={onOpen} />}
+      {message.status === 'error' || message.status === 'stopped' ? (
+        <div className="chat-error" role={message.status === 'error' ? 'alert' : 'status'}>
+          <p>{message.status === 'stopped' ? 'Stopped.' : (message.error ?? 'The question could not be answered.')}</p>
+          <button type="button" disabled={busy} onClick={onRetry}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {!streaming && (message.unverified?.length ?? 0) > 0 && message.unverified!.some((note) => !message.text.includes(note)) && (
+        <details className="chat-unverified">
+          <summary>Not verified</summary>
+          <ul>
+            {message.unverified!.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
 }
 
 export function ChatPanel({
   repository,
   merge,
   path,
-  onFocusImpact,
+  onOpenCitation,
 }: {
   repository?: RepositorySummary;
   merge?: number;
   path?: string;
-  onFocusImpact: (selection: ImpactSelection) => void;
+  onOpenCitation: (citation: Citation) => void;
 }) {
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const key = repository ? threadKey(repository.id, merge) : undefined;
+  const [messages, setMessages] = useState<ThreadMessage[]>(() => (key ? loadThread(storage(), key) : []));
   const [draft, setDraft] = useState('');
-  const [open, setOpen] = useState<{ turn: number; citation: number }>();
-
-  const unmounted = useRef(new AbortController());
-  useEffect(() => {
-    const controller = unmounted.current;
-    return () => controller.abort();
-  }, []);
-
-  const sending = turns.some((turn) => turn.result.state === 'loading');
+  const [waiting, setWaiting] = useState<IndexingState>();
+  const latest = useRef(messages);
+  latest.current = messages;
+  const running = useRef<AbortController | undefined>(undefined);
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [turns]);
-  const wasSending = useRef(false);
-  useEffect(() => {
-    if (wasSending.current && !sending && !document.activeElement?.closest('.chat-error')) input.current?.focus();
-    wasSending.current = sending;
-  }, [sending]);
+  const stick = useRef(true);
+  const sending = messages.some((message) => message.status === 'streaming');
 
-  const send = (question: string, existing?: number) => {
-    if (!repository) return;
+  const commit = (next: ThreadMessage[]) => {
+    latest.current = next;
+    setMessages(next);
+  };
+  useEffect(() => {
+    if (key && !sending) saveThread(storage(), key, messages);
+  }, [key, messages, sending]);
+  // Leaving the thread cancels a running answer and keeps what arrived so far.
+  useEffect(
+    () => () => {
+      running.current?.abort();
+      if (key) saveThread(storage(), key, latest.current.map((message) => (message.status === 'streaming' ? { ...message, status: 'stopped' as const } : message)));
+    },
+    [key],
+  );
+  useEffect(() => {
+    const element = scroller.current;
+    if (element && stick.current) element.scrollTo({ top: element.scrollHeight });
+  }, [messages, waiting]);
+
+  const patch = (id: string, change: (message: ThreadMessage) => ThreadMessage) => commit(latest.current.map((message) => (message.id === id ? change(message) : message)));
+
+  const ask = (question: string, replaceFrom?: number) => {
+    if (!repository || !key) return;
+    const before = replaceFrom === undefined ? latest.current : latest.current.slice(0, replaceFrom);
+    const answer: ThreadMessage = { id: newId(), role: 'assistant', text: '', status: 'streaming' };
+    const user: ThreadMessage = { id: newId(), role: 'user', text: question, status: 'done' };
+    commit([...before, user, answer]);
+    stick.current = true;
+    const controller = new AbortController();
+    running.current = controller;
     const scope = { ...(merge ? { merge } : {}), ...(path ? { path } : {}) };
-    const index = existing ?? turns.length;
-    const { signal } = unmounted.current;
-    const update = (result: Loadable<ChatReply>, waiting?: IndexingState) =>
-      setTurns((previous) => previous.map((turn, position) => (position === index ? { ...turn, result, waiting } : turn)));
-    if (existing === undefined) setTurns([...turns, { question, scope, result: { state: 'loading' } }]);
-    else update({ state: 'loading' });
-    setOpen(undefined);
-    const attempt = (waits: number) =>
-      askQuestion(repository, question, scope, signal)
-        .then((value) => {
-          if (signal.aborted) return;
-          if (!isIndexingState(value)) return update({ state: 'ready', value });
-          update({ state: 'loading' }, value);
-          setTimeout(() => !signal.aborted && attempt(waits + 1), backoffDelay(waits));
+    const history = historyFor(before);
+    const attempt = (waits: number) => {
+      streamChat(repository, { question, messages: history, scope }, (event) => patch(answer.id, (message) => applyEvent(message, event)), controller.signal)
+        .then((state) => {
+          if (controller.signal.aborted) return;
+          if (!state) return;
+          setWaiting(state);
+          setTimeout(() => !controller.signal.aborted && (setWaiting(undefined), attempt(waits + 1)), backoffDelay(waits));
         })
-        .catch((error: unknown) => !signal.aborted && update({ state: 'error', message: errorMessage(error) }));
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          patch(answer.id, (message) => ({ ...message, status: 'error', error: errorMessage(error) ?? 'The question could not be answered.' }));
+        });
+    };
     attempt(0);
   };
 
-  const ask = (event: FormEvent) => {
+  const stop = () => {
+    running.current?.abort();
+    commit(latest.current.map((message) => (message.status === 'streaming' ? { ...message, status: 'stopped' } : message)));
+    setWaiting(undefined);
+  };
+  const retry = (at: number) => {
+    const question = latest.current[at - 1];
+    if (question?.role === 'user') ask(question.text, at - 1);
+  };
+  const clear = () => {
+    running.current?.abort();
+    setWaiting(undefined);
+    commit([]);
+    if (key) saveThread(storage(), key, []);
+    input.current?.focus();
+  };
+  const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!canSend(!!repository, draft, sending)) return;
-    send(draft.trim());
+    ask(draft.trim());
     setDraft('');
   };
 
-  const openCitation = (turn: number, citation: Citation) => {
-    setOpen({ turn, citation: citation.id });
-    const focus = citationImpact(citation);
-    if (focus) onFocusImpact(focus);
-  };
+  const starters = merge
+    ? [`What changed in PR #${merge} and what depends on it?`, `Which tests cover the code PR #${merge} changes?`]
+    : ['How is this repository organized?', 'Where is the main entry point?'];
 
   return (
     <div className="chat-panel">
-      <p className="chat-scope">
-        Scope: {repository ? repository.id : 'no repository'}
-        {merge ? ` · PR #${merge}` : ' · no PR selected'}
-        {path ? ` · ${path}` : ''}
-      </p>
-      <div className="chat-scroll" ref={scroller}>
-      {!turns.length && (
-        <div className="chat-welcome">
-          <Sparkles size={20} aria-hidden="true" />
-          <h3>Ask about this code</h3>
-          <p>Questions are answered from the source at the pinned revisions, and every sentence cites the lines it relies on.</p>
-        </div>
-      )}
-      <ol className="chat-turns" aria-label="Conversation" aria-live="polite">
-        {turns.map((turn, index) => (
-          <li key={index} className="chat-turn">
-            <p className="chat-question">{turn.question}</p>
-            {turn.waiting ? (
-              <IndexingNotice title="Indexing this merge" state={turn.waiting} />
-            ) : turn.result.state === 'loading' ? (
-              <p role="status" className="chat-thinking">
-                <span className="typing" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-                Thinking: reading the source and ranking evidence…
-              </p>
-            ) : turn.result.state === 'error' ? (
-              <div className="chat-error" role="alert">
-                <p>{turn.result.message ?? 'The question could not be answered.'}</p>
-                <button type="button" disabled={sending} onClick={() => send(turn.question, index)}>
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <div className="chat-answer">
-                {turn.result.value.sentences.map((sentence, position) => (
-                  <p key={position} className="chat-sentence">
-                    {inlineSegments(stripCitationMarkers(sentence.text)).map((part, at) =>
-                      part.code ? <code key={at}>{part.text}</code> : part.text,
-                    )}{' '}
-                    {sentence.citations.map((id) => {
-                      const citation = turn.result.state === 'ready' ? turn.result.value.citations.find((entry) => entry.id === id) : undefined;
-                      if (!citation) return null;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          className="citation"
-                          aria-pressed={open?.turn === index && open.citation === id}
-                          title={`Open ${citation.symbol} at ${citation.shortRevision}`}
-                          onClick={() => openCitation(index, citation)}
-                        >
-                          <FileCode size={12} aria-hidden="true" />
-                          <code>{citationLabel(citation)}</code>
-                        </button>
-                      );
-                    })}
-                  </p>
-                ))}
-                {turn.result.value.citations.length > 0 && (
-                  <p className={`ranker-note ranker-${rankerNote(turn.result.value.ranker).kind}`}>
-                    {rankerNote(turn.result.value.ranker).text}
-                  </p>
-                )}
-                {turn.result.value.unverified.length > 0 && (
-                  <ul className="chat-unverified" aria-label="Not verified">
-                    {turn.result.value.unverified.map((note) => (
-                      <li key={note}>Not verified: {note}</li>
-                    ))}
-                  </ul>
-                )}
-                {repository && open?.turn === index && (
-                  <CitationSource
-                    repository={repository}
-                    citation={turn.result.value.citations.find((entry) => entry.id === open.citation)!}
-                  />
-                )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ol>
+      <div className="chat-scope">
+        <p>
+          {repository ? repository.id : 'No repository'}
+          {merge ? ` · PR #${merge}` : ' · no PR selected'}
+          {path ? ` · ${path}` : ''}
+        </p>
+        <button type="button" className="chat-new" onClick={clear} disabled={!messages.length}>
+          <Plus size={14} aria-hidden="true" />
+          New chat
+        </button>
       </div>
-      <form className="chat-composer" onSubmit={ask}>
+      <div
+        className="chat-scroll"
+        ref={scroller}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+        }}
+      >
+        {!messages.length && (
+          <div className="chat-welcome">
+            <Sparkles size={20} aria-hidden="true" />
+            <h3>Ask about this code</h3>
+            <p>Answers come from the source at the pinned revision, with the files they rely on cited.</p>
+            <ul className="chat-starters">
+              {starters.map((text) => (
+                <li key={text}>
+                  <button type="button" disabled={!repository || sending} onClick={() => ask(text)}>
+                    {text}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <ol className="chat-turns" aria-label="Conversation" aria-live="polite">
+          {messages.map((message, at) => (
+            <li key={message.id} className={`chat-turn chat-${message.role}`}>
+              {message.role === 'user' ? (
+                <p className="chat-question">{message.text}</p>
+              ) : (
+                <Assistant message={message} onOpen={onOpenCitation} onRetry={() => retry(at)} busy={sending} />
+              )}
+            </li>
+          ))}
+        </ol>
+        {waiting && <IndexingNotice title="Indexing this merge" state={waiting} />}
+      </div>
+      <form className="chat-composer" onSubmit={submit}>
         <label className="sr-only" htmlFor="chat-input">
           Ask about {merge ? 'this merge' : 'this repository'}
         </label>
         <div className="chat-input-row">
-        <textarea
-          id="chat-input"
-          ref={input}
-          rows={2}
-          disabled={!repository || sending}
-          aria-describedby="chat-hint"
-          value={draft}
-          maxLength={1000}
-          placeholder="Ask a question about the code"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (submitsOnKey(event.key, event.shiftKey, event.nativeEvent.isComposing)) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-        <button type="submit" className="send-button" aria-label={sending ? 'Sending…' : 'Ask'} disabled={!canSend(!!repository, draft, sending)}>
-          <SendHorizontal size={16} aria-hidden="true" />
-        </button>
+          <textarea
+            id="chat-input"
+            ref={input}
+            rows={2}
+            disabled={!repository}
+            aria-describedby="chat-hint"
+            value={draft}
+            maxLength={1000}
+            placeholder="Ask a question about the code"
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (submitsOnKey(event.key, event.shiftKey, event.nativeEvent.isComposing)) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          {sending ? (
+            <button type="button" className="send-button stop-button" aria-label="Stop" onClick={stop}>
+              <Square size={14} aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="submit" className="send-button" aria-label="Ask" disabled={!canSend(!!repository, draft, sending)}>
+              <SendHorizontal size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
         <p id="chat-hint" className="chat-note">
           Enter sends. Shift+Enter adds a line.
