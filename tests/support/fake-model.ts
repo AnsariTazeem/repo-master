@@ -46,6 +46,10 @@ export async function startFakeModel(): Promise<FakeModel> {
       response.writeHead(reply ? 200 : 500, { 'content-type': 'application/json' });
       return void response.end(JSON.stringify(reply ?? { error: 'failed' }));
     }
+    if (url.startsWith('/v1/score/')) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      return void response.end(JSON.stringify({ scores: (body.items as { id: string }[]).map(({ id }, rank) => ({ item_id: id, score: 1 / (rank + 1), rank })) }));
+    }
     chats.push({ body, authorization: request.headers.authorization });
     if (state.mode === 'down') {
       response.writeHead(503, { 'retry-after': '0' });

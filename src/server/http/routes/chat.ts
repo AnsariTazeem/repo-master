@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { AppError } from '../../errors.ts';
 import { buildImpactReport } from '../../analysis/index.ts';
-import { answerQuestion, runChat, type HistoryTurn } from '../../chat/index.ts';
+import { answerQuestion, asksForRepositoryOverview, runChat, type HistoryTurn } from '../../chat/index.ts';
 import { securityHeaders } from '../security.ts';
 import { isTreePath } from '../../git/index.ts';
 import { isUsable, localGitPath } from '../../merges/index.ts';
@@ -54,7 +54,8 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
 
     const started = performance.now();
     const ready = merge && isUsable(merge);
-    const waiting = ready ? awaitingIndex(repository, merge) : undefined;
+    const broad = streaming && asksForRepositoryOverview(question);
+    const waiting = ready && !broad ? awaitingIndex(repository, merge) : undefined;
     if ((waiting as { state?: string } | undefined)?.state === 'indexing') return waiting;
     if (streaming) {
       // The reply is a stream of server-sent events; a closed connection cancels the model call.

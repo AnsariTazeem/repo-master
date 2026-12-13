@@ -10,7 +10,7 @@ export const maxSpanLines = poolLimits.excerptLines;
 const maxChangedFiles = 12;
 const maxImpactItems = 40;
 
-export type EvidenceRole = 'changed' | 'dependent' | 'changed-file' | 'match';
+export type EvidenceRole = 'changed' | 'dependent' | 'changed-file' | 'match' | 'discovered';
 
 export interface ChatEvidence {
   id: string;
@@ -37,6 +37,7 @@ export interface EvidenceScope {
   before?: string;
   path?: string;
   semantic?: SemanticSearch;
+  includeFileChunks?: boolean;
 }
 
 async function readItem(
@@ -55,7 +56,7 @@ async function readItem(
  * (the graph anchors), plus keyword matches from the pinned revision. Files may be limited to one path.
  */
 export async function collectEvidence(scope: EvidenceScope): Promise<{ items: ChatEvidence[]; poolReason?: string; search?: SearchReport }> {
-  const { graph, repository, repositoryPath, revision, question, impact, path, semantic } = scope;
+  const { graph, repository, repositoryPath, revision, question, impact, path, semantic, includeFileChunks } = scope;
   if (!repositoryPath) return { items: [], poolReason: `No local Git data is available for ${repository}.` };
   const items = new Map<string, ChatEvidence>();
   const add = (item: ChatEvidence | undefined) => {
@@ -132,7 +133,7 @@ export async function collectEvidence(scope: EvidenceScope): Promise<{ items: Ch
     }
   }
 
-  const pool = await buildRevisionPool({ graph, repository, repositoryPath, revision, question, semantic, path });
+  const pool = await buildRevisionPool({ graph, repository, repositoryPath, revision, question, semantic, path, includeFileChunks });
   if (pool.state === 'available') {
     for (const item of pool.items) {
       add({ id: item.id, name: item.name ?? item.symbols[0], kind: item.nodeKind ?? 'function', path: item.path, startLine: item.startLine, endLine: item.endLine, text: item.text, revision, role: 'match' });

@@ -2,8 +2,9 @@ import { readSourceRange } from '../git/index.ts';
 import { type GraphStore, fileKind, fileKindNames, indexRevision } from '../indexing/index.ts';
 import { type ImpactResult, sourceLanguage } from '../analysis/index.ts';
 import type { SemanticSearch } from '../embeddings/index.ts';
-import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank, reciprocalRankFusion, semanticFor } from '../retrieval/index.ts';
+import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank, reciprocalRankFusion, semanticFor, terms } from '../retrieval/index.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
+import { chatSearchWords, isChatSourcePath, isRepositoryOverview, repositoryFileEvidence } from './files.ts';
 
 const maxGroups = 6;
 /** Changed symbols are required anchors: they keep their place among the ranked candidates. */
@@ -73,6 +74,8 @@ function describe(item: ChatEvidence): string {
         ? `${item.path} (${lineLabel(item)}) changed in this merge, and symbol-level analysis is unavailable for it`
         : `${item.path} (${lineLabel(item)}) is a ${fileKindNames[kind]} that changed in this merge; it has no symbols, so it is analyzed at file level`;
     }
+    case 'discovered':
+      return `${item.path} (${lineLabel(item)}) contains relevant source or documentation`;
     default:
       return `${item.name} ${where} matches the question`;
   }
@@ -112,6 +115,10 @@ export interface AnswerOptions {
   merge?: number;
   before?: string;
   path?: string;
+  /** A selected file can inform a conversation without filtering out the rest of the repository. */
+  focusPath?: string;
+  /** Conversational search can also use pinned files even when their symbols have not been indexed. */
+  discoverFiles?: boolean;
   impact?: ImpactResult;
   ranker?: RankerChoice;
   rerank?: RankOptions;
@@ -151,13 +158,22 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
   }
 
   // A question about a bare revision has no merge to pin a snapshot, so the revision is indexed on first use.
-  if (!merge && options.graph && repositoryPath && !options.graph.findSnapshot({ repository, commit: revision })) {
+  if (!options.discoverFiles && !merge && options.graph && repositoryPath && !options.graph.findSnapshot({ repository, commit: revision })) {
     await indexRevision({ graph: options.graph, repositoryPath, repository, commit: revision }).catch(() => undefined);
   }
 
-  const { items, poolReason, search } = await collectEvidence({
-    graph: options.graph, repository, repositoryPath, revision, question, impact, path, semantic: semanticFor(options.semantic, requested),
-  });
+  const [{ items: indexed, poolReason, search }, files] = await Promise.all([
+    collectEvidence({ graph: options.graph, repository, repositoryPath, revision, question, impact, path, semantic: semanticFor(options.semantic, requested), includeFileChunks: options.discoverFiles }),
+    options.discoverFiles && repositoryPath ? repositoryFileEvidence({ repositoryPath, revision, question, focusPath: options.focusPath }) : [],
+  ]);
+  const words = chatSearchWords(question);
+  const relevant = (item: ChatEvidence) => {
+    if (!isChatSourcePath(item.path)) return false;
+    if (item.impact || search?.mode === 'hybrid') return true;
+    const available = new Set(terms(`${item.path} ${item.name} ${item.text}`));
+    return words.some((word) => available.has(word));
+  };
+  const items = options.discoverFiles ? [...indexed.filter(relevant), ...files] : indexed;
   actions.push({ step: 'retrieve', outcome: `${items.length} candidates${search?.mode === 'hybrid' ? ' (hybrid search)' : ''}${poolReason ? `; ${poolReason}` : ''}` });
   if (poolReason && !items.length) unverified.push(`${poolReason.replace(/\.$/, '')}, so the question could not be checked against the source.`);
 
@@ -167,7 +183,8 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
   // Semantic matches arrive in the pool's fused order; fusing it with the keyword order lets them reach the shortlist.
   const ordered = search?.mode === 'hybrid' ? reciprocalRankFusion([lexical, items.filter((item) => item.role === 'match').map((item) => item.id)]) : lexical;
   const anchors = ordered.filter((id) => byId.get(id)!.role === 'changed').slice(0, maxAnchors);
-  const shortlist = [...anchors, ...ordered.filter((id) => !anchors.includes(id))].slice(0, maxCandidates);
+  const discovery = files.slice(0, isRepositoryOverview(question) ? 4 : 2).map((item) => item.id);
+  const shortlist = [...new Set([...anchors, ...discovery, ...ordered])].slice(0, maxCandidates);
   const ranked = await rank(shortlist.map((id) => byId.get(id)!), question, { ranker: requested, describe: (item) => label(item).text, rerank: options.rerank });
   actions.push({ step: 'rank', outcome: `${ranked.ranker.used} ${ranked.ranker.status}${ranked.ranker.reason ? `: ${ranked.ranker.reason}` : ''}` });
   if (ranked.ranker.status === 'unavailable') {
