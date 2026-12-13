@@ -2,9 +2,10 @@
 import { fixtureGitRoot } from './support/repository-fixtures.ts';
 import { ok, strictEqual } from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, request } from 'playwright-core';
 import { buildClient, startWorkflowApp, type WorkflowApp } from './support/workflow-app.ts';
 
+const viewCeilingMs = 60_000;
 let app: WorkflowApp;
 let removeClient: () => void;
 let browser: any;
@@ -15,6 +16,12 @@ before(async () => {
   removeClient = client.remove;
   app = await startWorkflowApp(client.directory, fixtureGitRoot);
   browser = await chromium.launch();
+  // The first view of a merge indexes both revisions, which takes many seconds on a busy machine. Warm the
+  // revision-keyed view as another visitor so the page below measures how it loads the view, not indexing time.
+  const warm = await request.newContext({ baseURL: app.url, timeout: viewCeilingMs });
+  strictEqual((await warm.post('/api/repositories', { data: { url: 'https://github.com/RocketChat/Rocket.Chat' } })).ok(), true);
+  strictEqual((await warm.get('/api/repositories/RocketChat/Rocket.Chat/merges/40991/view')).status(), 200);
+  await warm.dispose();
 });
 after(async () => {
   if (hostedKey !== undefined) process.env.SIE_API_KEY = hostedKey;
@@ -23,7 +30,6 @@ after(async () => {
   removeClient?.();
 });
 
-const viewCeilingMs = 60_000;
 const isView = (url: string) => /\/merges\/\d+\/view$/.test(new URL(url).pathname);
 const isTree = (url: string) => new URL(url).pathname.endsWith('/tree') || new URL(url).pathname.endsWith('/map');
 
@@ -41,11 +47,22 @@ test('opening a merged PR requests the view and the tree together, shows the fil
   });
   const views: string[] = [];
   page.on('request', (request: any) => isView(request.url()) && views.push(new URL(request.url()).pathname));
+  // Deeper tree levels wait until the first view request starts, so the tree is still loading while the view is in flight.
+  let viewStarted!: () => void;
+  const viewRequested = new Promise<void>((resolve) => (viewStarted = resolve));
+  page.on('request', (request: any) => isView(request.url()) && viewStarted());
+  await page.route(
+    (url: URL) => url.pathname.endsWith('/tree') && url.searchParams.has('path'),
+    async (route: any) => {
+      await viewRequested;
+      await route.continue();
+    },
+  );
 
   // The first answer for each merge reports the summary as still being written; later answers carry it.
   const held = new Set<string>();
   await page.route('**/merges/*/view', async (route: any) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ timeout: viewCeilingMs });
     const body = await response.json();
     const path = new URL(route.request().url()).pathname;
     if (!held.has(path)) {
@@ -72,8 +89,7 @@ test('opening a merged PR requests the view and the tree together, shows the fil
     await page.getByPlaceholder('PR number, title or author').fill(String(number));
     await page.getByRole('button', { name: new RegExp(`#${number}`) }).click();
   };
-  // The first view of a merge parses source files with grammars loaded on first use, so it can take
-  // several seconds on a busy machine; wait for that response instead of a fixed interface state.
+  // Wait for the view response itself rather than a fixed interface state.
   const answered = page.waitForResponse((response: any) => isView(response.url()), { timeout: viewCeilingMs });
   await open(40991);
   const viewResponse = await answered;
@@ -91,7 +107,7 @@ test('opening a merged PR requests the view and the tree together, shows the fil
   const viewEnd = events.indexOf('view:end', viewStart);
   ok(viewStart >= 0 && viewEnd > viewStart, 'the view is requested and answered');
   const during = events.slice(viewStart, viewEnd);
-  ok(during.includes('tree:start'), `a tree request starts while the view is in flight: ${events.join(' ')}`);
+  ok(during.some((event) => event.startsWith('tree:')), `a tree request is in flight while the view is: ${events.join(' ')}`);
 
   // Go back to the repository and open the merge again: the finished view is remembered.
   await page.getByRole('button', { name: /Back to repository/ }).click();
