@@ -1782,6 +1782,7 @@ button.tree-block:hover {
   overflow-wrap: anywhere;
 }
 
+.chat-scope-select,
 .chat-new {
   display: inline-flex;
   flex: none;
@@ -1793,6 +1794,10 @@ button.tree-block:hover {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) - 2px);
+}
+
+.chat-scope-select {
+  color: var(--foreground);
 }
 
 .chat-new:disabled {

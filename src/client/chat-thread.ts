@@ -14,6 +14,7 @@ export interface ThreadMessage {
   tools?: ToolStep[];
   citations?: Citation[];
   notice?: string;
+  mode?: 'model' | 'evidence' | 'direct' | 'refused';
   unverified?: string[];
   /** `error` and `stopped` messages can be retried. */
   status?: 'streaming' | 'done' | 'error' | 'stopped';
@@ -79,7 +80,7 @@ export function applyEvent(message: ThreadMessage, event: import('./api.ts').Cha
     case 'error':
       return { ...message, status: 'error', error: event.message };
     case 'done':
-      return { ...message, status: 'done', unverified: event.unverified };
+      return { ...message, status: 'done', mode: event.mode, unverified: event.unverified };
     default:
       return message;
   }

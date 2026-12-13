@@ -345,6 +345,12 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     strictEqual(await reply.locator('.citation').count(), 0);
     await check('greeting answered');
 
+    const chatScope = page.getByRole('combobox', { name: 'Chat scope' });
+    await chatScope.selectOption({ label: 'Repository' });
+    strictEqual(await page.getByRole('list', { name: 'Conversation' }).locator('li').count(), 0, 'repository scope has its own conversation');
+    await chatScope.selectOption({ label: 'PR #40991' });
+    await page.locator('.chat-answer[data-status="done"]').first().waitFor();
+
     await input.fill('Does this apply to embedded rooms too, and what happens while the room data loads?');
     await input.press('Enter');
     const answer = page.locator('.chat-answer').nth(1);

@@ -6,6 +6,13 @@ import type { ImpactSelection } from './impact-graph.ts';
 export const citationLabel = (citation: Pick<Citation, 'path' | 'startLine' | 'endLine' | 'shortRevision'>) =>
   `${citation.path}:${citation.startLine}${citation.endLine > citation.startLine ? `-${citation.endLine}` : ''} @ ${citation.shortRevision}`;
 
+/** Links to the exact Git revision and line range used by the answer. */
+export function citationSourceUrl(repository: string, citation: Pick<Citation, 'path' | 'revision' | 'startLine' | 'endLine'>): string {
+  const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
+  const lines = `L${citation.startLine}${citation.endLine > citation.startLine ? `-L${citation.endLine}` : ''}`;
+  return `https://github.com/${encodePath(repository)}/blob/${encodeURIComponent(citation.revision)}/${encodePath(citation.path)}#${lines}`;
+}
+
 /** The impact selection that focuses the map on a cited path, or undefined when the citation is off every impact path. */
 export function citationImpact(citation: Pick<Citation, 'impact'>): ImpactSelection | undefined {
   const { impact } = citation;
