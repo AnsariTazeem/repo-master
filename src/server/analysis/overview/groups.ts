@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { classifyPath, groupIds, groupLabels, isSourcePath, type GroupId } from '../../indexing/index.ts';
+import { classifyPath, groupIds, groupLabels, isSourcePath, type FileKind, type GroupId } from '../../indexing/index.ts';
 
 export { classifyPath, groupIds, groupLabels };
 export type { GroupId };
@@ -46,55 +46,71 @@ export function sourceLanguage(path: string) {
 export interface UnanalyzedSource {
   language: string;
   count: number;
-  /** `language` when the indexer does not read the language, `index` when a readable file has no index entry. */
-  cause: 'language' | 'index';
 }
 
 export interface CoverageInput {
   changedFiles: number;
+  /** Changed files with symbols the indexer reads. */
   sourceFiles: number;
   /** Source files whose symbols were read from the index. */
   analyzedFiles: number;
+  /** Source files that have no index entry. */
   unanalyzed: readonly UnanalyzedSource[];
   /** Languages of the files whose symbols were analyzed. */
   analyzedLanguages?: readonly string[];
+  /** Languages of changed code the indexer does not read, with their file counts. */
+  listedLanguages?: readonly UnanalyzedSource[];
+  /** Changed files without symbols, by kind. */
+  fileLevel?: Partial<Record<FileKind, number>>;
 }
 
 export interface CoverageStatement {
-  state: 'full' | 'partial' | 'missing';
+  /** `full` when every symbol-bearing file was analyzed, `file-level` when some are listed by file only, `missing` when no index was available. */
+  state: 'full' | 'file-level' | 'missing';
   sentence: string;
 }
 
 const files = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
 const sourceFiles = (count: number) => `${count} changed source ${count === 1 ? 'file' : 'files'}`;
+const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
-function describeGap(gap: UnanalyzedSource) {
-  return gap.cause === 'language'
-    ? `${gap.language} symbol coverage is unavailable (${files(gap.count)})`
-    : `${files(gap.count)} of ${gap.language} had no index entry`;
-}
+const kindPlurals: Partial<Record<FileKind, [string, string]>> = {
+  markup: ['page or template', 'pages and templates'],
+  style: ['stylesheet', 'stylesheets'],
+  data: ['data or config file', 'data and config files'],
+  docs: ['doc', 'docs'],
+  assets: ['asset', 'assets'],
+  generated: ['generated file', 'generated files'],
+};
 
-/** One sentence that says what was analyzed for symbols and what was not. */
+/** One neutral sentence on what was analyzed for each kind of changed file. */
 export function coverageStatement(input: CoverageInput): CoverageStatement {
-  const listed =
-    input.changedFiles === 1
-      ? 'The 1 changed file is listed from the Git comparison.'
-      : `All ${files(input.changedFiles)} are listed from the Git comparison.`;
-  if (input.sourceFiles === 0) {
-    return { state: 'full', sentence: `No source files changed, so there were no symbols to analyze. ${listed}` };
+  const parts: string[] = [];
+  let state: CoverageStatement['state'] = 'full';
+  const language = [...(input.unanalyzed ?? [])].sort((left, right) => compareText(left.language, right.language));
+  const missing = language.map((gap) => `${files(gap.count)} of ${gap.language} had no index entry`).join('; ');
+  const named = [...new Set(input.analyzedLanguages ?? [])].sort();
+  const tail = named.length ? ` Languages analyzed: ${named.join(', ')}.` : '';
+  if (input.sourceFiles === 0) parts.push('No indexed source files changed, so there were no symbols to analyze.');
+  else if (input.analyzedFiles <= 0) {
+    state = 'missing';
+    parts.push(`No symbols were analyzed: ${missing || 'no index is available'}.`);
+  } else if (input.analyzedFiles >= input.sourceFiles) parts.push(`Analyzed symbols in all ${sourceFiles(input.sourceFiles)}.${tail}`);
+  else {
+    state = 'file-level';
+    parts.push(`Analyzed symbols in ${input.analyzedFiles} of ${sourceFiles(input.sourceFiles)}.${tail} ${missing ? `${missing[0].toUpperCase()}${missing.slice(1)}; listed at file level.` : ''}`.trimEnd());
   }
-  const gaps = [...input.unanalyzed].sort((left, right) => (left.language < right.language ? -1 : left.language > right.language ? 1 : 0));
-  const missing = gaps.map(describeGap).join('; ');
-  if (input.analyzedFiles <= 0) {
-    return { state: 'missing', sentence: `No symbols were analyzed: ${missing || 'no index is available'}. ${listed}` };
+  const listed = [...(input.listedLanguages ?? [])].sort((left, right) => compareText(left.language, right.language));
+  if (listed.length) {
+    state = state === 'missing' ? state : 'file-level';
+    parts.push(`Listed at file level: ${listed.map((entry) => `${entry.language} (${files(entry.count)})`).join(', ')}.`);
   }
-  const languages = [...new Set(input.analyzedLanguages ?? [])].sort();
-  const named = languages.length ? ` Languages analyzed: ${languages.join(', ')}.` : '';
-  if (input.analyzedFiles >= input.sourceFiles && !gaps.length) {
-    return { state: 'full', sentence: `Analyzed symbols in all ${sourceFiles(input.sourceFiles)}.${named} ${listed}` };
+  const kinds = (Object.keys(kindPlurals) as FileKind[]).filter((kind) => (input.fileLevel?.[kind] ?? 0) > 0);
+  if (kinds.length) {
+    const total = kinds.reduce((sum, kind) => sum + input.fileLevel![kind]!, 0);
+    const named = kinds.map((kind) => `${input.fileLevel![kind]} ${kindPlurals[kind]![input.fileLevel![kind] === 1 ? 0 : 1]}`).join(', ');
+    parts.push(`${files(total)} changed without symbols (${named}); they are listed at file level.`);
   }
-  return {
-    state: 'partial',
-    sentence: `Analyzed symbols in ${input.analyzedFiles} of ${sourceFiles(input.sourceFiles)}.${named} Not analyzed: ${missing}. ${listed}`,
-  };
+  parts.push(input.changedFiles === 1 ? 'The 1 changed file is listed from the Git comparison.' : `All ${files(input.changedFiles)} are listed from the Git comparison.`);
+  return { state, sentence: parts.join(' ') };
 }

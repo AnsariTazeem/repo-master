@@ -60,16 +60,16 @@ test('overview groups files, lists changed symbols and states full coverage', as
   strictEqual(report.baseLabel, merge.before.slice(0, 7));
   strictEqual(report.mergeLabel, merge.landed.slice(0, 7));
   strictEqual(report.coverage.state, 'full');
-  ok(report.coverage.sentence.startsWith('Analyzed symbols in all 1 changed source file.'), report.coverage.sentence);
+  ok(report.coverage.sentence.startsWith('Analyzed symbols in all 2 changed source files.'), report.coverage.sentence);
 });
 
-test('overview reports partial coverage when a changed Kotlin file has no symbol support', async (context) => {
+test('overview lists a changed Kotlin file at file level without a warning', async (context) => {
   const merge = createMerge(context, base, { ...base, 'lib/util.ts': util.replace('return 1;', 'return 11;'), 'Main.kt': 'fun run() { println() }\n' });
   const report = await merge.overview();
-  strictEqual(report.coverage.state, 'partial');
-  ok(report.coverage.sentence.includes('Analyzed symbols in 1 of 2 changed source files.'), report.coverage.sentence);
-  ok(report.coverage.sentence.includes('Languages analyzed: TypeScript.'), report.coverage.sentence);
-  ok(report.coverage.sentence.includes('Kotlin symbol coverage is unavailable (1 file)'), report.coverage.sentence);
+  strictEqual(report.coverage.state, 'file-level');
+  ok(report.coverage.sentence.includes('Analyzed symbols in all 1 changed source file.'), report.coverage.sentence);
+  ok(report.coverage.sentence.includes('Listed at file level: Kotlin (1 file).'), report.coverage.sentence);
+  ok(!/unavailable|Not analyzed/.test(report.coverage.sentence), report.coverage.sentence);
 });
 
 test('overview does not list JavaScript as unavailable', async (context) => {
@@ -96,6 +96,7 @@ test('overview of a docs-only change needs no symbols', async (context) => {
   const report = await merge.overview();
   deepStrictEqual(report.groups.map((group) => `${group.id}:${group.count}`), ['docs:1']);
   strictEqual(report.coverage.state, 'full');
+  ok(report.coverage.sentence.includes('1 file changed without symbols (1 doc); they are listed at file level.'), report.coverage.sentence);
 });
 
 test('overview is unavailable without local Git data and unknown merges are rejected', async (context) => {

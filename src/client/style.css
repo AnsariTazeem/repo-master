@@ -1290,7 +1290,7 @@ textarea:hover {
   margin: 0.125rem 0 0.375rem;
 }
 
-.overview-coverage.coverage-partial,
+
 .overview-coverage.coverage-missing {
   color: var(--ripple-text);
 }
