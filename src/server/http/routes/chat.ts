@@ -45,7 +45,7 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
     if (mergeNumber !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
     queue?.requestEmbedding(repository.owner, repository.name);
     if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
-    const revision = merge?.landed ?? body.revision ?? repository.merges.at(-1)?.landed;
+    const revision = merge?.landed ?? body.revision ?? repository.headRevision ?? repository.merges.at(-1)?.landed;
     if (!revision) throw new AppError('invalid', 'A revision or a merged pull request is required');
 
     const history = parseHistory(body.messages);
