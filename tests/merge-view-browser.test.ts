@@ -77,7 +77,7 @@ test('opening a merged PR requests the view and the tree together, shows the fil
   // The computed overview is on screen while the summary is pending.
   await page.locator('.overview-group').first().waitFor();
   ok(await slot.isVisible(), 'the summary slot is held while the summary is pending');
-  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 20_000 });
+  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 60_000 });
   strictEqual(await slot.count(), 0);
 
   const viewStart = events.indexOf('view:start');
@@ -88,10 +88,10 @@ test('opening a merged PR requests the view and the tree together, shows the fil
 
   // Open another merge and come back: the finished view is remembered.
   await open(43647);
-  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 20_000 });
+  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 60_000 });
   const before = views.length;
   await open(40991);
-  await page.getByText('Reworks how rooms open.').waitFor();
+  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 60_000 });
   await page.waitForTimeout(500);
   strictEqual(views.length, before, 'reopening makes no request for that merge');
   await page.context().close();

@@ -1,6 +1,6 @@
 // Times the merged pull request view on the pinned fixture with a stand-in model: a first open after a background
 // summary was written, and a second open. Prints server time per open and fails above 100 ms and 50 ms.
-// Usage: REPO_MASTER_GIT_ROOT=<fixtures> node scripts/bench-merge-view.ts
+// Usage: REPO_MASTER_GIT_ROOT=<fixtures> npm run bench:merge-view (the script sets a stand-in key for the local model).
 import { createApp } from '../src/server/app.ts';
 import { createSummaryService } from '../src/server/summary/index.ts';
 import { openStore } from '../src/server/store/index.ts';
@@ -13,7 +13,6 @@ const name = 'Rocket.Chat';
 const number = 40991;
 const limits = { first: 100, second: 50 };
 
-process.env.SIE_API_KEY = 'bench-key';
 const sie = await startFakeSie();
 const store = openStore(':memory:', fixtureCatalog);
 const budget = { inputTokens: 1_000_000, outputTokens: 100_000 };
