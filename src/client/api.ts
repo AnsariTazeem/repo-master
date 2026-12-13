@@ -20,7 +20,7 @@ export type { PullRequestSummary };
 
 /** The written summary of a merge, or the reason the computed overview stands alone. */
 export type SummaryResult =
-  | { state: 'ready'; summary: PullRequestSummary; model: string; generatedAt: string; cached: boolean }
+  | { state: 'ready'; summary: PullRequestSummary; model: string; generatedAt: string; cached?: boolean }
   | { state: 'fallback'; reason: 'unavailable' | 'visitor-cap' | 'daily-budget'; message: string };
 export type { TreeEntry, TreeLevel };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };

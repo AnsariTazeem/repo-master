@@ -75,8 +75,10 @@ export function createSummaryService(options: SummaryServiceOptions) {
     }
     const checked = parseSummary(parsed, prepared.paths);
     if (!checked.ok) return fallback('unavailable');
-    options.store.put(key, request.repository, model, checked.summary);
-    return { state: 'ready', summary: checked.summary, model, generatedAt: new Date().toISOString(), cached: false };
+    const writtenAt = Date.now();
+    options.store.put(key, request.repository, model, checked.summary, writtenAt);
+    // The same instant the store reports on later reads.
+    return { state: 'ready', summary: checked.summary, model, generatedAt: new Date(writtenAt).toISOString(), cached: false };
   }
 
   return {
