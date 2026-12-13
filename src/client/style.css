@@ -3260,3 +3260,7 @@ textarea:disabled {
 [data-theme='light'] .tok-heading {
   color: #6d28d9;
 }
+
+.summary-slot {
+  min-height: 12rem;
+}

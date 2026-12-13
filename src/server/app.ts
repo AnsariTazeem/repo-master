@@ -12,7 +12,8 @@ import type { DailyBudget, SieUsageStore } from './sie/index.ts';
 import type { SummaryService } from './summary/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
 import type { QueueHooks } from './jobs/index.ts';
-import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
+import { type ViewCache, createMemoryViewCache, createViewService } from './views/index.ts';
+import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, applyTiming, createRouteMetrics, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
   originSecret?: string;
@@ -52,6 +53,8 @@ export interface AppOptions {
   limits?: RateLimitSettings;
   /** Gives each visitor a private collection of repositories; without it every request sees every repository. */
   visitors?: VisitorCollections;
+  /** Stores computed merge views; without it they are kept in memory for this process only. */
+  viewCache?: ViewCache;
 }
 
 export function createApp({
@@ -75,10 +78,13 @@ export function createApp({
   queue,
   limits,
   visitors,
+  viewCache,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
   applySecurity(app, originSecret);
   registerErrorHandler(app);
+  const metrics = createRouteMetrics();
+  applyTiming(app, metrics);
   if (visitors) registerVisitors(app);
   const source: CatalogSource = store ?? { repositories: () => catalog };
 
@@ -92,6 +98,8 @@ export function createApp({
     if (merge.index?.status === 'failed') return unavailableMerge(repository, { ...merge, reason: merge.index.reason });
     return undefined;
   };
+
+  const views = createViewService({ gitRoot, graph, patchLimit, cache: viewCache ?? createMemoryViewCache(), summaries, awaitingIndex });
 
   registerRoutes(app, {
     source,
@@ -112,6 +120,8 @@ export function createApp({
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
     visitors,
+    views,
+    metrics,
     find: (request, owner, name) => {
       if (visitors && !(request.visitorId && visitors.members(request.visitorId).has(`${owner}/${name}`))) return undefined;
       return useRepository(source, owner, name);

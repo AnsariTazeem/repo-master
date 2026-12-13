@@ -60,7 +60,7 @@ export function createImportService({
   /** Removes least recently used repositories that have no pending job until the Git data fits the cap. */
   const makeRoom = async (target: { owner: string; name: string }) => {
     if (!maxGitBytes || !gitRoot) return;
-    let used = store.gitBytes();
+    let used = store.gitBytes() + store.viewCache.bytes();
     while (used > maxGitBytes) {
       const victim = store.evictionCandidate(target);
       if (!victim) {
@@ -70,12 +70,11 @@ export function createImportService({
         );
       }
       const path = localRepositoryPath(gitRoot, victim);
-      const size = store.repositoryGitBytes(victim.owner, victim.name);
       store.removeRepository(victim.owner, victim.name);
       forgetWorkspaces(path);
       await rm(path, { recursive: true, force: true });
       await rmdir(dirname(path)).catch(() => undefined);
-      used -= size;
+      used = store.gitBytes() + store.viewCache.bytes();
     }
   };
   const checkOwner = (owner: string) => {

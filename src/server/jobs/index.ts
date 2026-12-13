@@ -7,3 +7,5 @@ export { createEmbedWorker } from './embed-worker.ts';
 export type { EmbedWorker } from './embed-worker.ts';
 export { createQueueHooks } from './queue-hooks.ts';
 export type { QueueHealth, QueueHooks } from './queue-hooks.ts';
+export { createSummaryWorker } from './summary-worker.ts';
+export type { SummaryJobOutcome, SummaryWorker } from './summary-worker.ts';

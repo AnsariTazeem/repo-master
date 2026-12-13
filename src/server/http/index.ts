@@ -6,3 +6,5 @@ export { registerErrorHandler } from './errors.ts';
 export type { RouteContext } from './context.ts';
 export { registerVisitors } from './visitor.ts';
 export { registerRoutes } from './routes/index.ts';
+export { applyTiming, createRouteMetrics } from './metrics.ts';
+export type { RouteMetrics } from './metrics.ts';
