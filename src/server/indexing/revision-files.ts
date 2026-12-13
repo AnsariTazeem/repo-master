@@ -2,11 +2,8 @@ import { spawn } from 'node:child_process';
 import { inheritedEnvironment } from '../config/index.ts';
 import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
 import { isSourcePath, sourceExtensions } from './source-paths.ts';
-import { isReferenceTarget } from './file-kinds.ts';
 
-export const defaultFileBudget = 600;
 export const maxBlobBytes = 1024 * 1024;
-const maxAncestorLevels = 2;
 
 export { isSourcePath, sourceExtensions };
 
@@ -38,11 +35,31 @@ export async function readRevisionBlobs(repository: string, commit: string, path
   const ids = await treeBlobs(repository, commit, paths);
   const absent = await missingBlobIds(repository, commit);
   const readable = paths.filter((path) => ids.has(path) && !absent.has(ids.get(path)!));
-  const read = new Map((await readBlobBatch(repository, commit, readable)).map((blob) => [blob.path, blob]));
+  const read = new Map((await readBlobBatch(repository, readable.map((path) => `${commit}:${path}`), readable)).map((blob) => [blob.path, blob]));
   return paths.map((path) => read.get(path) ?? { path, skipped: 'missing' });
 }
 
-async function readBlobBatch(repository: string, commit: string, paths: string[]): Promise<RevisionBlob[]> {
+/** The size of each named blob that is stored locally; blobs that are absent are left out. */
+export async function blobSizes(repository: string, ids: readonly string[]): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  const unique = [...new Set(ids)];
+  for (let start = 0; start < unique.length; start += 5_000) {
+    const batch = unique.slice(start, start + 5_000);
+    const output = await runGit(repository, ['cat-file', '--batch-check=%(objectname) %(objectsize)'], { input: batch.map((id) => `${id}\n`).join(''), maxBuffer: 64 * 1024 * 1024 });
+    for (const line of output.toString('utf8').split('\n')) {
+      const [id, size] = line.split(' ');
+      if (id && size !== undefined && /^\d+$/.test(size)) sizes.set(id, Number(size));
+    }
+  }
+  return sizes;
+}
+
+/** Reads blobs by object ID in one batch, so the same contents are read once however many revisions hold them. */
+export async function readBlobsById(repository: string, files: ReadonlyArray<{ path: string; id: string }>): Promise<RevisionBlob[]> {
+  return readBlobBatch(repository, files.map((file) => file.id), files.map((file) => file.path));
+}
+
+async function readBlobBatch(repository: string, specs: string[], paths: string[]): Promise<RevisionBlob[]> {
   if (paths.length === 0) return [];
   const child = spawn('git', ['--literal-pathspecs', '-C', repository, 'cat-file', '--batch'], {
     env: { ...inheritedEnvironment(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
@@ -57,7 +74,7 @@ async function readBlobBatch(repository: string, commit: string, paths: string[]
     child.on('close', done);
   });
   child.stdin.on('error', () => {});
-  child.stdin.end(paths.map((path) => `${commit}:${path}\n`).join(''));
+  child.stdin.end(specs.map((spec) => `${spec}\n`).join(''));
   const code = await closed;
   if (code !== 0) throw new Error(`Git could not read revision files: ${failure.trim() || `exit ${code}`}`);
 
@@ -88,90 +105,4 @@ async function readBlobBatch(repository: string, commit: string, paths: string[]
     }
   }
   return blobs;
-}
-
-export interface IndexScope {
-  /** Directories that contain the changed source files. */
-  directories: string[];
-  /** Files selected for indexing, in priority order. */
-  files: string[];
-  /** Files that matched the neighbourhood but did not fit in the budget. */
-  omitted: number;
-  fileBudget: number;
-  /** Files left out by the budget, per package, largest first; only present for workspace repositories. */
-  omittedByPackage?: Array<{ package: string; files: number }>;
-}
-
-/** What the scope needs to know about a monorepo's packages. */
-export interface ScopePackages {
-  /** Directory of the package containing a path. */
-  packageOf(path: string): string | undefined;
-  /** Directories of the packages that depend on the given ones. */
-  dependents(packages: readonly string[]): string[];
-}
-
-const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
-
-/**
- * Picks the files to index: changed files, their directory siblings, then the files of nearby
- * ancestor directories and their immediate subdirectories, stopping at the budget. With package information the
- * remaining source files of the changed packages come after that, then those of the packages that depend on them.
- */
-export function selectScope(allPaths: string[], changedPaths: string[], fileBudget = defaultFileBudget, packages?: ScopePackages): IndexScope {
-  if (!Number.isInteger(fileBudget) || fileBudget < 1) throw new Error('File budget must be a positive integer');
-  const present = new Set(allPaths);
-  const byDirectory = new Map<string, string[]>();
-  for (const path of [...allPaths].sort()) {
-    const directory = parentOf(path);
-    byDirectory.set(directory, [...(byDirectory.get(directory) ?? []), path]);
-  }
-
-  const changed = [...new Set(changedPaths)].filter((path) => present.has(path) && (isSourcePath(path) || isReferenceTarget(path))).sort();
-  const directories = [...new Set(changed.map(parentOf))].sort();
-  const ordered: string[] = [...changed];
-  const addDirectory = (directory: string) => ordered.push(...(byDirectory.get(directory) ?? []));
-
-  directories.forEach(addDirectory);
-  const visited = new Set(directories);
-  let ancestors = directories;
-  for (let level = 0; level < maxAncestorLevels && ancestors.length > 0; level += 1) {
-    ancestors = [...new Set(ancestors.filter((directory) => directory !== '').map(parentOf))].sort();
-    for (const ancestor of ancestors) {
-      const children = [...byDirectory.keys()].filter((directory) => parentOf(directory) === ancestor && directory !== '');
-      for (const directory of [ancestor, ...children.sort()]) {
-        if (visited.has(directory)) continue;
-        visited.add(directory);
-        addDirectory(directory);
-      }
-    }
-  }
-
-  if (packages) {
-    const sources = [...allPaths].filter(isSourcePath).sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1));
-    const touched = [...new Set(changed.map((path) => packages.packageOf(path)).filter((path): path is string => path !== undefined))].sort();
-    const addPackages = (selected: readonly string[]) => {
-      const wanted = new Set(selected);
-      for (const path of sources) {
-        const owner = packages.packageOf(path);
-        if (owner !== undefined && wanted.has(owner)) ordered.push(path);
-      }
-    };
-    addPackages(touched);
-    addPackages(packages.dependents(touched));
-  }
-  const unique = [...new Set(ordered)];
-  const left = new Map<string, number>();
-  if (packages) {
-    for (const path of unique.slice(fileBudget)) {
-      const owner = packages.packageOf(path) ?? '';
-      left.set(owner, (left.get(owner) ?? 0) + 1);
-    }
-  }
-  return {
-    directories,
-    files: unique.slice(0, fileBudget),
-    omitted: Math.max(0, unique.length - fileBudget),
-    fileBudget,
-    ...(packages ? { omittedByPackage: [...left.entries()].map(([name, files]) => ({ package: name, files })).sort((a, b) => b.files - a.files || (a.package < b.package ? -1 : 1)) } : {}),
-  };
 }

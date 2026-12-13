@@ -38,7 +38,7 @@ export interface EvidenceItem {
 }
 
 export interface PoolNote {
-  kind: 'unavailable-index' | 'truncated' | 'out-of-scope' | 'unresolved-reference' | 'tests';
+  kind: 'unavailable-index' | 'truncated' | 'out-of-scope' | 'unresolved-reference' | 'tests' | 'dependents';
   detail: string;
 }
 
@@ -271,7 +271,9 @@ export async function buildEvidencePool(
   }
 
   for (const limit of report.coverage.limits) {
-    notes.push({ kind: limit.kind, detail: `${limit.detail} (${limit.count} ${limit.count === 1 ? 'item' : 'items'})` });
+    if (limit.kind === 'dependents-checked') notes.push({ kind: 'dependents', detail: limit.detail });
+    else if (limit.kind === 'dependents-unchecked') notes.push({ kind: 'truncated', detail: limit.detail });
+    else notes.push({ kind: limit.kind, detail: `${limit.detail} (${limit.count} ${limit.count === 1 ? 'item' : 'items'})` });
   }
 
   const items = [...collector.byKey.values()].sort(

@@ -128,7 +128,7 @@ function storedBytes(path: string, ...commits: string[]) {
   return [...ids].filter((id) => !missing.has(id)).reduce((total, id) => total + Number(gitIn(path, 'cat-file', '-s', id)), 0);
 }
 
-test('opening a merge in a large repository fetches only its changed files and index scope within the byte limit', async (context) => {
+test('opening a merge in a large repository fetches its changed files and searched sources within their byte limits', async (context) => {
   const nearby = Object.fromEntries(
     Array.from({ length: 24 }, (_, index) => [`lib/module-${String(index).padStart(2, '0')}.ts`, `export const value${index} = '${'x'.repeat(30_000)}';\n`]),
   );
@@ -141,12 +141,14 @@ test('opening a merge in a large repository fetches only its changed files and i
   await importer.drain();
 
   const limit = 10 * 30_100;
-  const previous = process.env.REPO_MASTER_FETCH_BYTES;
-  process.env.REPO_MASTER_FETCH_BYTES = String(limit);
-  context.after(() => {
-    if (previous === undefined) delete process.env.REPO_MASTER_FETCH_BYTES;
-    else process.env.REPO_MASTER_FETCH_BYTES = previous;
-  });
+  for (const name of ['REPO_MASTER_FETCH_BYTES', 'REPO_MASTER_SOURCE_FETCH_BYTES']) {
+    const previous = process.env[name];
+    process.env[name] = String(limit);
+    context.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
 
   const app = createApp({ store, gitRoot: work, graph: store.graph });
   context.after(() => app.close());
@@ -157,23 +159,27 @@ test('opening a merge in a large repository fetches only its changed files and i
 
   const path = localRepositoryPath(work, { owner: 'acme', name: 'widgets' });
   const stored = storedBytes(path, remote.before, remote.landed);
-  ok(stored <= limit, `${stored} bytes stored for a limit of ${limit}`);
+  ok(stored <= 2 * limit, `${stored} bytes stored for limits of ${limit} each`);
   for (let index = 0; index < 8; index += 1) {
     throws(() => gitIn(path, 'cat-file', '-e', `${remote.landed}:media/asset-${index}.txt`));
   }
   strictEqual(gitIn(path, 'show', `${remote.landed}:lib/util.ts`).includes('return 2;'), true);
 
-  const fetchLimit = impact.coverage.limits.find((item: { detail: string }) => item.detail.includes('fetch limit'));
-  ok(fetchLimit, 'the coverage names the fetch limit');
-  ok(fetchLimit.count > 0);
-  ok(fetchLimit.paths.some((item: string) => item.startsWith('lib/module-')));
-  ok(fetchLimit.paths.every((item: string) => item !== 'lib/util.ts' && !item.startsWith('media/')));
-  const gaps = store.graph.readGaps({ repository: 'acme/widgets', commit: remote.landed }, { kind: 'unreadable-file', limit: 100 });
-  ok(gaps.some((gap) => gap.detail.includes('fetch-limit')));
+  const notSearched = impact.coverage.limits.find((item: { detail: string }) => item.detail.includes('not downloaded yet'));
+  ok(notSearched, 'the coverage says how many source files could not be searched');
+  ok(notSearched.count > 0 && notSearched.count < 24, String(notSearched.count));
+  const skipped = Array.from({ length: 24 }, (_, index) => `lib/module-${String(index).padStart(2, '0')}.ts`).find((item) => {
+    try {
+      gitIn(path, 'cat-file', '-e', `${remote.landed}:${item}`);
+      return false;
+    } catch {
+      return true;
+    }
+  })!;
+  ok(skipped, 'a source file past the limit is not stored');
 
   const source = await app.inject(`/api/repositories/acme/widgets/source?revision=${remote.landed}&path=lib/util.ts&start=1&end=2`);
   strictEqual(source.statusCode, 200);
-  const skipped = fetchLimit.paths.find((item: string) => item.startsWith('lib/module-'));
   const unread = await app.inject(`/api/repositories/acme/widgets/source?revision=${remote.landed}&path=${skipped}&start=1&end=1`);
   strictEqual(unread.statusCode, 404);
 });

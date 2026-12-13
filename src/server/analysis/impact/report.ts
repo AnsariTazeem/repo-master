@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { localGitPath, prepareMergeBlobs, readFilePatch, skipDetail } from '../../merges/index.ts';
 import { type ChangedPath, inspectLandedChanges } from '../../git/index.ts';
-import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileNodeId, indexRevision, isReferenceTarget, isSourcePath } from '../../indexing/index.ts';
+import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileNodeId, indexRevision, isReferenceTarget, isSourcePath, searchDepth } from '../../indexing/index.ts';
 import { type MergeRecord, type RepositoryRecord, repositoryId } from '../../repositories/index.ts';
 import { collectFileEffects } from './collect-effects.ts';
 import type { EffectSection } from './file-effects.ts';
@@ -66,7 +66,8 @@ export interface ImpactFinding {
 }
 
 export interface CoverageLimit {
-  kind: 'out-of-scope' | 'unresolved-reference';
+  /** `dependents-checked` and `dependents-unchecked` are plain statements about the search for importers; they carry no item count. */
+  kind: 'out-of-scope' | 'unresolved-reference' | 'dependents-checked' | 'dependents-unchecked';
   detail: string;
   count: number;
   paths: string[];
@@ -117,6 +118,9 @@ const fileRef = (path: string, language: string): ImpactNodeRef => ({
 
 /** Language id stored on indexed nodes of a path. */
 const indexedLanguage = (path: string) => adapterConfigured(path)?.id ?? 'typescript';
+
+/** Statements about the search for importers come first. */
+const rank = (limit: CoverageLimit) => (limit.kind.startsWith('dependents') ? 0 : 1);
 
 const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
@@ -242,8 +246,8 @@ export async function buildImpactReport(
     const after = file.status === 'D' ? [] : nodesAt(afterKey);
     const before = file.status === 'A' ? [] : nodesAt(beforeKey);
     if (!after.length && !before.length) {
-      addLimit('scope', { kind: 'out-of-scope', detail: 'Changed files outside the indexed scope stay file-level.' }, file.path);
-      findings.push(unavailableFinding(file, indexedLanguage(file.path), 'This file is outside the indexed scope, so it stays file-level.'));
+      addLimit('unread', { kind: 'out-of-scope', detail: 'Changed files that could not be read stay file-level.' }, file.path);
+      findings.push(unavailableFinding(file, indexedLanguage(file.path), 'This file could not be read, so it stays file-level.'));
       continue;
     }
 
@@ -277,19 +281,15 @@ export async function buildImpactReport(
 
     const gapSide = file.status === 'D' ? beforeKey : afterKey;
     for (const gap of graph.readGaps(gapSide, { path: file.path, limit: 1000 })) {
+      if (gap.kind === 'unreadable-file') {
+        const reason = gap.detail.replace(/^File was not read: /, '');
+        addLimit(`unread:${reason}`, { kind: 'out-of-scope', detail: `Some changed files stay file-level because ${reason}.` }, file.path);
+        continue;
+      }
+      if (gap.kind === 'budget' && gap.path === file.path) continue;
       const kind = gapKinds[gap.kind as keyof typeof gapKinds];
-      if (!kind) continue;
-      addLimit(
-        kind,
-        {
-          kind,
-          detail:
-            kind === 'out-of-scope'
-              ? 'Changed files reference modules outside the indexed scope.'
-              : 'Changed files contain references that could not be resolved to a source symbol.',
-        },
-        file.path,
-      );
+      if (kind !== 'unresolved-reference') continue;
+      addLimit(kind, { kind, detail: 'Changed files contain references that could not be resolved to a source symbol.' }, file.path);
     }
     if (patch.state !== 'available') {
       addLimit('patch', { kind: 'out-of-scope', detail: 'Some hunks could not be read, so those files stay file-level.' }, file.path);
@@ -304,8 +304,8 @@ export async function buildImpactReport(
     }
   }
 
-  if (snapshots && snapshots.after.coverage.omittedFiles > 0) {
-    addLimit('omitted', { kind: 'out-of-scope', detail: 'Nearby files left out by the index budget cannot appear as dependents.' }, '', snapshots.after.coverage.omittedFiles);
+  if (snapshots && options.graph) {
+    for (const limit of dependentLimits(options.graph, snapshots, afterKey, beforeKey, files)) limits.set(`${limit.kind}:${limit.detail}`, limit);
   }
 
   findings.sort((left, right) =>
@@ -334,9 +334,63 @@ export async function buildImpactReport(
       dependents: dependentCount,
     },
     findings,
-    coverage: { limits: [...limits.values()].sort((left, right) => compare(left.kind + left.detail, right.kind + right.detail)) },
+    coverage: { limits: [...limits.values()].sort((left, right) => rank(left) - rank(right) || compare(left.kind + left.detail, right.kind + right.detail)) },
     effects,
   };
+}
+
+/** Files that import the changed code, found on both sides of the merge, up to the deepest hop an impact view can ask for. */
+function importersOf(graph: GraphStore, key: SnapshotKey, paths: string[]): Set<string> {
+  const found = new Set<string>();
+  const seen = new Set(paths);
+  let frontier = paths;
+  for (let hop = 0; hop < searchDepth && frontier.length; hop += 1) {
+    frontier = graph.readImporters(key, frontier).filter((path) => !seen.has(path));
+    for (const path of frontier) {
+      seen.add(path);
+      found.add(path);
+    }
+  }
+  return found;
+}
+
+const firstPaths = 5;
+
+/** The plain statements about the search for importers: how many were checked, and what could not be. */
+function dependentLimits(
+  graph: GraphStore,
+  snapshots: { after: SnapshotRecord; before: SnapshotRecord },
+  afterKey: SnapshotKey,
+  beforeKey: SnapshotKey,
+  files: ChangedPath[],
+): Array<CoverageLimit & { kind: 'dependents-checked' | 'dependents-unchecked' }> {
+  const changed = (side: ChangedPath['status'][]) => files.filter((file) => !side.includes(file.status) && (isSourcePath(file.path) || isReferenceTarget(file.path))).map((file) => file.path);
+  const importers = new Set([...importersOf(graph, afterKey, changed(['D'])), ...importersOf(graph, beforeKey, changed(['A']))]);
+  const gaps = [afterKey, beforeKey].flatMap((key) => graph.readGaps(key, { kind: 'budget', limit: 1000 })).filter((gap) => gap.path && gap.detail.startsWith('Not checked because '));
+  const uncheckedPaths = [...new Set(gaps.map((gap) => gap.path))].filter((path) => !importers.has(path)).sort(compare);
+  const unchecked = Math.max(snapshots.after.coverage.search?.unchecked ?? 0, snapshots.before.coverage.search?.unchecked ?? 0, uncheckedPaths.length);
+  const notDownloaded = Math.max(snapshots.after.coverage.search?.notDownloaded ?? 0, snapshots.before.coverage.search?.notDownloaded ?? 0);
+  const oversized = Math.max(snapshots.after.coverage.search?.oversized ?? 0, snapshots.before.coverage.search?.oversized ?? 0);
+  const out: Array<CoverageLimit & { kind: 'dependents-checked' | 'dependents-unchecked' }> = [
+    { kind: 'dependents-checked', detail: `Checked ${importers.size} ${importers.size === 1 ? 'file' : 'files'} that import the changed code`, count: importers.size, paths: [] },
+  ];
+  if (unchecked > 0) {
+    const reasons = [...new Set(gaps.map((gap) => gap.detail.slice('Not checked because '.length)))].slice(0, 3);
+    const detail = `${unchecked} ${unchecked === 1 ? 'candidate file' : 'candidate files'} could not be checked: ${reasons.join('; ')}`;
+    out.push({ kind: 'dependents-unchecked', detail: `${detail}. First: ${uncheckedPaths.slice(0, firstPaths).join(', ')}`, count: unchecked, paths: uncheckedPaths.slice(0, firstPaths) });
+  }
+  if (notDownloaded > 0) {
+    out.push({
+      kind: 'dependents-unchecked',
+      detail: `${notDownloaded} source ${notDownloaded === 1 ? 'file is' : 'files are'} not downloaded yet, so ${notDownloaded === 1 ? 'it was' : 'they were'} not searched for importers`,
+      count: notDownloaded,
+      paths: [],
+    });
+  }
+  if (oversized > 0) {
+    out.push({ kind: 'dependents-unchecked', detail: `${oversized} source ${oversized === 1 ? 'file exceeded' : 'files exceeded'} the fallback search size limit`, count: oversized, paths: [] });
+  }
+  return out;
 }
 
 function nameOf(graph: GraphStore, key: SnapshotKey, id: string): ImpactNodeRef {

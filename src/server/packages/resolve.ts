@@ -17,6 +17,8 @@ export interface PackageResolver {
   resolve(file: string, specifier: string): WorkspacePackage | undefined;
   /** Repository paths, without extension, a non-relative specifier written in `file` may name; empty for outside packages. */
   locate(file: string, specifier: string): string[];
+  /** Non-relative specifiers, package names and path aliases, that `locate` maps to the given file. */
+  specifiersFor(file: string): string[];
   /** Packages a package depends on through TypeScript project references. */
   references(path: string): string[];
 }
@@ -93,6 +95,31 @@ export function createResolver(packages: readonly WorkspacePackage[], tsconfigs:
     return sub ? [`${dir}/src/${sub}`, `${dir}/${sub}`] : [`${dir}/src/index`, `${dir}/index`, `${dir}/src/main`, `${dir}/lib/index`];
   };
 
+  const specifiersFor = (file: string): string[] => {
+    if (!codeFile.test(file)) return [];
+    const stem = file.replace(/\.d\.[cm]?ts$/, '').replace(/\.[^./]+$/, '');
+    const bases = stem.endsWith('/index') ? [stem, stem.slice(0, -'/index'.length)] : [stem];
+    const found = new Set<string>();
+    for (const [name, pkg] of names) {
+      const entries = [`${pkg.path}/src/index`, `${pkg.path}/index`, `${pkg.path}/src/main`, `${pkg.path}/lib/index`];
+      if (entries.some((entry) => bases.includes(entry))) found.add(name);
+      for (const base of bases) {
+        if (base.startsWith(`${pkg.path}/src/`)) found.add(`${name}/${base.slice(pkg.path.length + 5)}`);
+        else if (base.startsWith(`${pkg.path}/`)) found.add(`${name}/${base.slice(pkg.path.length + 1)}`);
+      }
+    }
+    for (const alias of aliases) {
+      if (!alias.wildcard) {
+        if (file === alias.target || bases.includes(alias.target)) found.add(alias.prefix);
+        continue;
+      }
+      for (const base of [...bases, file]) {
+        if (base.startsWith(`${alias.target}/`)) found.add(`${alias.prefix}${base.slice(alias.target.length + 1)}${alias.suffix}`);
+      }
+    }
+    return [...found].sort();
+  };
+
   const resolve = (file: string, specifier: string): WorkspacePackage | undefined => {
     const own = packageOf(file);
     let target: WorkspacePackage | undefined;
@@ -111,7 +138,7 @@ export function createResolver(packages: readonly WorkspacePackage[], tsconfigs:
     return target && target !== own ? target : undefined;
   };
 
-  return { packageOf, resolve, locate, references: (path) => [...(references.get(path) ?? [])] };
+  return { packageOf, resolve, locate, specifiersFor, references: (path) => [...(references.get(path) ?? [])] };
 }
 
 /** Module specifiers a source file imports. */

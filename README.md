@@ -106,7 +106,9 @@ Every variable is optional. Invalid numbers fall back to the default, except `PO
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `REPO_MASTER_INDEX_BUDGET` | unset | Most files `npm run index` reads for one commit. Unset uses the indexer's built-in budget. |
+| `REPO_MASTER_INDEX_BYTES` | unset | Most source bytes read to look for code that depends on a merge's changes. Unset sizes it from the server's memory, between 16 and 64 MiB. |
+| `REPO_MASTER_INDEX_CANDIDATES` | `3000` | Most files read for that search. Changed files are always read and never count against it. |
+| `REPO_MASTER_SOURCE_FETCH_BYTES` | `268435456` | Most source bytes fetched for one revision so its files can be searched for code that depends on a merge (256 MiB). Files a revision shares with an earlier one are fetched once. |
 
 ### AI features
 

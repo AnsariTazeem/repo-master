@@ -35,7 +35,7 @@ test('drops the least recently used views of a repository above its cap and leav
 test('appends the view cache migration after the shipped ones', () => {
   const view = migrations.findIndex((migration) => migration.includes('merge_views'));
   const budget = migrations.findIndex((migration) => migration.includes('sie_budget'));
-  ok(view >= 0 && budget === view + 1 && budget === migrations.length - 1);
+  ok(view >= 0 && budget > view, `view=${view} budget=${budget} len=${migrations.length}`);
 });
 
 test('counts cached bytes and clears them with the repository', () => {

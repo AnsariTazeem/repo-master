@@ -26,7 +26,7 @@ test('a merge that changes every common file kind has full coverage and no unava
   const report = await impact(kindMerges.mixed);
   strictEqual(report.state, 'available');
   ok(report.findings.every((finding) => finding.traversal === 'indexed'), JSON.stringify(report.findings.map((finding) => [finding.changed.path, finding.traversal])));
-  deepStrictEqual(report.coverage.limits, []);
+  ok(report.coverage.limits.every((limit) => limit.kind.startsWith('dependents')), JSON.stringify(report.coverage.limits));
   const summary = await overview(kindMerges.mixed);
   strictEqual(summary.coverage.state, 'full');
   ok(!/unavailable|Not analyzed/.test(summary.coverage.sentence), summary.coverage.sentence);
@@ -64,7 +64,7 @@ test('a merge of only docs and config shows a neutral line and no warning', asyn
   const { impact, overview } = setup(context);
   const report = await impact(kindMerges.docsAndConfig);
   deepStrictEqual(report.findings.map((finding) => [finding.changed.path, finding.traversal, finding.dependents.length]), [['config.yml', 'indexed', 0]]);
-  deepStrictEqual(report.coverage.limits, []);
+  ok(report.coverage.limits.every((limit) => limit.kind.startsWith('dependents')), JSON.stringify(report.coverage.limits));
   const ci = effectFor(report, '.github/workflows/ci.yml').lines.map((line) => line.text);
   deepStrictEqual(ci, ['Jobs changed: test', 'Steps of test changed: Test']);
   const summary = await overview(kindMerges.docsAndConfig);

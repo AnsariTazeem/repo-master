@@ -22,7 +22,8 @@ try {
       repository,
       commit,
       changedPaths: changedPaths.length ? changedPaths : undefined,
-      fileBudget: config.indexBudget,
+      budgets: config.index,
+      prepareSources: true,
     });
     process.stdout.write(`${JSON.stringify({ created, ...snapshot }, null, 2)}\n`);
   } finally {

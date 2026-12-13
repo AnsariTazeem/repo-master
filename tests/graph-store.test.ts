@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual, throws } from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildGraph } from '../src/server/indexing/build-graph.ts';
-import type { PublishInput } from '../src/server/indexing/graph-store.ts';
+import { SnapshotScopeChanged, type PublishInput } from '../src/server/indexing/graph-store.ts';
 import { indexerVersion, type CoverageSummary } from '../src/server/indexing/types.ts';
 import { openStore } from '../src/server/store/store.ts';
 
@@ -39,6 +39,18 @@ test('a failed publish leaves no partial snapshot', () => {
   strictEqual(store.graph.findSnapshot(key), undefined);
   strictEqual(store.graph.publishSnapshot(input()).created, true);
   store.close();
+});
+
+test('a concurrent snapshot cannot replace a stored scope with a narrower one', (context) => {
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+  const { graph } = store;
+  graph.publishSnapshot({ ...input(), scope: ['a.ts'] });
+  throws(() => graph.publishSnapshot({ ...input(), scope: ['b.ts'] }), SnapshotScopeChanged);
+  deepStrictEqual(graph.readScope(key), ['a.ts']);
+  graph.publishSnapshot({ ...input(), scope: ['a.ts', 'b.ts'] });
+  strictEqual(graph.publishSnapshot({ ...input(), scope: ['b.ts'] }).created, false);
+  deepStrictEqual(graph.readScope(key), ['a.ts', 'b.ts']);
 });
 
 test('reads bounded slices by direction, relation kind, depth and node budget', () => {

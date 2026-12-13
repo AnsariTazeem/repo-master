@@ -1,7 +1,6 @@
-// Decides which file contents a merge needs and fetches only those: the changed files on both sides, then the
-// source files of the index scope of each side. Repeated requests for the same merge share one fetch.
+// Decides which file contents a merge needs and fetches only those: the changed files on both sides. Dependents are
+// searched for in the contents already stored locally. Repeated requests for the same merge share one fetch.
 import { type BlobFetchReport, type FetchLimits, type SkippedBlob, type WantedBlob, fetchBlobs, fetchLimits, inspectLandedChanges } from '../git/index.ts';
-import { defaultFileBudget, isIndexInput, isReferenceTarget, isSourcePath, listRevisionFiles, selectScope, workspaceScope } from '../indexing/index.ts';
 
 export interface MergeRevisions {
   before: string;
@@ -12,21 +11,13 @@ const prepared = new Map<string, Promise<BlobFetchReport>>();
 /** How long a result that could not fetch every file is reused before the fetch is tried again. */
 const retryAfterMs = 5 * 60_000;
 
-/** Files a merge reads, most important first. */
-export async function mergeFiles(repositoryPath: string, merge: MergeRevisions, fileBudget = defaultFileBudget): Promise<WantedBlob[]> {
+/** Files a merge reads: its changed files on both sides. */
+export async function mergeFiles(repositoryPath: string, merge: MergeRevisions): Promise<WantedBlob[]> {
   const { files } = await inspectLandedChanges(repositoryPath, merge.before, merge.landed);
-  const changedPaths = files.map((file) => file.path);
-  const wanted: WantedBlob[] = [
+  return [
     ...files.filter((file) => file.status !== 'D').map((file) => ({ commit: merge.landed, path: file.path })),
     ...files.filter((file) => file.status !== 'A').map((file) => ({ commit: merge.before, path: file.path })),
   ];
-  if (files.some((file) => isSourcePath(file.path) || isReferenceTarget(file.path))) {
-    for (const commit of [merge.landed, merge.before]) {
-      const scope = selectScope(await listRevisionFiles(repositoryPath, commit), changedPaths, fileBudget, (await workspaceScope(repositoryPath, commit))?.packages);
-      wanted.push(...scope.files.filter(isIndexInput).map((path) => ({ commit, path })));
-    }
-  }
-  return wanted;
 }
 
 /**
