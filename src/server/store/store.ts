@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultDatabasePath } from '../config/index.ts';
-import { type GraphStore, type PublishInput, blobParseMigration, createGraphStore, graphMigration } from '../indexing/index.ts';
+import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
 import { type SieBudget, type SieCache, type SieUsageStore, createSieBudget, createSieCache, createSieUsageStore, sieBudgetMigration, sieTokenMigration, sieUsageMigration } from '../sie/index.ts';
 import { type SummaryStore, createSummaryStore, summaryMigration } from '../summary/index.ts';
@@ -126,8 +126,6 @@ export const migrations = [
   summaryMigration,
   viewCacheMigration,
   sieBudgetMigration,
-  blobParseMigration,
-  `ALTER TABLE graph_snapshots ADD COLUMN scope TEXT;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -584,39 +582,37 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     ).run(repositoryId, defaultSummaryAttempts, number);
   };
   /** Enqueues view precompute jobs for indexed merges of one repository that a visitor has open. Called without a transaction. */
-  const insertViewJobs = (repositoryId: number): number => {
-    if (!db.prepare('SELECT 1 FROM collection_entries WHERE repository_id = ? LIMIT 1').get(repositoryId)) return 0;
-    // Count how many view jobs are already pending or done for this repository.
-    const existing = Number(
-      db.prepare("SELECT COUNT(*) AS total FROM import_jobs WHERE repository_id = ? AND kind = 'view' AND status IN ('queued', 'running', 'done')").get(repositoryId)?.total ?? 0,
+  const insertViewJobs = (repositoryId: number, now: number): number => {
+    const since = now - 24 * 60 * 60 * 1000;
+    const active = db.prepare(
+      `SELECT 1 FROM collection_entries e JOIN repositories r ON r.id = e.repository_id
+       WHERE r.id = ? AND MAX(e.added_at, COALESCE(r.last_used_at, 0)) >= ? LIMIT 1`,
+    ).get(repositoryId, since);
+    if (!active) return 0;
+    const candidates = db.prepare(
+      `SELECT m.number FROM merges m
+       WHERE m.repository_id = ? AND m.status IN ('ready', 'partial')
+         AND EXISTS (
+           SELECT 1 FROM import_jobs i WHERE i.repository_id = m.repository_id AND i.kind = 'index'
+             AND i.merge_number = m.number AND i.status = 'done'
+         )
+       ORDER BY m.merged_at DESC, m.number DESC LIMIT ?`,
+    ).all(repositoryId, viewJobsPerRepository);
+    const latest = candidates.map((row) => Number(row.number));
+    const keep = latest.length ? `AND merge_number NOT IN (${latest.map(() => '?').join(', ')})` : '';
+    db.prepare(`DELETE FROM import_jobs WHERE repository_id = ? AND kind = 'view' AND status = 'queued' ${keep}`)
+      .run(repositoryId, ...latest);
+
+    const insert = db.prepare(
+      `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
+       SELECT ?, '', 0, 'queued', ?, 0, 'view', ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM import_jobs WHERE repository_id = ? AND kind = 'view' AND merge_number = ?
+       )`,
     );
-    const remaining = viewJobsPerRepository - existing;
-    if (remaining <= 0) return 0;
-    const candidates = db
-      .prepare(
-        `SELECT m.number FROM merges m
-         WHERE m.repository_id = ? AND m.status IN ('ready', 'partial')
-           AND EXISTS (
-             SELECT 1 FROM import_jobs i
-             WHERE i.repository_id = m.repository_id AND i.kind = 'index'
-               AND i.merge_number = m.number AND i.status = 'done'
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM import_jobs v
-             WHERE v.repository_id = m.repository_id AND v.kind = 'view'
-               AND v.merge_number = m.number AND v.status IN ('queued', 'running', 'done')
-           )
-         ORDER BY m.merged_at DESC, m.number DESC
-         LIMIT ?`,
-      )
-      .all(repositoryId, remaining);
     let added = 0;
-    for (const row of candidates) {
-      db.prepare(
-        `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
-         VALUES (?, '', 0, 'queued', ?, 0, 'view', ?)`,
-      ).run(repositoryId, defaultViewAttempts, row.number as number);
-      added += 1;
+    for (const number of latest) {
+      added += Number(insert.run(repositoryId, defaultViewAttempts, number, repositoryId, number).changes);
     }
     return added;
   };
@@ -909,7 +905,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         const row = db.prepare('SELECT repository_id, merge_number FROM import_jobs WHERE id = ?').get(job.id);
         if (row) {
           enqueueSummary(Number(row.repository_id), Number(row.merge_number));
-          insertViewJobs(Number(row.repository_id));
+          insertViewJobs(Number(row.repository_id), Date.now());
         }
         return true;
       }),
@@ -1022,7 +1018,11 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
             `SELECT 1 FROM import_jobs WHERE kind = 'import' AND ((status = 'queued' AND run_after <= ?) OR (status = 'running' AND lease_expires_at <= ?)) LIMIT 1`,
           )
           .get(now, now);
-        if (importDue || indexDue(now)) return undefined;
+        const viewDue = db.prepare(
+          `SELECT 1 FROM import_jobs WHERE kind = 'view' AND
+           ((status = 'queued' AND run_after <= ?) OR (status = 'running' AND (lease_expires_at > ? OR attempts < max_attempts))) LIMIT 1`,
+        ).get(now, now);
+        if (importDue || indexDue(now) || viewDue) return undefined;
         const dayStart = Date.parse(`${utcDay(now)}T00:00:00Z`);
         const started = db.prepare("SELECT COUNT(*) AS total FROM import_jobs WHERE repository_id = ? AND kind = 'summary' AND claimed_at >= ?");
         const underCap = (repositoryId: number) => perRepositoryDaily <= 0 || Number(started.get(repositoryId, dayStart)?.total) < perRepositoryDaily;
@@ -1066,8 +1066,8 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         };
       }),
 
-    enqueueViewJobs: (repositoryId, _now) =>
-      transaction(() => insertViewJobs(repositoryId)),
+    enqueueViewJobs: (repositoryId, now) =>
+      transaction(() => insertViewJobs(repositoryId, now)),
 
     claimViewJob: (now, leaseMs) =>
       transaction(() => {
@@ -1197,7 +1197,6 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     removeRepository: (owner, name) =>
       transaction(() => {
         db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(`${owner}/${name}`);
-        graph.removeParses(`${owner}/${name}`);
         embeddings.removeRepository(`${owner}/${name}`);
         summaries.removeRepository(`${owner}/${name}`);
         viewCache.removeRepository(`${owner}/${name}`);

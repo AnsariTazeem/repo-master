@@ -61,7 +61,13 @@ test('view jobs run before summary jobs (never while import or index is due)', (
   store.enqueueImport({ owner: 'acme', name: 'other', defaultBranch: 'main' }, 0);
   strictEqual(store.claimViewJob(0, 60_000), undefined, 'import job is due');
   store.completeJob(store.claimJob(0, 60_000)!);
-  ok(store.claimViewJob(0, 60_000), 'view job is claimable once queue is clear');
+  strictEqual(store.claimSummaryJob(0, 60_000, 0), undefined, 'queued view jobs take priority');
+  const view = store.claimViewJob(0, 60_000)!;
+  ok(view, 'view job is claimable once queue is clear');
+  strictEqual(store.claimSummaryJob(0, 60_000, 0), undefined, 'a running view job takes priority');
+  store.completeJob(view);
+  store.completeJob(store.claimViewJob(0, 60_000)!);
+  ok(store.claimSummaryJob(0, 60_000, 0), 'summary is claimable after views');
 });
 
 test('at most one view job runs at a time', (context) => {
@@ -78,11 +84,15 @@ test('view jobs stop at the per-repository cap', (context) => {
   context.after(() => store.close());
   const numbers = Array.from({ length: viewJobsPerRepository + 5 }, (_, i) => i + 1);
   indexMerges(store, 'app', numbers);
-  let count = 0;
-  for (let job = store.claimViewJob(count, 60_000); job; ) {
+  strictEqual(store.claimViewJob(0, 60_000)?.number, numbers.at(-1));
+  const next = store.claimViewJob(60_001, 60_000)!;
+  strictEqual(next.number, numbers.at(-1));
+  store.completeJob(next);
+  let count = 1;
+  for (let job = store.claimViewJob(60_001 + count, 60_000); job; ) {
     store.completeJob(job);
     count += 1;
-    job = store.claimViewJob(count, 60_000);
+    job = store.claimViewJob(60_001 + count, 60_000);
   }
   strictEqual(count, viewJobsPerRepository);
 });
@@ -92,6 +102,7 @@ test('the stored view equals the on-demand view byte for byte', async (context) 
   context.after(() => store.close());
   const viewCache = createMemoryViewCache();
   let computeCount = 0;
+  let summaryCalls = 0;
   const availableParts = (m: MergeRecord) => ({
     files: { repository: 'acme/app', merge: m.number, comparison: { before: m.before, landed: m.landed }, state: 'available' as const, files: [] },
     overview: { state: 'available' as const },
@@ -99,6 +110,15 @@ test('the stored view equals the on-demand view byte for byte', async (context) 
   });
   const views = createViewService({
     cache: viewCache,
+    summaries: {
+      cacheKey: () => 'key',
+      peek: () => undefined,
+      exhausted: () => false,
+      async summarize() {
+        summaryCalls += 1;
+        return { state: 'fallback', reason: 'unavailable', message: 'No summary available' };
+      },
+    },
     awaitingIndex: () => undefined,
     compute: async (_, record) => {
       computeCount += 1;
@@ -114,11 +134,13 @@ test('the stored view equals the on-demand view byte for byte', async (context) 
   // Drain them via the worker.
   await worker.drain();
   strictEqual(computeCount, 1, 'computed once by worker');
+  strictEqual(summaryCalls, 0, 'warming never requests a written summary');
 
   // A second call uses the cache — same content
   const result = await views.view(repo, merge(1));
   strictEqual(result.source, 'cache', 'served from cache after precompute');
   strictEqual(computeCount, 1, 'not recomputed');
+  strictEqual(summaryCalls, 1, 'a visitor can still request a written summary');
 });
 
 test('the view worker matches the on-demand view', async (context) => {

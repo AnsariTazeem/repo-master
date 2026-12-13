@@ -1,7 +1,7 @@
 // Background view precompute: claims queued view jobs and fills the merge view cache before anyone opens the page.
 // Runs at lower priority than import and index jobs, and before summary jobs. One job at a time per worker.
 import { isStoreBusy, type Store, type ViewJob } from '../store/index.ts';
-import { type MergeRecord, type RepositoryRecord, useRepository } from '../repositories/index.ts';
+import { type MergeRecord, type RepositoryRecord, findRepository } from '../repositories/index.ts';
 import type { ViewService } from '../views/index.ts';
 import type { CatalogSource } from '../repositories/index.ts';
 
@@ -40,14 +40,14 @@ export function createViewWorker({
     const began = performance.now();
     const entry = { event: 'view-job', repository: `${job.owner}/${job.name}`, merge: job.number };
     try {
-      const repository = useRepository(source, job.owner, job.name) as RepositoryRecord | undefined;
+      const repository = findRepository(source, job.owner, job.name) as RepositoryRecord | undefined;
       const merge = repository?.merges.find((candidate) => candidate.number === job.number) as MergeRecord | undefined;
       if (!repository || !merge) {
         store.completeJob(job);
         log({ ...entry, status: 'skipped', reason: 'merge not found', durationMs: Math.round(performance.now() - began) });
         return;
       }
-      await views.view(repository, merge);
+      if (!(await views.warm(repository, merge))) throw new Error('The indexed merge view is unavailable.');
       store.completeJob(job);
       log({ ...entry, status: 'done', durationMs: Math.round(performance.now() - began) });
     } catch (error) {

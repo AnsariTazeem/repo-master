@@ -1,7 +1,7 @@
 // Runs the merge indexing worker as its own process, next to a server started with REPO_MASTER_WORKERS=0.
 import { loadConfig } from './config/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
-import { createEmbedWorker, createIndexWorker, createSummaryWorker } from './jobs/index.ts';
+import { createEmbedWorker, createIndexWorker, createSummaryWorker, createViewWorker } from './jobs/index.ts';
 import { createSemanticService, dailyEmbedBudget, embedSettings } from './embeddings/index.ts';
 import { createSummaryService } from './summary/index.ts';
 import { createViewService, summaryJobWriter } from './views/index.ts';
@@ -20,6 +20,7 @@ const embedWorker = createEmbedWorker({ store, gitRoot: config.gitRoot, embed: s
 const worker = createIndexWorker({ store, gitRoot: config.gitRoot, concurrency: Math.max(1, config.workers), perVisitor: config.queue.indexJobsPerVisitor });
 const summaries = createSummaryService({ store: store.summaries, usage: store.sieUsage, sie: { usage } });
 const summaryViews = createViewService({ gitRoot: config.gitRoot, graph: store.graph, cache: store.viewCache, summaries, awaitingIndex: () => undefined });
+const viewWorker = createViewWorker({ store, source: store, views: summaryViews });
 const summaryWorker = createSummaryWorker({
   store,
   write: summaryJobWriter(store, summaryViews),
@@ -34,8 +35,9 @@ const shutdown = () => closing ??= (async () => {
   clearInterval(keepAlive);
   worker.stop();
   embedWorker.stop();
+  viewWorker.stop();
   summaryWorker.stop();
-  await Promise.all([worker.idle(), embedWorker.idle(), summaryWorker.idle()]);
+  await Promise.all([worker.idle(), embedWorker.idle(), viewWorker.idle(), summaryWorker.idle()]);
   store.close();
 })().catch((error) => {
   console.error('Could not close the indexing worker cleanly.', error);
@@ -46,5 +48,6 @@ process.on('SIGTERM', shutdown);
 
 worker.start(2_000);
 embedWorker.start(5_000);
+viewWorker.start(5_000);
 summaryWorker.start(5_000);
 process.stdout.write('Repo Master index worker started\n');
