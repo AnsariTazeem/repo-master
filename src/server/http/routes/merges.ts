@@ -58,7 +58,16 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
       .header('vary', 'accept-encoding')
       .header('etag', body.etag)
       .header('cache-control', result.pinned ? pinnedCacheControl : 'private, no-cache')
-      .header('server-timing', `view;desc="${result.source}";dur=${Math.round(result.computeMs * 10) / 10}`);
+      .header('server-timing', [
+        `view;desc="${result.source}";dur=${Math.round(result.computeMs * 10) / 10}`,
+        ...(result.partMs
+          ? [
+              `files;dur=${Math.round(result.partMs.files * 10) / 10}`,
+              `overview;dur=${Math.round(result.partMs.overview * 10) / 10}`,
+              `impact;dur=${Math.round(result.partMs.impact * 10) / 10}`,
+            ]
+          : []),
+      ].join(', '));
     if (matchesTag(request.headers['if-none-match'], body.etag)) return reply.code(304).send();
     if (body.encoding) reply.header('content-encoding', body.encoding);
     return reply.send(body.payload);
