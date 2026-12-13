@@ -155,13 +155,28 @@ export async function collectFileEffects(context: EffectContext): Promise<Effect
   };
 
   let workspace: Awaited<ReturnType<typeof loadWorkspace>> | undefined;
+  const packageNameAt = async (directory: string) => {
+    const path = directory ? `${directory}/package.json` : 'package.json';
+    const text = (await textOf(repositoryPath, landed, [path])).get(path);
+    try {
+      const name = (JSON.parse(text ?? '{}') as { name?: unknown }).name;
+      return typeof name === 'string' ? name : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const ownerOf = async (path: string) => {
     if (!['manifest', 'config'].includes(effectGroup(path) ?? '')) return undefined;
     try {
       workspace ??= await loadWorkspace(repositoryPath, landed);
-      return workspace.resolver.packageOf(path)?.name;
+      const known = workspace.resolver.packageOf(path)?.name;
+      if (known) return known;
     } catch {
-      return undefined;
+      // Fall back to the nearest package.json.
+    }
+    for (let directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''; ; directory = directory.includes('/') ? directory.slice(0, directory.lastIndexOf('/')) : '') {
+      const name = await packageNameAt(directory);
+      if (name || !directory) return name;
     }
   };
 
