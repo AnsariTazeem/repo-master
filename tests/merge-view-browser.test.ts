@@ -86,9 +86,9 @@ test('opening a merged PR requests the view and the tree together, shows the fil
   const during = events.slice(viewStart, viewEnd);
   ok(during.includes('tree:start'), `a tree request starts while the view is in flight: ${events.join(' ')}`);
 
-  // Open another merge and come back: the finished view is remembered.
-  await open(43647);
-  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 60_000 });
+  // Go back to the repository and open the merge again: the finished view is remembered.
+  await page.getByRole('button', { name: /Back to repository/ }).click();
+  await page.getByRole('tab', { name: 'Merged PRs' }).click();
   const before = views.length;
   await open(40991);
   await page.getByText('Reworks how rooms open.').waitFor({ timeout: 60_000 });
