@@ -39,6 +39,14 @@ const verbs: Record<ImpactStep['kind'], string> = {
   reexports: 'Re-exports',
   'lazy-imports': 'Lazily imports',
   references: 'References',
+  requires: 'Requires',
+  'asset-urls': 'Loads',
+  'css-imports': 'Imports style',
+  'css-urls': 'Uses',
+  'html-scripts': 'Loads script',
+  'html-styles': 'Loads style',
+  'html-assets': 'Loads',
+  'html-links': 'Links to',
 };
 
 /** The reason a dependent is affected: tests exercise, otherwise the first relationship on its evidenced path. */
@@ -78,7 +86,7 @@ export function groupByDistance(findings: readonly ImpactFinding[]): DistanceGro
 const unique = <T,>(items: Iterable<T>) => [...new Set(items)];
 
 /** A level from how much depends on the change, with the numbers that drove it. */
-export function assessRisk(report: Pick<ImpactReport, 'findings' | 'coverage'>): ImpactRisk {
+export function assessRisk(report: Pick<ImpactReport, 'findings'>): ImpactRisk {
   const dependents = report.findings.flatMap((finding) => finding.dependents);
   const files = unique(dependents.map((dependent) => dependent.node.path));
   const direct = unique(dependents.filter((dependent) => dependent.hops <= 1).map((dependent) => dependent.node.path));
@@ -92,7 +100,6 @@ export function assessRisk(report: Pick<ImpactReport, 'findings' | 'coverage'>):
   }
   const unindexed = report.findings.filter((finding) => finding.traversal === 'unavailable').length;
   if (unindexed > 0) drivers.push(`${count(unindexed, 'change')} could not be traced`);
-  if (report.coverage.limits.length > 0) drivers.push('Coverage is partial, so more files may depend on the change');
   const level: RiskLevel = direct.length >= 10 || files.length >= 25 || folders.length >= 4 ? 'high' : direct.length >= 3 || files.length >= 6 ? 'medium' : 'low';
   return { level, drivers };
 }

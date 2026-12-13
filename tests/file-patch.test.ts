@@ -115,6 +115,7 @@ test('reports binary, missing and oversized patches as file statuses', async (co
   strictEqual(binary.statusCode, 200);
   strictEqual(binary.json().state, 'binary');
   strictEqual('hunks' in binary.json(), false);
+  deepStrictEqual(binary.json().sizes, { before: 4, after: 5 });
 
   strictEqual((await app.inject(endpoint('big.txt'))).json().state, 'oversized');
 

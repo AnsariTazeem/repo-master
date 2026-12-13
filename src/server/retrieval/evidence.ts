@@ -38,7 +38,7 @@ export interface EvidenceItem {
 }
 
 export interface PoolNote {
-  kind: 'unavailable-index' | 'truncated' | 'unindexed-language' | 'out-of-scope' | 'unresolved-reference' | 'tests';
+  kind: 'unavailable-index' | 'truncated' | 'out-of-scope' | 'unresolved-reference' | 'tests';
   detail: string;
 }
 

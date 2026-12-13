@@ -3,6 +3,7 @@ import { type BlobFetchReport, fetchBlobs, runGit } from '../git/index.ts';
 import { buildGraph } from './build-graph.ts';
 import { loadAdapters } from './languages/index.ts';
 import type { GraphStore, PublishInput, SnapshotRecord } from './graph-store.ts';
+import { isIndexInput } from './file-kinds.ts';
 import { defaultFileBudget, isSourcePath, listRevisionFiles, readRevisionBlobs, selectScope } from './revision-files.ts';
 import { workspaceScope } from './workspace-scope.ts';
 import { indexerVersion, type CoverageGap, type CoverageSummary } from './types.ts';
@@ -64,7 +65,7 @@ export async function buildRevisionSnapshot(
   const changedPaths = options.changedPaths ?? (await readChangedPaths(repositoryPath, commit));
   const monorepo = await workspaceScope(repositoryPath, commit);
   const scope = selectScope(revisionPaths, changedPaths, options.fileBudget ?? defaultFileBudget, monorepo?.packages);
-  const sourcePaths = scope.files.filter(isSourcePath);
+  const sourcePaths = scope.files.filter(isIndexInput);
   const fetched = options.blobs ?? (await fetchBlobs(repositoryPath, sourcePaths.map((path) => ({ commit, path }))));
   const overLimit = new Set(fetched.skipped.filter((item) => item.commit === commit && item.reason === 'limit').map((item) => item.path));
   const blobs = (await readRevisionBlobs(repositoryPath, commit, sourcePaths)).map((blob) =>
@@ -72,7 +73,7 @@ export async function buildRevisionSnapshot(
   );
   const grammarFailures = await loadAdapters(sourcePaths);
   const facts = buildGraph(
-    [...blobs, ...scope.files.filter((path) => !isSourcePath(path)).map((path) => ({ path }))],
+    [...blobs, ...scope.files.filter((path) => !isIndexInput(path)).map((path) => ({ path }))],
     revisionPaths,
     monorepo?.locator,
   );

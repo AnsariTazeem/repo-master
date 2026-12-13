@@ -34,6 +34,12 @@ export interface DynamicImport extends ModuleReference {
   lazy: boolean;
 }
 
+/** A file named by `require('./file')` or `new URL('./file', import.meta.url)`. */
+export interface FileUse extends ModuleReference {
+  kind: 'requires' | 'asset-urls';
+  owner: string;
+}
+
 export interface ParsedFile {
   path: string;
   fileNode: GraphNode;
@@ -50,6 +56,7 @@ export interface ParsedFile {
   dynamicImports: DynamicImport[];
   /** Dynamic imports whose specifier is not a string literal. */
   computedImports: SourceSpan[];
+  fileUses: FileUse[];
   uses: UseSite[];
 }
 
@@ -164,6 +171,12 @@ export function createFileNode(path: string, parsed: boolean, language?: string)
   };
 }
 
+/** `new URL('./file', import.meta.url)`. */
+function isModuleUrl(node: ts.NewExpression) {
+  const [target, base] = node.arguments ?? [];
+  return !!target && !!base && ts.isStringLiteralLike(target) && ts.isPropertyAccessExpression(base) && base.name.text === 'url' && ts.isMetaProperty(base.expression);
+}
+
 /** Parses one TypeScript or TSX file and collects its declarations and syntactic references. */
 export function parseFile(path: string, text: string): ParsedFile {
   const extension = path.slice(path.lastIndexOf('.'));
@@ -180,6 +193,7 @@ export function parseFile(path: string, text: string): ParsedFile {
     lazyBindings: new Map(),
     dynamicImports: [],
     computedImports: [],
+    fileUses: [],
     uses: [],
   };
   const bySymbolName = new Map<string, GraphNode>();
@@ -223,6 +237,10 @@ export function parseFile(path: string, text: string): ParsedFile {
             }
             parsed.dynamicImports.push({ specifier: argument.text, span: spanOf(sourceFile, node), owner, lazy });
           } else parsed.computedImports.push(spanOf(sourceFile, node));
+        } else if (ts.isIdentifier(callee) && callee.text === 'require' && ts.isCallExpression(node) && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0])) {
+          parsed.fileUses.push({ kind: 'requires', specifier: node.arguments[0].text, span: spanOf(sourceFile, node), owner });
+        } else if (ts.isIdentifier(callee) && callee.text === 'URL' && ts.isNewExpression(node) && isModuleUrl(node)) {
+          parsed.fileUses.push({ kind: 'asset-urls', specifier: (node.arguments![0] as ts.StringLiteralLike).text, span: spanOf(sourceFile, node), owner });
         } else if (ts.isIdentifier(callee)) {
           if (!isShadowed(node, callee.text, top)) parsed.uses.push({ kind: 'calls', name: callee.text, owner, span: spanOf(sourceFile, callee) });
         } else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && ts.isIdentifier(callee.name)) {

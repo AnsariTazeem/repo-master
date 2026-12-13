@@ -3,6 +3,8 @@ import { createFileNode, fileNodeId, parseFile, type ParsedFile } from './parse-
 import { linkAdapterFiles, parseAdapterFile, type AdapterSource } from './adapter-graph.ts';
 import { adapterConfigured, adapterFor } from './languages/index.ts';
 import { isSourcePath } from './revision-files.ts';
+import { componentScript, markupReferences, resolveFileReference, stylesheetReferences, type FileReference } from './references.ts';
+import { fileKind } from './file-kinds.ts';
 import type { CoverageGap, EdgeBasis, EdgeKind, GraphEdge, GraphFacts, GraphNode, SourceSpan } from './types.ts';
 
 export interface InputFile {
@@ -161,6 +163,16 @@ export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>, 
         addEdge('lazy-imports', dynamic.owner, target, path, dynamic.span, basis);
       } else addEdge('imports', dynamic.owner, fileNodeId(resolution.path), path, dynamic.span);
     }
+    for (const use of parsed.fileUses) {
+      if (use.kind === 'requires') {
+        const resolution = resolveModule(path, use.specifier);
+        if (resolution.state === 'resolved') addEdge('requires', use.owner, fileNodeId(resolution.path), path, use.span, 'file');
+        else noteModule(path, use.specifier, use.span, resolution);
+      } else {
+        const target = resolveFileReference(path, use.kind, use.specifier, scope);
+        if (target) addEdge('asset-urls', use.owner, fileNodeId(target), path, use.span, 'file');
+      }
+    }
     for (const span of parsed.computedImports) {
       addGap({ kind: 'dynamic-import', path, span, detail: 'Dynamic import target is not a string literal' });
     }
@@ -185,6 +197,45 @@ export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>, 
         if (binding.imported !== '*' && use.member) continue;
         const { target, basis } = targetFor(resolution.path, exportName, path, binding.specifier, use.span);
         addEdge(use.kind, use.owner, target, path, use.span, basis);
+      }
+    }
+  }
+
+  for (const file of ordered) {
+    if (file.text === undefined || isSourcePath(file.path)) continue;
+    const kind = fileKind(file.path);
+    const source = fileNodeId(file.path);
+    const link = (references: FileReference[], relativeOnly = false) => {
+      for (const reference of references) {
+        if (relativeOnly && !reference.specifier.startsWith('.')) continue;
+        const target = resolveFileReference(file.path, reference.kind, reference.specifier, scope);
+        if (target) addEdge(reference.kind, source, fileNodeId(target), file.path, reference.span, 'file');
+      }
+    };
+    if (kind === 'style') link(stylesheetReferences(file.text));
+    else if (kind === 'markup') {
+      const component = /\.(?:vue|svelte)$/.test(file.path);
+      link(markupReferences(file.text), component);
+      const script = component ? componentScript(file.text) : undefined;
+      if (script !== undefined) {
+        const parsed = parseFile(`${file.path}.ts`, script);
+        for (const declaration of parsed.importDeclarations) {
+          const resolution = resolveModule(file.path, declaration.specifier);
+          if (resolution.state === 'resolved') addEdge('imports', source, fileNodeId(resolution.path), file.path, declaration.span);
+        }
+        for (const dynamic of parsed.dynamicImports) {
+          const resolution = resolveModule(file.path, dynamic.specifier);
+          if (resolution.state === 'resolved') addEdge(dynamic.lazy ? 'lazy-imports' : 'imports', source, fileNodeId(resolution.path), file.path, dynamic.span, dynamic.lazy ? 'file' : 'syntax');
+        }
+        for (const use of parsed.fileUses) {
+          if (use.kind === 'requires') {
+            const resolution = resolveModule(file.path, use.specifier);
+            if (resolution.state === 'resolved') addEdge('requires', source, fileNodeId(resolution.path), file.path, use.span, 'file');
+          } else {
+            const target = resolveFileReference(file.path, use.kind, use.specifier, scope);
+            if (target) addEdge('asset-urls', source, fileNodeId(target), file.path, use.span, 'file');
+          }
+        }
       }
     }
   }

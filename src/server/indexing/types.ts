@@ -1,9 +1,26 @@
-export const indexerVersion = 'syntax-3';
+export const indexerVersion = 'syntax-4';
 
 export type NodeKind =
   | 'file' | 'function' | 'component' | 'class' | 'const'
   | 'method' | 'struct' | 'interface' | 'trait' | 'module' | 'enum' | 'type';
-export type EdgeKind = 'imports' | 'calls' | 'renders' | 'reexports' | 'lazy-imports' | 'references';
+export type EdgeKind =
+  | 'imports' | 'calls' | 'renders' | 'reexports' | 'lazy-imports' | 'references'
+  /** `require('./file')` of any file. */
+  | 'requires'
+  /** `new URL('./file', import.meta.url)`. */
+  | 'asset-urls'
+  /** Stylesheet `@import`, `@use` and `@forward`. */
+  | 'css-imports'
+  /** Local `url(...)` in a stylesheet. */
+  | 'css-urls'
+  /** `<script src>` in a page. */
+  | 'html-scripts'
+  /** `<link href>` in a page. */
+  | 'html-styles'
+  /** `<img src>` and `<source src>` in a page. */
+  | 'html-assets'
+  /** `<a href>` to another page. */
+  | 'html-links';
 /** How an edge target was determined: from the use site, through a lazy binding, or only down to its file. */
 export type EdgeBasis = 'syntax' | 'lazy-binding' | 'file';
 export type GapKind =

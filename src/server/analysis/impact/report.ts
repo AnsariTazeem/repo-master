@@ -1,8 +1,10 @@
 import { posix } from 'node:path';
 import { localGitPath, prepareMergeBlobs, readFilePatch, skipDetail } from '../../merges/index.ts';
 import { type ChangedPath, inspectLandedChanges } from '../../git/index.ts';
-import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileNodeId, indexRevision, isSourcePath } from '../../indexing/index.ts';
+import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileNodeId, indexRevision, isReferenceTarget, isSourcePath } from '../../indexing/index.ts';
 import { type MergeRecord, type RepositoryRecord, repositoryId } from '../../repositories/index.ts';
+import { collectFileEffects } from './collect-effects.ts';
+import type { EffectSection } from './file-effects.ts';
 import { mapHunksToSymbols, type HunkRef } from './changed-symbols.ts';
 import {
   impactDefaults,
@@ -64,9 +66,8 @@ export interface ImpactFinding {
 }
 
 export interface CoverageLimit {
-  kind: 'unindexed-language' | 'out-of-scope' | 'unresolved-reference';
+  kind: 'out-of-scope' | 'unresolved-reference';
   detail: string;
-  language?: string;
   count: number;
   paths: string[];
 }
@@ -81,6 +82,8 @@ export interface ImpactReport {
   summary: { changedFiles: number; endpoints: number; symbols: number; dependents: number };
   findings: ImpactFinding[];
   coverage: { limits: CoverageLimit[] };
+  /** What each changed file without symbols affects, grouped by kind of file. */
+  effects: EffectSection[];
 }
 
 export type ImpactResult = ImpactReport | { repository: string; merge: number; comparison: ImpactReport['comparison']; state: 'unavailable'; reason: string };
@@ -117,11 +120,6 @@ const indexedLanguage = (path: string) => adapterConfigured(path)?.id ?? 'typesc
 
 const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
-const unindexedDetail = (language: string) =>
-  language === 'Unrecognized files'
-    ? 'Symbol traversal is unavailable for files without a recognized language; these changes stay file-level.'
-    : `Symbol traversal is unavailable for ${language}; these changes stay file-level.`;
-
 const gapKinds = {
   'unresolved-module': 'unresolved-reference',
   'unresolved-export': 'unresolved-reference',
@@ -152,7 +150,7 @@ export async function buildImpactReport(
   const budgetsFor = (id: string): TraversalBudgets => (options.endpoint === undefined || options.endpoint === id ? requested : defaults);
 
   const blobs = await prepareMergeBlobs(repositoryPath, comparison).catch(() => undefined);
-  const indexable = files.filter((file) => isSourcePath(file.path));
+  const indexable = files.filter((file) => isSourcePath(file.path) || isReferenceTarget(file.path));
   const afterKey: SnapshotKey = { repository: base.repository, commit: merge.landed };
   const beforeKey: SnapshotKey = { repository: base.repository, commit: merge.before };
   let snapshots: { after: SnapshotRecord; before: SnapshotRecord } | undefined;
@@ -186,11 +184,52 @@ export async function buildImpactReport(
     hidden: { fanOut: 0, nodes: 0, depth: 0, reason: [] },
   });
 
+  const reach = (graph: GraphStore, key: SnapshotKey, seed: string, budgets: TraversalBudgets) => {
+    const result = traverseDependents(snapshotImpactGraph(graph, key), seed, budgets);
+    const dependents: ImpactDependent[] = result.dependents.map((dependent) => ({
+      node: ref(dependent.node),
+      hops: dependent.hops,
+      effect: 'possible',
+      path: dependent.path.map((edge) => ({
+        kind: edge.kind,
+        basis: edge.basis,
+        from: nameOf(graph, key, edge.source),
+        to: nameOf(graph, key, edge.target),
+        revision: key.commit,
+        path: edge.path,
+        span: edge.span,
+      })),
+    }));
+    const reasons = [
+      ...(result.hidden.depth ? [`${result.hidden.depth} more dependents lie beyond ${budgets.depth} hops`] : []),
+      ...(result.hidden.fanOut ? [`${result.hidden.fanOut} edges were skipped by the ${budgets.fanOut}-edge fan-out budget`] : []),
+      ...(result.hidden.nodes ? [`${result.hidden.nodes} dependents were left out by the ${budgets.nodes}-dependent budget`] : []),
+    ];
+    return { dependents, hidden: { ...result.hidden, reason: reasons } };
+  };
+
+  /** A changed stylesheet, page, asset or data file with the files that reference it. */
+  const referencedFinding = (file: ChangedPath): ImpactFinding | undefined => {
+    if (!snapshots || !options.graph || !isReferenceTarget(file.path)) return undefined;
+    const side = file.status === 'D' ? 'before' : 'after';
+    const key = side === 'after' ? afterKey : beforeKey;
+    const node = options.graph.readNode(key, fileNodeId(file.path));
+    if (!node) return undefined;
+    const budgets = budgetsFor(node.id);
+    return {
+      id: `finding:${node.id}`,
+      changed: { ...ref(node), effect: 'direct', scope: 'file', status: file.status, side, hunks: [] },
+      traversal: 'indexed',
+      depth: budgets.depth,
+      budgets,
+      ...reach(options.graph, key, node.id, budgets),
+    };
+  };
+
   for (const file of [...files].sort((left, right) => compare(left.path, right.path))) {
     if (!isSourcePath(file.path)) {
-      const language = languageOf(file.path);
-      addLimit(`language:${language}`, { kind: 'unindexed-language', language, detail: unindexedDetail(language) }, file.path);
-      findings.push(unavailableFinding(file, language, unindexedDetail(language)));
+      const finding = referencedFinding(file);
+      if (finding) findings.push(finding);
       continue;
     }
     if (!snapshots || !options.graph) {
@@ -223,27 +262,8 @@ export async function buildImpactReport(
     for (const seed of seeds) {
       const budgets = budgetsFor(seed.node.id);
       const key = sideKey(seed.side);
-      const result = traverseDependents(snapshotImpactGraph(graph, key), seed.node.id, budgets);
       const nodeRef = ref(seed.node);
-      const dependents: ImpactDependent[] = result.dependents.map((dependent) => ({
-        node: ref(dependent.node),
-        hops: dependent.hops,
-        effect: 'possible',
-        path: dependent.path.map((edge) => ({
-          kind: edge.kind,
-          basis: edge.basis,
-          from: nameOf(graph, key, edge.source),
-          to: nameOf(graph, key, edge.target),
-          revision: key.commit,
-          path: edge.path,
-          span: edge.span,
-        })),
-      }));
-      const reasons = [
-        ...(result.hidden.depth ? [`${result.hidden.depth} more dependents lie beyond ${budgets.depth} hops`] : []),
-        ...(result.hidden.fanOut ? [`${result.hidden.fanOut} edges were skipped by the ${budgets.fanOut}-edge fan-out budget`] : []),
-        ...(result.hidden.nodes ? [`${result.hidden.nodes} dependents were left out by the ${budgets.nodes}-dependent budget`] : []),
-      ];
+      const { dependents, hidden } = reach(graph, key, seed.node.id, budgets);
       findings.push({
         id: `finding:${seed.node.id}`,
         changed: { ...nodeRef, effect: 'direct', scope: seed.scope, status: file.status, side: seed.side, hunks: seed.hunks },
@@ -251,7 +271,7 @@ export async function buildImpactReport(
         depth: budgets.depth,
         budgets,
         dependents,
-        hidden: { ...result.hidden, reason: reasons },
+        hidden,
       });
     }
 
@@ -293,6 +313,9 @@ export async function buildImpactReport(
       ? compare(left.changed.path, right.changed.path) || compare(left.changed.id, right.changed.id)
       : left.changed.scope === 'symbol' ? -1 : 1,
   );
+  const effects = await collectFileEffects({ repositoryPath, repository: base.repository, before: merge.before, landed: merge.landed, files, findings, graph: options.graph }).catch(
+    () => [] as EffectSection[],
+  );
   const dependentCount = new Set(findings.flatMap((finding) => finding.dependents.map((dependent) => dependent.node.id))).size;
   return {
     ...base,
@@ -312,6 +335,7 @@ export async function buildImpactReport(
     },
     findings,
     coverage: { limits: [...limits.values()].sort((left, right) => compare(left.kind + left.detail, right.kind + right.detail)) },
+    effects,
   };
 }
 

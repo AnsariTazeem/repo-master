@@ -35,17 +35,17 @@ test('names the reason: calls, imports or tests', () => {
 });
 
 test('rates risk from the number and spread of dependents and lists its drivers', () => {
-  const none = assessRisk({ findings: [finding([])], coverage: { limits: [] } });
+  const none = assessRisk({ findings: [finding([])] });
   strictEqual(none.level, 'low');
   deepStrictEqual(none.drivers, ['No dependent files found in the indexed source']);
 
   const few = [dependent('a', 'src/a1.ts', 1), dependent('b', 'src/a2.ts', 1), dependent('c', 'src/a3.ts', 1)];
-  const medium = assessRisk({ findings: [finding(few)], coverage: { limits: [{}] as never } });
+  const medium = assessRisk({ findings: [finding(few)] });
   strictEqual(medium.level, 'medium');
-  deepStrictEqual(medium.drivers, ['3 dependent files, 3 within one hop', 'Coverage is partial, so more files may depend on the change']);
+  deepStrictEqual(medium.drivers, ['3 dependent files, 3 within one hop']);
 
   const wide = ['a', 'b', 'c', 'd'].map((folder) => dependent('x', `${folder}/f.ts`, 2));
-  const high = assessRisk({ findings: [finding(wide)], coverage: { limits: [] } });
+  const high = assessRisk({ findings: [finding(wide)] });
   strictEqual(high.level, 'high');
   strictEqual(high.drivers[1], 'Spread across 4 top-level folders');
 });

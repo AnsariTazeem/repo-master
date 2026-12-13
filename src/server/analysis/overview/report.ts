@@ -1,5 +1,5 @@
 import type { ChangedPath } from '../../git/index.ts';
-import { type GraphNode, type GraphStore, isSourcePath } from '../../indexing/index.ts';
+import { type FileKind, type GraphNode, type GraphStore, fileKind } from '../../indexing/index.ts';
 import type { MergeRecord, RepositoryRecord } from '../../repositories/index.ts';
 import { countLandedLines } from '../../git/index.ts';
 import { localGitPath, readMergeInventory } from '../../merges/index.ts';
@@ -64,18 +64,18 @@ export async function buildOverviewReport(
   if (impact.state === 'unavailable') return { ...base, state: 'unavailable', reason: impact.reason };
 
   const groups = groupFiles(inventory.files);
-  const sourceFiles = groups.find((group) => group.id === 'source')?.files ?? [];
+  const kinds = new Map(inventory.files.map((file) => [file.path, fileKind(file.path)] as const));
+  const sourceFiles = inventory.files.filter((file) => kinds.get(file.path) === 'code-indexed');
   const analyzed = new Set(impact.findings.filter((finding) => finding.traversal === 'indexed').map((finding) => finding.changed.path));
 
-  const unanalyzed = new Map<string, UnanalyzedSource>();
-  for (const file of sourceFiles) {
-    if (analyzed.has(file.path)) continue;
-    const language = sourceLanguage(file.path);
-    const cause = isSourcePath(file.path) ? 'index' : 'language';
-    const known = unanalyzed.get(`${cause}:${language}`) ?? { language, count: 0, cause };
-    known.count += 1;
-    unanalyzed.set(`${cause}:${language}`, known);
-  }
+  const tally = <Key extends string>(entries: Iterable<Key>) => {
+    const counts = new Map<Key, number>();
+    for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
+    return counts;
+  };
+  const unanalyzed: UnanalyzedSource[] = [...tally(sourceFiles.filter((file) => !analyzed.has(file.path)).map((file) => sourceLanguage(file.path)))].map(([language, count]) => ({ language, count }));
+  const listedLanguages: UnanalyzedSource[] = [...tally(inventory.files.filter((file) => kinds.get(file.path) === 'code-other').map((file) => sourceLanguage(file.path)))].map(([language, count]) => ({ language, count }));
+  const fileLevel: Partial<Record<FileKind, number>> = Object.fromEntries(tally([...kinds.values()].filter((kind) => kind !== 'code-indexed' && kind !== 'code-other')));
 
   const sourcePaths = new Set(sourceFiles.map((file) => file.path));
   const symbols = new Map<string, OverviewSymbol[]>();
@@ -89,12 +89,7 @@ export async function buildOverviewReport(
   }
 
   const counts = await readLineCounts(options.gitRoot, repository, merge);
-  const tally = new Map<string, number>();
-  for (const file of inventory.files) {
-    const language = sourceLanguage(file.path);
-    tally.set(language, (tally.get(language) ?? 0) + 1);
-  }
-  const languages = [...tally].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([language]) => language);
+  const languages = [...tally(inventory.files.map((file) => sourceLanguage(file.path)))].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([language]) => language);
 
   return {
     ...base,
@@ -114,7 +109,9 @@ export async function buildOverviewReport(
       changedFiles: inventory.files.length,
       sourceFiles: sourceFiles.length,
       analyzedFiles: sourceFiles.filter((file) => analyzed.has(file.path)).length,
-      unanalyzed: [...unanalyzed.values()],
+      unanalyzed,
+      listedLanguages,
+      fileLevel,
       analyzedLanguages: sourceFiles.filter((file) => analyzed.has(file.path)).map((file) => sourceLanguage(file.path)),
     }),
   };

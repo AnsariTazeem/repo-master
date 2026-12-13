@@ -26,7 +26,8 @@ export const defaultPatchLimit = 512 * 1024;
 
 export type FilePatch =
   | { state: 'available'; status: ChangedPath['status']; hunks: PatchHunk[] }
-  | { state: 'binary' | 'missing' | 'oversized' | 'unavailable'; status?: ChangedPath['status']; reason: string }
+  | { state: 'binary'; status: ChangedPath['status']; reason: string; sizes: { before?: number; after?: number } }
+  | { state: 'missing' | 'oversized' | 'unavailable'; status?: ChangedPath['status']; reason: string }
   | { state: 'not-changed' };
 
 const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
@@ -114,7 +115,17 @@ export async function readFilePatch(
 
   const patch = new TextDecoder('utf-8').decode(output);
   if (/^Binary files .* differ$/m.test(patch) && !patch.includes('\n@@ ')) {
-    return { state: 'binary', status, reason: 'This file is binary, so no text patch is shown.' };
+    const size = async (commit: string, present: boolean) => {
+      if (!present) return undefined;
+      try {
+        const bytes = Number((await runGit(repository, ['cat-file', '-s', `${commit}:${path}`])).toString('utf8').trim());
+        return Number.isFinite(bytes) ? bytes : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const sizes = { before: await size(before, status !== 'A'), after: await size(landed, status !== 'D') };
+    return { state: 'binary', status, reason: 'This file is binary, so no text patch is shown.', sizes };
   }
   return { state: 'available', status, hunks: parseHunks(patch) };
 }
