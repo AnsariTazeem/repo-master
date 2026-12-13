@@ -116,12 +116,16 @@ test('accepts an http origin', async () => {
   assert.equal(calls[0].url, 'http://backend.test:8080/api/health');
 });
 
-test('asks the backend for an identity-encoded body', async () => {
-  await proxy(new Request('https://site.example/api/health', { headers: { 'accept-encoding': 'gzip, br' } }));
+test('asks the backend for an identity-encoded body for chat streams, forwards other clients accept-encoding', async () => {
+  await proxy(new Request('https://site.example/api/chat', { headers: { 'accept-encoding': 'gzip, br' } }));
   assert.equal(calls[0].init.headers.get('accept-encoding'), 'identity');
+  await proxy(new Request('https://site.example/api/repositories', { headers: { 'accept-encoding': 'gzip, br' } }));
+  assert.equal(calls[1].init.headers.get('accept-encoding'), 'gzip, br');
+  await proxy(new Request('https://site.example/api/health'));
+  assert.equal(calls[2].init.headers.get('accept-encoding'), null);
 });
 
-test('removes encoding, length and hop-by-hop headers from the response', async () => {
+test('removes length and hop-by-hop headers from the response; content-encoding stripped for non-pinned', async () => {
   reply = () =>
     new Response('{"ok":true}', {
       status: 200,
@@ -137,9 +141,11 @@ test('removes encoding, length and hop-by-hop headers from the response', async 
       },
     });
   const response = (await proxy(new Request('https://site.example/api/health'))) as Response;
-  for (const name of ['content-encoding', 'content-length', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade']) {
+  for (const name of ['content-length', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade']) {
     assert.equal(response.headers.get(name), null, name);
   }
+  // For non-pinned responses content-encoding is stripped.
+  assert.equal(response.headers.get('content-encoding'), null);
   assert.equal(response.headers.get('x-kept'), 'yes');
   assert.equal(await response.text(), '{"ok":true}');
 });
@@ -165,4 +171,72 @@ test('passes the visitor cookie to the backend and the new cookie back to the br
   assert.equal(new Headers(calls[0].init.headers).get('cookie'), 'repo_master_visitor=abc');
   assert.match(response!.headers.get('set-cookie') ?? '', /^repo_master_visitor=abc;.*HttpOnly.*SameSite=Lax/);
   assert.equal(response!.headers.get('cache-control'), 'private, no-store');
+});
+
+test('a pinned upstream response passes its cache-control and etag through unchanged', async () => {
+  reply = () =>
+    new Response('{"view":1}', {
+      status: 200,
+      headers: {
+        'cache-control': 'private, max-age=31536000, immutable',
+        etag: '"abc123"',
+        'content-type': 'application/json',
+      },
+    });
+  const response = (await proxy(new Request('https://site.example/api/repositories/acme/app/merges/7/view'))) as Response;
+  assert.equal(response.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal(response.headers.get('etag'), '"abc123"');
+});
+
+test('a pinned immutable-keyed response also passes through', async () => {
+  reply = () =>
+    new Response('{"view":1}', {
+      status: 200,
+      headers: { 'cache-control': 'private, max-age=0, immutable', etag: '"xyz"' },
+    });
+  const response = (await proxy(new Request('https://site.example/api/repositories/acme/app/merges/7/view'))) as Response;
+  assert.equal(response.headers.get('cache-control'), 'private, max-age=0, immutable');
+});
+
+test('public cache-control is never passed through', async () => {
+  reply = () =>
+    new Response('{}', { status: 200, headers: { 'cache-control': 'public, max-age=3600' } });
+  const response = (await proxy(new Request('https://site.example/api/health'))) as Response;
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+});
+
+test('a 304 from the upstream passes through with its etag', async () => {
+  reply = () => new Response(null, { status: 304, headers: { etag: '"abc123"' } });
+  const response = (await proxy(
+    new Request('https://site.example/api/repositories/acme/app/merges/7/view', { headers: { 'if-none-match': '"abc123"' } }),
+  )) as Response;
+  assert.equal(response.status, 304);
+  assert.equal(response.headers.get('etag'), '"abc123"');
+  assert.equal(await response.text(), '');
+});
+
+test('gzip passes through with vary for a pinned response', async () => {
+  reply = () =>
+    new Response('compressed', {
+      status: 200,
+      headers: {
+        'cache-control': 'private, max-age=31536000, immutable',
+        'content-encoding': 'gzip',
+        vary: 'accept-encoding',
+        etag: '"gz123"',
+      },
+    });
+  const response = (await proxy(
+    new Request('https://site.example/api/repositories/acme/app/merges/7/view', { headers: { 'accept-encoding': 'gzip' } }),
+  )) as Response;
+  assert.equal(response.headers.get('content-encoding'), 'gzip');
+  assert.equal(response.headers.get('vary'), 'accept-encoding');
+  assert.equal(response.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+});
+
+test('if-none-match is forwarded to the backend', async () => {
+  await proxy(
+    new Request('https://site.example/api/repositories/acme/app/merges/7/view', { headers: { 'if-none-match': '"abc123"' } }),
+  );
+  assert.equal(calls[0].init.headers.get('if-none-match'), '"abc123"');
 });
