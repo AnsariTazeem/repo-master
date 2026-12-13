@@ -342,7 +342,8 @@ export function ImpactPanel({
           <ul>
             {report.coverage.limits.map((limit) => (
               <li key={`${limit.kind}:${limit.detail}`}>
-                {limit.detail} <span className="impact-note">({plural(limit.count, 'item')})</span>
+                {limit.detail}
+                {!limit.kind.startsWith('dependents') && <span className="impact-note"> ({plural(limit.count, 'item')})</span>}
               </li>
             ))}
           </ul>

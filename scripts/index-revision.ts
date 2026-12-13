@@ -22,7 +22,7 @@ try {
       repository,
       commit,
       changedPaths: changedPaths.length ? changedPaths : undefined,
-      fileBudget: config.indexBudget,
+      budgets: config.index,
     });
     process.stdout.write(`${JSON.stringify({ created, ...snapshot }, null, 2)}\n`);
   } finally {

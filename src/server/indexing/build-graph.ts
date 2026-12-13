@@ -1,7 +1,8 @@
 import { posix } from 'node:path';
 import { createFileNode, fileNodeId, parseFile, type ParsedFile } from './parse-file.ts';
-import { linkAdapterFiles, parseAdapterFile, type AdapterSource } from './adapter-graph.ts';
-import { adapterConfigured, adapterFor } from './languages/index.ts';
+import { linkAdapterFiles, type AdapterSource } from './adapter-graph.ts';
+import { adapterConfigured } from './languages/index.ts';
+import { parseSource, type SourceParse } from './parse-cache.ts';
 import { isSourcePath } from './revision-files.ts';
 import { componentScript, markupReferences, resolveFileReference, stylesheetReferences, type FileReference } from './references.ts';
 import { fileKind } from './file-kinds.ts';
@@ -11,6 +12,8 @@ export interface InputFile {
   path: string;
   /** Source text at the pinned revision. Absent when the blob could not be read as text. */
   text?: string;
+  /** The file's parse from an earlier read of the same blob; used instead of `text` for source files. */
+  parsed?: SourceParse;
   skipped?: string;
 }
 
@@ -24,6 +27,8 @@ const probeExtensions = ['.ts', '.tsx', '.d.ts', '.mts', '.cts', '.js', '.jsx'];
 /** Finds the files a package name or path alias points at in a monorepo. */
 export interface WorkspaceLocator {
   locate(from: string, specifier: string): string[];
+  /** Package names and path aliases that point at a file. */
+  specifiersFor?(file: string): string[];
 }
 
 /**
@@ -41,20 +46,24 @@ export function buildGraph(files: InputFile[], revisionPaths: Iterable<string>, 
   const adapterSources: AdapterSource[] = [];
 
   for (const file of ordered) {
-    const adapter = adapterFor(file.path);
-    if (adapter && file.text !== undefined) {
+    let parse = file.parsed;
+    let failed = false;
+    if (!parse && file.text !== undefined) {
       try {
-        const source = parseAdapterFile(file.path, file.text, adapter);
-        adapterSources.push(source);
-        nodes.push(source.fileNode, ...source.nodes);
+        parse = parseSource(file.path, file.text);
       } catch {
-        nodes.push(createFileNode(file.path, false));
-        gaps.push({ kind: 'unreadable-file', path: file.path, detail: `File could not be parsed as ${adapter.name}` });
+        failed = true;
       }
-    } else if (isSourcePath(file.path) && file.text !== undefined && !adapterConfigured(file.path)) {
-      const parsed = parseFile(file.path, file.text);
-      parsedFiles.set(file.path, parsed);
-      nodes.push(parsed.fileNode, ...parsed.symbols);
+    }
+    if (failed) {
+      nodes.push(createFileNode(file.path, false));
+      gaps.push({ kind: 'unreadable-file', path: file.path, detail: `File could not be parsed as ${adapterConfigured(file.path)?.name ?? 'source'}` });
+    } else if (parse?.kind === 'adapter') {
+      adapterSources.push(parse.source);
+      nodes.push(parse.source.fileNode, ...parse.source.nodes);
+    } else if (parse?.kind === 'script') {
+      parsedFiles.set(file.path, parse.parsed);
+      nodes.push(parse.parsed.fileNode, ...parse.parsed.symbols);
     } else {
       nodes.push(createFileNode(file.path, false));
       if (!file.skipped && file.text !== undefined && adapterConfigured(file.path)) {

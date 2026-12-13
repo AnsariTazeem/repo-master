@@ -91,7 +91,10 @@ function coverageNotes(impact: ImpactResult | undefined, scope: ChatScope): stri
     notes.push(`${languages.join(', ')} ${listed.length === 1 ? 'file is' : 'files are'} listed at file level; no claim is made about what calls ${listed.length === 1 ? 'it' : 'them'}.`);
   }
   for (const limit of impact.coverage.limits) {
-    if (limit.kind === 'out-of-scope') {
+    if (limit.kind === 'dependents-checked') continue;
+    if (limit.kind === 'dependents-unchecked') {
+      notes.push(`${limit.detail.replace(/\.? First: .*$/, '')}; callers among them are unverified.`);
+    } else if (limit.kind === 'out-of-scope') {
       notes.push(`${limit.detail.replace(/\.$/, '')}; those parts are unverified.`);
     } else {
       notes.push(`${limit.detail.replace(/\.$/, '')}; callers reached through them are unverified.`);

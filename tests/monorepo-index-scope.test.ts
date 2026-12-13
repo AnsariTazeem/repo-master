@@ -1,4 +1,4 @@
-import { ok, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { fileNodeId } from '../src/server/indexing/index.ts';
 import { indexRevision } from '../src/server/indexing/index-revision.ts';
@@ -15,40 +15,28 @@ after(() => {
   repo.remove();
 });
 
-test('a merge indexes its package and the packages that depend on it, and reports what was left out', async (context) => {
+const entry = (n: number) => `${packageDir(n)}/src/index.ts`;
+
+test('a changed package entry indexes the packages that import it by name and by path alias, and nothing else', async (context) => {
   const store = openStore(':memory:', []);
   context.after(() => store.close());
-  const options = { graph: store.graph, repositoryPath: repo.dir, repository: 'acme/mono', commit: repo.landed, changedPaths: repo.changedPaths, fileBudget: 100 };
+  const options = { graph: store.graph, repositoryPath: repo.dir, repository: 'acme/mono', commit: repo.landed, changedPaths: [entry(5)], budgets: { maxCandidates: 100 } };
   const { snapshot } = await indexRevision(options);
 
-  strictEqual(snapshot.coverage.fileCount, 100);
-  ok(snapshot.coverage.omittedFiles > 0);
-  const nodesIn = (directory: number) => store.graph.readNodes(options, { path: `${packageDir(directory)}/src/index.ts` }).length;
-  ok(nodesIn(5) > 0, 'the changed package is indexed');
-  ok(nodesIn(6) > 0, 'a package that depends on it is indexed');
-  strictEqual(nodesIn(0), 0, 'an unrelated package is not indexed');
-
-  const budget = store.graph.readGaps(options).find((gap) => gap.kind === 'budget');
-  ok(budget?.detail.includes('left out by package'), budget?.detail);
-  ok(budget?.detail.includes(packageDir(7)), budget?.detail);
-});
-
-test('imports between packages by name and by path alias become file edges', async (context) => {
-  const store = openStore(':memory:', []);
-  context.after(() => store.close());
-  const options = { graph: store.graph, repositoryPath: repo.dir, repository: 'acme/mono', commit: repo.landed, changedPaths: repo.changedPaths, fileBudget: 200 };
-  await indexRevision(options);
   const sources = (path: string) =>
     store.graph.readIncoming(options, fileNodeId(path), { kinds: ['imports'], limit: 50 }).edges.map((edge) => edge.path).sort();
-  // Packages six and eight import package five by name and through the alias.
-  ok(sources(`${packageDir(5)}/src/index.ts`).includes(`${packageDir(6)}/src/index.ts`), 'name import');
-  ok(sources(`${packageDir(5)}/src/index.ts`).includes(`${packageDir(8)}/src/index.ts`), 'alias import');
+  // Packages six and seven import package five by name, package eight through the alias.
+  deepStrictEqual(sources(entry(5)), [entry(6), entry(7), entry(8)]);
+  ok(store.graph.readNodes(options, { path: entry(11) }).length > 0, 'dependents of dependents are indexed');
+  strictEqual(store.graph.readNodes(options, { path: entry(0) }).length, 0, 'an unrelated package is not indexed');
+  strictEqual(store.graph.readNodes(options, { path: `${packageDir(5)}/src/d01/f1.ts` }).length, 0, 'files of the changed package that do not import it are not indexed');
+  strictEqual(snapshot.coverage.search?.unchecked, 0);
 });
 
-test('imports of packages outside the index scope are reported as out of scope, not external', async (context) => {
+test('imports of packages that were not read are reported as out of scope, not external', async (context) => {
   const store = openStore(':memory:', []);
   context.after(() => store.close());
-  const options = { graph: store.graph, repositoryPath: repo.dir, repository: 'acme/mono', commit: repo.landed, changedPaths: repo.changedPaths, fileBudget: 200 };
+  const options = { graph: store.graph, repositoryPath: repo.dir, repository: 'acme/mono', commit: repo.landed, changedPaths: repo.changedPaths };
   await indexRevision(options);
   const gap = store.graph.readGaps(options).find((item) => item.path === `${packageDir(5)}/src/added.ts` && item.specifier === '@mono/pkg-03');
   strictEqual(gap?.kind, 'out-of-scope');

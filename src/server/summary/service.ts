@@ -8,7 +8,7 @@ import type { SummaryStore } from './store.ts';
 
 /** Output limit for one generated overview. */
 export const overviewMaxTokens = 900;
-const promptVersion = 'overview-1';
+const promptVersion = 'overview-2';
 
 export const budgetMessage = 'Daily AI limit reached; showing source evidence';
 const capMessage = 'Daily limit of generated overviews reached; showing the computed overview';

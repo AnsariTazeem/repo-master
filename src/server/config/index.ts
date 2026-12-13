@@ -5,6 +5,8 @@ export {
   defaultDatabasePath,
   defaultFetchLimits,
   defaultGitRoot,
+  defaultIndexCandidates,
+  defaultSourceFetchBytes,
   defaultChatPerDay,
   defaultChunkCap,
   defaultDailyEmbedTokens,

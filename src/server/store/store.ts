@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultDatabasePath } from '../config/index.ts';
-import { type GraphStore, type PublishInput, createGraphStore, graphMigration } from '../indexing/index.ts';
+import { type GraphStore, type PublishInput, blobParseMigration, createGraphStore, graphMigration } from '../indexing/index.ts';
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
 import { type SieBudget, type SieCache, type SieUsageStore, createSieBudget, createSieCache, createSieUsageStore, sieBudgetMigration, sieTokenMigration, sieUsageMigration } from '../sie/index.ts';
 import { type SummaryStore, createSummaryStore, summaryMigration } from '../summary/index.ts';
@@ -126,6 +126,8 @@ export const migrations = [
   summaryMigration,
   viewCacheMigration,
   sieBudgetMigration,
+  blobParseMigration,
+  `ALTER TABLE graph_snapshots ADD COLUMN scope TEXT;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -1065,6 +1067,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     removeRepository: (owner, name) =>
       transaction(() => {
         db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(`${owner}/${name}`);
+        graph.removeParses(`${owner}/${name}`);
         embeddings.removeRepository(`${owner}/${name}`);
         summaries.removeRepository(`${owner}/${name}`);
         viewCache.removeRepository(`${owner}/${name}`);

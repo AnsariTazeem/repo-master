@@ -54,6 +54,18 @@ export const graphMigration = `
   CREATE INDEX graph_gaps_snapshot ON graph_gaps (snapshot_id, kind, path);
 `;
 
+/** Reading results of single files, keyed by the blob they came from so any revision can reuse them. */
+export const blobParseMigration = `
+  CREATE TABLE graph_blob_parses (
+    repository TEXT NOT NULL,
+    blob_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    indexer_version TEXT NOT NULL,
+    parse BLOB NOT NULL,
+    PRIMARY KEY (repository, blob_id, path, indexer_version)
+  ) WITHOUT ROWID;
+`;
+
 export interface SnapshotKey {
   repository: string;
   commit: string;
@@ -71,6 +83,8 @@ export interface SnapshotRecord {
 }
 
 export interface PublishInput extends SnapshotKey {
+  /** Changed paths the snapshot was built for, so a later merge that shares the revision can tell whether it covers them. */
+  scope?: string[];
   facts: GraphFacts;
   coverage: CoverageSummary;
   durationMs: number;
@@ -107,8 +121,22 @@ export interface GraphStore {
   readGaps(key: SnapshotKey, filter?: { kind?: CoverageGap['kind']; path?: string; limit?: number }): CoverageGap[];
   readNode(key: SnapshotKey, id: string): GraphNode | undefined;
   /** Edges of the given kinds that end at `target`, oldest first, with the number of matching edges before `limit` applies. */
+  /** Changed paths the snapshot was built for; undefined when the snapshot is unknown or predates scopes. */
+  readScope(key: SnapshotKey): string[] | undefined;
+  /** Files that contain use sites of nodes in the given files, other than the files themselves. */
+  readImporters(key: SnapshotKey, paths: readonly string[]): string[];
+  /** The stored reading of a file's blob, if an earlier index of this repository kept one. */
+  readParse(repository: string, blobId: string, path: string): Uint8Array | undefined;
+  /** Keeps the reading of a file's blob so later indexes of the repository skip it. */
+  saveParse(repository: string, blobId: string, path: string, parse: Uint8Array): void;
+  /** Number of blobs with a stored reading for the repository. */
+  countParses(repository: string): number;
+  removeParses(repository: string): void;
   readIncoming(key: SnapshotKey, target: string, filter: { kinds: EdgeKind[]; limit: number }): { edges: GraphEdge[]; total: number };
 }
+
+/** Another writer expanded this revision while the new graph was being built. */
+export class SnapshotScopeChanged extends Error {}
 
 const sliceCaps = { maxDepth: 6, maxNodes: 1000, maxEdgesPerNode: 200 };
 const sliceDefaults = { maxDepth: 2, maxNodes: 100, maxEdgesPerNode: 25 };
@@ -178,7 +206,7 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
   };
 
   const insertSnapshot = db.prepare(
-    'INSERT INTO graph_snapshots (repository, commit_sha, indexer_version, coverage, indexed_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT INTO graph_snapshots (repository, commit_sha, indexer_version, coverage, indexed_at, duration_ms, scope) VALUES (?, ?, ?, ?, ?, ?, ?)',
   );
   const insertNode = db.prepare(
     `INSERT INTO graph_nodes (snapshot_id, id, kind, name, path, language, exported, export_names, ${spanColumns.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -190,8 +218,44 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
     `INSERT INTO graph_gaps (snapshot_id, kind, path, specifier, ${spanColumns.join(', ')}, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
+  const selectParse = db.prepare('SELECT parse FROM graph_blob_parses WHERE repository = ? AND blob_id = ? AND path = ? AND indexer_version = ?');
+  const insertParse = db.prepare('INSERT OR REPLACE INTO graph_blob_parses (repository, blob_id, path, indexer_version, parse) VALUES (?, ?, ?, ?, ?)');
+
   return {
     findSnapshot,
+
+    readScope(key) {
+      const row = db.prepare('SELECT scope FROM graph_snapshots WHERE repository = ? AND commit_sha = ? AND indexer_version = ?').get(key.repository, key.commit, key.indexerVersion ?? indexerVersion);
+      return row?.scope ? (JSON.parse(String(row.scope)) as string[]) : undefined;
+    },
+
+    readImporters(key, paths) {
+      const snapshot = requireSnapshot(key);
+      const found = new Set<string>();
+      const wanted = new Set(paths);
+      for (let start = 0; start < paths.length; start += 400) {
+        const batch = paths.slice(start, start + 400);
+        const ids = db
+          .prepare(`SELECT id FROM graph_nodes WHERE snapshot_id = ? AND path IN (${batch.map(() => '?').join(', ')})`)
+          .all(snapshot.id, ...batch)
+          .map((row) => String(row.id));
+        for (let from = 0; from < ids.length; from += 400) {
+          const group = ids.slice(from, from + 400);
+          for (const row of db
+            .prepare(`SELECT DISTINCT path FROM graph_edges WHERE snapshot_id = ? AND target IN (${group.map(() => '?').join(', ')})`)
+            .all(snapshot.id, ...group)) {
+            if (!wanted.has(String(row.path))) found.add(String(row.path));
+          }
+        }
+      }
+      return [...found].sort();
+    },
+
+    readParse: (repository, blobId, path) => selectParse.get(repository, blobId, path, indexerVersion)?.parse as Uint8Array | undefined,
+    saveParse: (repository, blobId, path, parse) => void insertParse.run(repository, blobId, path, indexerVersion, parse),
+    countParses: (repository) =>
+      Number(db.prepare('SELECT COUNT(*) AS total FROM graph_blob_parses WHERE repository = ? AND indexer_version = ?').get(repository, indexerVersion)?.total),
+    removeParses: (repository) => void db.prepare('DELETE FROM graph_blob_parses WHERE repository = ?').run(repository),
 
     publishSnapshot(input) {
       const key = { repository: input.repository, commit: input.commit, indexerVersion: input.indexerVersion ?? indexerVersion };
@@ -201,11 +265,19 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
       try {
         const existing = findSnapshot(key);
         if (existing) {
-          if (own) db.exec('COMMIT');
-          return { snapshot: existing, created: false };
+          const previous = new Set(this.readScope(key) ?? []);
+          if (!input.scope || input.scope.every((path) => previous.has(path))) {
+            if (own) db.exec('COMMIT');
+            return { snapshot: existing, created: false };
+          }
+          const incoming = new Set(input.scope);
+          if ([...previous].some((path) => !incoming.has(path))) {
+            throw new SnapshotScopeChanged('The stored revision scope changed while indexing.');
+          }
+          db.prepare('DELETE FROM graph_snapshots WHERE id = ?').run(existing.id);
         }
         const { lastInsertRowid } = insertSnapshot.run(
-          key.repository, key.commit, key.indexerVersion, JSON.stringify(input.coverage), new Date().toISOString(), Math.round(input.durationMs),
+          key.repository, key.commit, key.indexerVersion, JSON.stringify(input.coverage), new Date().toISOString(), Math.round(input.durationMs), JSON.stringify(input.scope ?? []),
         );
         const snapshotId = Number(lastInsertRowid);
         for (const node of input.facts.nodes) {

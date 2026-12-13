@@ -74,6 +74,19 @@ test('reopens a database at the latest shipped version without losing its rows',
   assertUpgraded(path, 'visitor-1');
 });
 
+test('adds the graph parse cache and scope to a database at version 18', (context) => {
+  const path = tempDatabase(context);
+  databaseAt(path, 18);
+  assertUpgraded(path, 'visitor-1');
+  const store = openStore(path);
+  context.after(() => store.close());
+  const parse = Uint8Array.of(1, 2, 3);
+  store.graph.saveParse('acme/widgets', 'blob', 'src/index.ts', parse);
+  deepStrictEqual(store.graph.readParse('acme/widgets', 'blob', 'src/index.ts'), parse);
+  store.removeRepository('acme', 'widgets');
+  strictEqual(store.graph.countParses('acme/widgets'), 0);
+});
+
 test('upgrades a database that already ran the visitor job migration', (context) => {
   const path = tempDatabase(context);
   databaseAt(path, visitorJobsVersion);

@@ -1,7 +1,7 @@
 // Background indexing: claims queued merge jobs, fetches the files a merge needs, indexes both of its revisions and
 // publishes the snapshots with the job's completion in one transaction.
 import { inspectLandedChanges } from '../git/index.ts';
-import { type PublishInput, type SnapshotRecord, buildRevisionSnapshot, isSourcePath } from '../indexing/index.ts';
+import { type PublishInput, type SnapshotRecord, buildRevisionSnapshot, changeKey, isSourcePath } from '../indexing/index.ts';
 import { isStoreBusy, releaseLockedJob, type IndexJob, type Store } from '../store/index.ts';
 import { localRepositoryPath, prepareMergeBlobs } from '../merges/index.ts';
 
@@ -72,7 +72,7 @@ export function createIndexWorker({
   /** Snapshots being built now, so two merges that share a revision build it once. */
   const building = new Map<string, ReturnType<typeof buildRevisionSnapshot>>();
   const buildShared = (options: Parameters<typeof buildRevisionSnapshot>[0]) => {
-    const key = `${options.repository}@${options.commit}`;
+    const key = `${options.repository}@${options.commit}@${changeKey(options.changedPaths ?? [])}`;
     const pending = building.get(key) ?? buildRevisionSnapshot(options).finally(() => building.delete(key));
     building.set(key, pending);
     return pending;
@@ -97,7 +97,7 @@ export function createIndexWorker({
     if (files.some((file) => isSourcePath(file.path))) {
       let done = 1;
       for (const commit of [job.landed, job.before]) {
-        const built = await buildShared({ graph: store.graph, repositoryPath, repository, commit, changedPaths, blobs });
+        const built = await buildShared({ graph: store.graph, repositoryPath, repository, commit, changedPaths, blobs, prepareSources: true });
         snapshots.push('existing' in built ? { existing: built.existing } : { input: built.input });
         step((done += 1));
       }
@@ -105,7 +105,10 @@ export function createIndexWorker({
       step(3);
     }
 
-    const omitted = snapshots.some((snapshot) => (snapshot.input?.coverage ?? snapshot.existing!.coverage).omittedFiles > 0);
+    const omitted = snapshots.some((snapshot) => {
+      const coverage = snapshot.input?.coverage ?? snapshot.existing!.coverage;
+      return coverage.omittedFiles > 0 || (coverage.search?.notDownloaded ?? 0) > 0 || (coverage.search?.oversized ?? 0) > 0;
+    });
     const outcome = blobs.skipped.length > 0 || omitted ? 'partial' : 'indexed';
     if (expired()) throw new TimedOut();
     const inputs = snapshots.flatMap((snapshot) => (snapshot.input ? [snapshot.input] : []));

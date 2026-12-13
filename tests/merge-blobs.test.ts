@@ -5,6 +5,7 @@ import { readSourceRange } from '../src/server/git/source-range.ts';
 import { indexRevision } from '../src/server/indexing/index-revision.ts';
 import { readRevisionBlobs } from '../src/server/indexing/revision-files.ts';
 import { clearPreparedMerges, mergeFiles, prepareMergeBlobs } from '../src/server/merges/merge-blobs.ts';
+import { clearPreparedSources } from '../src/server/indexing/index.ts';
 import { findTestReferences, clearTestReferenceCache } from '../src/server/retrieval/test-references.ts';
 import { isTestPath } from '../src/server/retrieval/evidence.ts';
 import { openStore } from '../src/server/store/store.ts';
@@ -12,6 +13,7 @@ import { createBloblessCopy, createSourceRepository, gitIn, largeText, missingBl
 
 function setup(context: TestContext) {
   clearPreparedMerges();
+  clearPreparedSources();
   const source = createSourceRepository();
   context.after(source.remove);
   const assets = Object.fromEntries(Array.from({ length: 6 }, (_, index) => [`assets/image-${index}.txt`, largeText(index, 50_000)]));
@@ -22,6 +24,8 @@ function setup(context: TestContext) {
       'src/app/card.ts': "import { helper } from './util';\nexport const card = () => helper();\n",
       'src/app/util.test.ts': "import { helper } from './util';\nhelper();\n",
       'src/other/far.ts': 'export const far = 1;\n',
+      // Shallow files read to detect packages, so the files above are fetched only when a merge needs them.
+      ...Object.fromEntries(['0a', '0b', '0c'].map((name) => [`src/app/${name}.ts`, `export const v${name} = 1;\n`])),
     },
     'Initial',
   );
@@ -33,25 +37,20 @@ function setup(context: TestContext) {
 
 const blobOf = (path: string, commit: string, file: string) => gitIn(path, 'rev-parse', `${commit}:${file}`);
 
-test('a merge wants its changed files on both sides, then the source files of each index scope', async (context) => {
+test('a merge wants its changed files on both sides', async (context) => {
   const { before, landed, path } = setup(context);
-  const wanted = await mergeFiles(path, { before, landed });
-  deepStrictEqual(wanted.slice(0, 2), [
+  deepStrictEqual(await mergeFiles(path, { before, landed }), [
     { commit: landed, path: 'src/app/util.ts' },
     { commit: before, path: 'src/app/util.ts' },
   ]);
-  ok(wanted.every((item) => !item.path.startsWith('assets/')));
-  ok(wanted.some((item) => item.path === 'src/app/card.ts'));
 });
 
-test('preparing a merge fetches only the files it needs and makes patches and indexing work', async (context) => {
+test('preparing a merge fetches its changed files, and indexing fetches the source files it searches', async (context) => {
   const { before, landed, path } = setup(context);
   const report = await prepareMergeBlobs(path, { before, landed });
   deepStrictEqual(report.skipped, []);
-  const missing = new Set(missingBlobs(path, before, landed));
-  for (let index = 0; index < 6; index += 1) ok(missing.has(blobOf(path, landed, `assets/image-${index}.txt`)));
-  ok(!missing.has(blobOf(path, landed, 'src/app/card.ts')));
-  ok(report.bytes < 10_000, `${report.bytes} bytes`);
+  ok(report.bytes < 1_000, `${report.bytes} bytes`);
+  ok(new Set(missingBlobs(path, before, landed)).has(blobOf(path, landed, 'src/app/card.ts')));
 
   const patch = await readFilePatch(path, before, landed, 'src/app/util.ts');
   strictEqual(patch.state, 'available');
@@ -60,8 +59,12 @@ test('preparing a merge fetches only the files it needs and makes patches and in
   context.after(() => store.close());
   const graph = store.graph;
   const { snapshot } = await indexRevision({ graph, repositoryPath: path, repository: 'acme/widgets', commit: landed, changedPaths: ['src/app/util.ts'], blobs: report });
+  const missing = new Set(missingBlobs(path, before, landed));
+  for (let index = 0; index < 6; index += 1) ok(missing.has(blobOf(path, landed, `assets/image-${index}.txt`)));
+  ok(!missing.has(blobOf(path, landed, 'src/app/card.ts')));
   strictEqual(graph.readGaps({ repository: 'acme/widgets', commit: landed }, { limit: 100 }).filter((gap) => gap.kind === 'unreadable-file').length, 0);
-  ok(snapshot.coverage.sourceFileCount >= 3);
+  strictEqual(snapshot.coverage.sourceFileCount, 3);
+  deepStrictEqual(graph.readImporters({ repository: 'acme/widgets', commit: landed }, ['src/app/util.ts']), ['src/app/card.ts', 'src/app/util.test.ts']);
 });
 
 test('a file that cannot be fetched yields file-level states and never a crash', async (context) => {
@@ -95,16 +98,15 @@ test('a file that cannot be fetched yields file-level states and never a crash',
 
 test('files beyond the merge limit are reported as not fetched in patches and index coverage', async (context) => {
   const { before, landed, path } = setup(context);
-  const limits = { maxBytes: 1_000_000, maxFiles: 2 };
+  const limits = { maxBytes: 1_000_000, maxFiles: 1 };
   const report = await prepareMergeBlobs(path, { before, landed }, limits);
-  ok(report.skipped.length > 0);
-  ok(report.skipped.every((item) => item.reason === 'limit'));
+  deepStrictEqual(report.skipped, [{ commit: before, path: 'src/app/util.ts', reason: 'limit' }]);
 
   const store = openStore(':memory:', []);
   context.after(() => store.close());
   const graph = store.graph;
-  await indexRevision({ graph, repositoryPath: path, repository: 'acme/widgets', commit: landed, changedPaths: ['src/app/util.ts'], blobs: report });
-  const gaps = graph.readGaps({ repository: 'acme/widgets', commit: landed }, { limit: 100 });
-  ok(gaps.some((gap) => gap.kind === 'unreadable-file' && gap.detail.includes('fetch-limit')));
+  await indexRevision({ graph, repositoryPath: path, repository: 'acme/widgets', commit: before, changedPaths: ['src/app/util.ts'], blobs: report });
+  const gaps = graph.readGaps({ repository: 'acme/widgets', commit: before }, { limit: 100 });
+  ok(gaps.some((gap) => gap.kind === 'unreadable-file' && gap.detail.includes('fetch limit')));
   ok(gaps.some((gap) => gap.kind === 'budget' && gap.detail.includes('not fetched')));
 });

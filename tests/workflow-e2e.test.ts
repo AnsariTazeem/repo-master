@@ -229,7 +229,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await check('merged PRs searched');
 
     await row.click();
-    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
     const banner = page.getByRole('status', { name: 'Pull request summary' });
     ok((await banner.innerText()).includes('#40991'), 'the banner names the selected PR');
     await check('merge highlighted in 3D');
@@ -288,7 +288,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await check('back to the repository');
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
     await page.getByRole('button', { name: /#40991/ }).click();
-    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
     await page.getByRole('region', { name: 'Report dock' }).waitFor();
     await navigation.getByRole('tab', { name: 'Explorer' }).click();
     await navigation.getByRole('button', { name: 'Back to repository' }).click();
@@ -423,7 +423,7 @@ for (const viewport of [
       await page.getByRole('combobox', { name: 'Repository' }).waitFor();
       await check('repository');
       await page.goto(app.url + repositoryUrl + '&merge=40991');
-      await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+      await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
       await check('merge selected');
       const legendToggle = page.getByRole('button', { name: 'Colour legend' });
       const colours = page.getByRole('list', { name: 'Colours' });

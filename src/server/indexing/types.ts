@@ -1,4 +1,4 @@
-export const indexerVersion = 'syntax-4';
+export const indexerVersion = 'syntax-6';
 
 export type NodeKind =
   | 'file' | 'function' | 'component' | 'class' | 'const'
@@ -88,4 +88,17 @@ export interface CoverageSummary {
   externalCount: number;
   outOfScopeCount: number;
   gapCount: number;
+  /** What the search for dependents read; absent in snapshots of a single commit built without one. */
+  search?: {
+    /** Dependent candidates read. */
+    checked: number;
+    /** Source bytes of those candidates. */
+    bytes: number;
+    /** Candidates found but not read. */
+    unchecked: number;
+    /** Source files whose contents are not stored locally and were not searched. */
+    notDownloaded: number;
+    /** Files above the local fallback scan limit. */
+    oversized?: number;
+  };
 }

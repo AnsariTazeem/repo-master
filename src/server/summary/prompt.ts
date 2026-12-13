@@ -50,7 +50,7 @@ function renderImpact(impact: ImpactResult | undefined): string {
       const dependents = finding.dependents.slice(0, promptBudget.dependents).map((dependent) => `${dependent.node.name} (${dependent.node.path})`);
       return `- ${finding.changed.name} (${finding.changed.kind}, ${finding.changed.path}): ${finding.dependents.length} dependents${dependents.length ? `, for example ${dependents.join(', ')}` : ''}`;
     });
-  const limits = impact.coverage.limits.slice(0, 3).map((limit) => `- Limit: ${limit.detail}`);
+  const limits = impact.coverage.limits.slice(0, 4).map((limit) => `- Limit: ${limit.detail}`);
   return ['Impact analysis:', ...(lines.length ? lines : ['- no changed symbols with dependents']), ...limits].join('\n');
 }
 

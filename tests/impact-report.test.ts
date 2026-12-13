@@ -70,7 +70,7 @@ test('reports changed symbols, dependents with hop counts and evidenced paths', 
 
   const guide = report.findings.find((finding) => finding.changed.path === 'docs/guide.md')!;
   strictEqual(guide, undefined, 'documentation is not a finding without symbols');
-  deepStrictEqual(report.coverage.limits, []);
+  deepStrictEqual(report.coverage.limits, [{ kind: 'dependents-checked', detail: 'Checked 3 files that import the changed code', count: 3, paths: [] }]);
   const docs = report.effects.find((section) => section.group === 'docs')!;
   strictEqual(docs.files[0].path, 'docs/guide.md');
   strictEqual(docs.files[0].summary, 'Documentation only; no runtime effect');
@@ -138,7 +138,7 @@ test('a Go merge maps hunks to functions and reports the calling function as a d
   strictEqual(finding.changed.scope, 'symbol');
   strictEqual(finding.changed.language, 'go');
   deepStrictEqual(finding.dependents.map((item) => [item.node.id, item.hops, item.path[0].kind]), [['symbol:cmd/main.go#main', 1, 'calls']]);
-  deepStrictEqual(report.coverage.limits, []);
+  deepStrictEqual(report.coverage.limits, [{ kind: 'dependents-checked', detail: 'Checked 1 file that import the changed code', count: 1, paths: [] }]);
 });
 
 test('a merge of .js and .jsx files gets symbol findings and dependents', async (context) => {
@@ -161,7 +161,7 @@ test('a merge of .js and .jsx files gets symbol findings and dependents', async 
   strictEqual(helper.traversal, 'indexed');
   deepStrictEqual(helper.dependents.map((item) => `${item.node.name}:${item.hops}`).sort(), ['Card:1', 'Page:2', 'run:1']);
   ok(report.findings.some((finding) => finding.changed.id === 'symbol:tools/old.cjs#legacy'));
-  deepStrictEqual(report.coverage.limits, []);
+  deepStrictEqual(report.coverage.limits, [{ kind: 'dependents-checked', detail: 'Checked 3 files that import the changed code', count: 3, paths: [] }]);
 });
 
 test('reports unavailable when no local Git data exists', async (context) => {

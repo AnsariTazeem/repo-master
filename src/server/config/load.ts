@@ -67,6 +67,11 @@ function parsePort(value: string | undefined): number {
   return port;
 }
 
+/** Most files read to look for what depends on the changed files of one revision. */
+export const defaultIndexCandidates = 3000;
+/** Most source bytes fetched for one revision so its files can be searched for dependents. */
+export const defaultSourceFetchBytes = 256 * 1024 * 1024;
+
 export interface Config {
   host: string;
   port: number;
@@ -80,8 +85,8 @@ export interface Config {
   workers: number;
   /** Remote prefix for fetching pinned revisions; unset selects the default. */
   fetchBase?: string;
-  /** Largest file count for `npm run index`; unset selects the default. */
-  indexBudget?: number;
+  /** Limits on the files read to find what depends on a merge's changes; unset bytes are sized from the server's memory. */
+  index: { maxBytes?: number; maxCandidates: number; sourceFetchBytes: number };
   fetch: { maxBytes: number; maxFiles: number };
   github: { token?: string };
   imports: { maxGitBytes: number; maxRepositories: number; allowedOwners: string[]; maxPerVisitor: number; mergeConcurrency: number };
@@ -116,7 +121,6 @@ export interface Config {
 
 /** Builds the settings from an environment; defaults apply to unset values and invalid values are rejected where noted. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const budget = env.REPO_MASTER_INDEX_BUDGET;
   return {
     host: env.HOST ?? '127.0.0.1',
     port: parsePort(env.PORT),
@@ -125,7 +129,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     gitRoot: resolve(env.REPO_MASTER_GIT_ROOT ?? defaultGitRoot),
     workers: workerCount(env.REPO_MASTER_WORKERS),
     fetchBase: env.REPO_MASTER_FETCH_BASE || undefined,
-    indexBudget: budget ? Number(budget) : undefined,
+    index: {
+      maxBytes: env.REPO_MASTER_INDEX_BYTES?.trim() ? positiveInteger(env.REPO_MASTER_INDEX_BYTES, 0) || undefined : undefined,
+      maxCandidates: positiveInteger(env.REPO_MASTER_INDEX_CANDIDATES, defaultIndexCandidates),
+      sourceFetchBytes: positiveInteger(env.REPO_MASTER_SOURCE_FETCH_BYTES, defaultSourceFetchBytes),
+    },
     fetch: {
       maxBytes: positiveInteger(env.REPO_MASTER_FETCH_BYTES, defaultFetchLimits.maxBytes),
       maxFiles: positiveInteger(env.REPO_MASTER_FETCH_FILES, defaultFetchLimits.maxFiles),
