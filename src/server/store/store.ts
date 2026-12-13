@@ -122,10 +122,10 @@ export const migrations = [
      day TEXT PRIMARY KEY,
      tokens INTEGER NOT NULL DEFAULT 0
    ) WITHOUT ROWID;`,
-  sieBudgetMigration,
   sieTokenMigration,
   summaryMigration,
   viewCacheMigration,
+  sieBudgetMigration,
 ];
 
 export const defaultMergeLimit = 30;
@@ -555,10 +555,37 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   };
   const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
+  // Chat and overview tokens count against one daily total: chat tokens are tallied in sie_budget, overview tokens in sie_usage.
+  const usageLog = createSieUsageStore(db);
+  const tally = createSieBudget(db);
+  const sharedUsage: SieUsageStore = {
+    ...usageLog,
+    usageToday(at) {
+      const used = usageLog.usageToday(at);
+      const chat = tally.today(at);
+      return { ...used, inputTokens: used.inputTokens + chat.input, outputTokens: used.outputTokens + chat.output };
+    },
+  };
+  const sharedBudget: SieBudget = {
+    add: tally.add,
+    today(at) {
+      const used = sharedUsage.usageToday(at);
+      return { input: used.inputTokens, output: used.outputTokens };
+    },
+    remaining(limits, at) {
+      const used = sharedBudget.today(at);
+      return { input: Math.max(0, limits.dailyInputTokens - used.input), output: Math.max(0, limits.dailyOutputTokens - used.output) };
+    },
+    exhausted(limits, at) {
+      const left = sharedBudget.remaining(limits, at);
+      return left.input <= 0 || left.output <= 0;
+    },
+  };
+
   const store: Store = {
     graph,
-    sieUsage: createSieUsageStore(db),
-    sieBudget: createSieBudget(db),
+    sieUsage: sharedUsage,
+    sieBudget: sharedBudget,
     sieCache: createSieCache(db),
     embeddings,
     summaries,
