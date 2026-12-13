@@ -1,22 +1,48 @@
 # Repo Master
 
-Repo Master helps a developer catch up on a fast-moving codebase. Pick a merged pull request from any public GitHub repository, and it shows what landed, how it fits into the system, and which other code it may affect.
+Repo Master is for developers who need to catch up on a fast-moving codebase. It imports a public GitHub repository, lets you pick a merged pull request, and shows what changed and what the change affects. You can then ask questions about the code and get answers that cite files and lines.
 
-## Workflow
+## What you can do
 
-Add a public GitHub repository, choose one of its merged pull requests, and read what changed. Then ask questions about the code and get answers that cite their evidence.
+- Add any public GitHub repository by URL, with an optional branch.
+- Browse its files and its package map in 2D and 3D.
+- Pick a merged pull request from the repository history.
+- Read **Changed files**, the files the merge touched.
+- Read **Overview**, a computed summary of the merge and a written summary.
+- Read **Impact**, the code that depends on the change, with the chain of imports and calls that links each dependent to it.
+- Read **Diff**, the patch for each changed file.
+- Ask questions in chat. Answers cite files and lines.
 
-## Input
+## What it analyzes
 
-A public GitHub repository URL, an optional branch, and the merged pull requests on that branch. Each merge is resolved to the commit before it and the commit where it landed.
+Symbols and dependencies are read for TypeScript, JavaScript, Python, Go, Java and Rust. Files in other languages are listed at file level: Repo Master shows that they changed and which files reference them, but not their symbols.
 
-## Action
+| File kind | What Repo Master reports |
+| --- | --- |
+| TypeScript, JavaScript, Python, Go, Java, Rust | Changed symbols, and the imports and calls that lead to each dependent. |
+| Other languages | The file and its references, at file level. |
+| Stylesheets (CSS, Sass, Less) | The files that import or link the stylesheet, and the selectors that changed. |
+| Pages and templates (HTML, Vue, Svelte) | The files that link the page, and the scripts, stylesheets and assets it loads. |
+| Data files (JSON, YAML, TOML) | The top-level keys that changed, and the code that reads the file. |
+| Manifests and lockfiles | Dependency changes, with the lockfiles changed beside them. |
+| Build, test and CI configuration, container files | What the change configures, taken from the diff. |
+| Documentation | The documentation files that changed. |
+| Assets (images, fonts, media, archives) | The asset that changed and the files that reference it. |
+| Generated files | The generated file, labelled as generated. |
 
-Repo Master reads the changed files from Git and indexes the TypeScript sources around them. It then walks the resulting dependency graph from each changed symbol to find the code that depends on it.
+Analysis is static. Repository code is never run, so runtime wiring such as dynamic dispatch is not seen. Files left out by the limits, unresolved imports and dynamic imports are reported as coverage gaps.
 
-## Proof
+## How it works
 
-Every dependent is listed with the path of imports and calls that leads to it, including file, line range and revision. Files in languages without symbol support stay file-level and are labelled that way.
+1. **Import.** The API reads the repository's merged pull requests from GitHub and records, for each merge, the commit before it and the commit where it landed. It handles merge commits, squash merges and rebase merges.
+2. **Fetch.** A worker fetches only the commits each merge needs, as Git commits and trees. File contents of a merge are fetched when it is first opened, within the limits below.
+3. **Index.** A worker parses the changed files and the files near them, and stores symbols, imports and calls for both revisions of the merge in SQLite.
+4. **Impact.** The impact step walks the dependency graph from each changed symbol up to a fixed depth. Each dependent keeps the path that reaches it.
+5. **Cached views.** The overview, impact and summary of a merge are stored by revision, so later opens read a stored row.
+
+Chat ranks evidence for a question with exact matches, keyword matches and graph neighbours. With a SIE key it also searches by embeddings and reranks the result.
+
+See [docs/architecture.md](docs/architecture.md) for processes, job priorities and budgets.
 
 ## Quick start
 
@@ -28,108 +54,114 @@ npm run build
 npm start
 ```
 
-Open http://127.0.0.1:3001, choose Add repository, and enter a GitHub URL with an optional branch. Pick a merged pull request, read the Overview, Impact and Diff views, and ask a question about the change.
+Open http://127.0.0.1:3001, choose Add repository, and enter a GitHub URL. Pick a merged pull request and open its tabs.
 
-The same import is available through the API:
+Check the checkout with `npm run verify`. It runs the type check, all tests and the build.
 
-```sh
-curl -X POST http://127.0.0.1:3001/api/repositories \
-  -H 'content-type: application/json' \
-  -d '{"url": "https://github.com/<owner>/<name>", "branch": "<branch>"}'
-```
+Two optional environment variables enable more:
 
-An import fetches only the commits each merge needs, as commits and trees without file contents. When a merge is first opened, it fetches the contents of its changed files and its index scope, within the limits below, and indexes them. Files left out by the limits are listed in the merge's coverage. Repository code is never run. `GITHUB_TOKEN` is optional and is read from the environment. It raises the GitHub API rate limit.
-
-## How it works
-
-- Landed-range resolution finds the commits a merge brought in. It handles merge commits, squash merges and rebase merges, and falls back to the submitted patch when the landed range cannot be proven.
-- A revision-pinned TypeScript index records symbols, imports and calls for one commit, so results always refer to a fixed revision.
-- Impact traversal walks the graph from changed symbols up to a fixed depth. Each dependent comes with the evidenced path that reaches it.
-- Retrieval ranks evidence for a question using exact matches, keyword matches and graph neighbours.
-- When `SIE_API_KEY` is set, the ranked evidence can be reranked with Superlinked SIE. Without it, the keyword ranking is used.
-- Embedding is a separate, lowest-priority background job. It starts for a repository only after a visitor uses chat or search on it, goes through the newest merges first, runs only when no index job is due, and covers the symbols and code chunks of the landed revision with `BAAI/bge-m3` (dense and sparse outputs) within the packages the merge changed. Vectors are stored in SQLite by content hash, so unchanged code is never embedded twice, the chunks per merge are capped, and all visitors share a daily token budget; when it is used up, embedding pauses until the next UTC day and search uses the keyword ranking.
-- Index jobs take turns across repositories and visitors. A merge that is opened or asked about moves to the front, the newest five merges of a new repository are indexed up front and the rest when opened or when the queue is idle. A watchdog restarts the claim loop when jobs are due and none has run for 60 seconds, and every job logs one line when it starts and one when it finishes or fails. Search then fuses the keyword matches with the nearest dense neighbours and the sparse matches by reciprocal rank fusion before the rerank. Until embeddings finish, or when SIE is unavailable, search uses the keyword ranking and the rerank alone.
-- Answers cite the evidence they use, and each answer has an action log that lists the steps taken.
-
-## Command line
-
-- `npm run index -- <owner/name> <commit-sha>` indexes one commit of a repository that is already in local Git data.
-- `npm run eval:retrieval [-- --ranker baseline|sie|hybrid]` reports recall@3 on the labeled questions for lexical search, rerank only (`sie`) and hybrid search with rerank (`hybrid`). Without `--ranker` it runs lexical search, and also the other two when `SIE_API_KEY` is set.
+- `GITHUB_TOKEN` raises the GitHub API limit from 60 to 5,000 calls per hour. The server logs at startup whether a token is set, never its value.
+- `SIE_API_KEY` enables the AI features: written merge summaries, chat answers, reranking and semantic search. Without it, the computed overview and keyword ranking are used.
 
 ## Configuration
 
-| Variable | Default | Purpose |
+Every variable is optional. Invalid numbers fall back to the default, except `PORT`, which stops the server with an error.
+
+### Server
+
+| Variable | Default | Meaning |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Address the server listens on. |
-| `PORT` | `3001` | Port the server listens on. |
+| `PORT` | `3001` | Port the server listens on, 0 to 65535. |
 | `REPO_MASTER_DATA` | `.cache/data/repo-master.db` | Path of the SQLite database. |
 | `REPO_MASTER_GIT_ROOT` | `.cache/git` | Directory for local Git data. |
-| `REPO_MASTER_WORKERS` | `2` | Indexing jobs the API process runs concurrently. Use `0` when running the worker separately. |
-| `ORIGIN_SECRET` | unset | When set, API requests must carry this value in the `x-origin-secret` header. A health check made on the server itself is exempt. |
-| `REPO_MASTER_FETCH_BASE` | `https://github.com/` | Remote prefix used when fetching pinned revisions. |
-| `REPO_MASTER_FETCH_BYTES` | `67108864` (64 MiB) | Largest total size of file contents fetched for one merge. |
-| `REPO_MASTER_FETCH_FILES` | `4000` | Largest number of files fetched for one merge. |
-| `REPO_MASTER_INDEX_BUDGET` | `600` | Maximum number of files `npm run index` reads for one commit. |
-| `REPO_MASTER_IMPORT_CONCURRENCY` | `2` | Repository imports the server runs at the same time (at most 8). |
-| `REPO_MASTER_VISITOR_IMPORTS` | `1` | Imports one visitor may have running at once; waiting imports are served round-robin across visitors. |
+| `REPO_MASTER_WORKERS` | `2` | Jobs the API process runs at once, at most 8. Use `0` when `npm run worker` runs separately. |
+| `ORIGIN_SECRET` | unset | When set, API requests must carry this value in the `x-origin-secret` header. |
+| `REPO_MASTER_TRUST_PROXY` | unset | `true` or `1` reads the client address from `x-forwarded-for`. Any other header name reads that header. |
+
+### Imports and limits
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GITHUB_TOKEN` | unset | GitHub API token used for imports. |
+| `REPO_MASTER_FETCH_BASE` | unset | Remote prefix used when fetching pinned revisions. Unset fetches from GitHub. |
+| `REPO_MASTER_FETCH_BYTES` | `67108864` | Most bytes of file contents fetched for one merge (64 MiB). |
+| `REPO_MASTER_FETCH_FILES` | `4000` | Most files fetched for one merge. |
+| `REPO_MASTER_MAX_GIT_BYTES` | `21474836480` | Most local Git data in bytes (20 GiB). Least recently used repositories are removed to stay under it. |
+| `REPO_MASTER_MAX_REPOS` | `50` | Most repositories kept on the server. |
+| `REPO_MASTER_ALLOWED_OWNERS` | unset | Comma-separated GitHub owners. When set, only their repositories can be imported. |
+| `REPO_MASTER_COLLECTION_LIMIT` | `20` | Most repositories one visitor can keep in a collection. |
+| `REPO_MASTER_IMPORT_LIMIT` | `20` | Imports one visitor may start per hour. |
+| `REPO_MASTER_IMPORT_CONCURRENCY` | `2` | Repository imports that run at once, at most 8. |
+| `REPO_MASTER_MERGE_CONCURRENCY` | `4` | Merges imported at once within one repository, at most 16. |
+| `REPO_MASTER_VISITOR_IMPORTS` | `1` | Imports one visitor may have running at once. Waiting imports are served round-robin across visitors. |
 | `REPO_MASTER_VISITOR_INDEX_JOBS` | `1` | Indexing jobs one visitor's imports may have running at once. |
-| `REPO_MASTER_IMPORT_TIME_MS` | `900000` (15 minutes) | Time limit for one import job; merges left over stay queued and the import continues on the next open. |
-| `REPO_MASTER_MERGE_TIME_MS` | `120000` (2 minutes) | Time limit for importing one merged pull request. |
-| `REPO_MASTER_TREE_FILES` | `1000000` | Most files read from one revision's tree for the package map; larger trees are marked partial. |
-| `REPO_MASTER_TREE_TIME_MS` | `60000` | Longest time spent listing one revision's tree for the package map. |
-| `REPO_MASTER_MAP_NODES` | `200` | Most packages shown in the package map; smaller packages are grouped into one block. |
-| `GITHUB_TOKEN` | unset | GitHub API token for imports. Without it GitHub allows 60 API calls per hour; with it, 5,000. The server logs at startup whether a token is configured, never its value. |
-| `SIE_API_KEY` | unset | Enables reranking with Superlinked SIE. |
-| `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model used for reranking. |
-| `SIE_EMBED_MODEL` | `BAAI/bge-m3` | Model used to embed code and questions. |
-| `SIE_OVERVIEW_MODEL` | `Qwen/Qwen3.8-27B-FP8` | Model that writes merged pull request summaries on the Overview tab. Each summary is cached per merge revision; without SIE or at a limit the computed overview is shown. |
-| `SIE_DAILY_INPUT_TOKENS` | `2000000` | Site-wide input tokens generation may use per UTC day. |
-| `SIE_DAILY_OUTPUT_TOKENS` | `200000` | Site-wide output tokens generation may use per UTC day. At either limit the page shows "Daily AI limit reached; showing source evidence" until 00:00 UTC. `/api/health` reports tokens and credits used and what is left. |
-| `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint used for reranking and embedding. |
-| `REPO_MASTER_EMBED_CHUNK_CAP` | `300` | Most embedded symbols and chunks kept per merge. |
+| `REPO_MASTER_IMPORT_TIME_MS` | `900000` | Time limit for one repository import (15 minutes). Merges left over stay queued. |
+| `REPO_MASTER_MERGE_TIME_MS` | `120000` | Time limit for importing one merge (2 minutes). |
+| `REPO_MASTER_TREE_FILES` | `1000000` | Most files read from one revision's tree for the package map. Larger trees are marked partial. |
+| `REPO_MASTER_TREE_TIME_MS` | `60000` | Longest time spent listing one revision's tree (1 minute). |
+| `REPO_MASTER_MAP_NODES` | `200` | Most packages shown in the package map, at least 2. Smaller packages are grouped into one block. |
+
+### Analysis
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REPO_MASTER_INDEX_BUDGET` | unset | Most files `npm run index` reads for one commit. Unset uses the indexer's built-in budget. |
+
+### AI features
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SIE_API_KEY` | unset | Key for the Superlinked SIE service. Enables the AI features. |
+| `SIE_BASE_URL` | `https://api.superlinked.com` | Endpoint for SIE requests. |
+| `SIE_RERANK_MODEL` | `Qwen/Qwen3-Reranker-0.6B` | Model that reranks evidence. |
+| `SIE_EMBED_MODEL` | `BAAI/bge-m3` | Model that embeds code and questions. |
+| `SIE_OVERVIEW_MODEL` | `Qwen/Qwen3.8-27B-FP8` | Model that writes merge summaries. |
+| `SIE_CHAT_MODEL` | `Qwen/Qwen3.8-27B-FP8` | Model that writes chat answers. |
+| `SIE_ROUTER_MODEL` | `knowledgator/gliclass-instruct-large-v1.0` | Model that classifies chat questions. |
+| `SIE_GUARD_MODEL` | `fastino/gliguard-LLMGuardrails-300M` | Model that checks chat messages for unsafe requests. |
+| `SIE_REDACT_MODEL` | `superlinked/pii-redact` | Model that removes personal data from chat text. |
+| `SIE_CHAT_MAX_TOKENS` | `700` | Most tokens in one chat answer. |
+| `SIE_OVERVIEW_MAX_TOKENS` | `900` | Most tokens in one written summary. |
+| `SIE_DAILY_INPUT_TOKENS` | `2000000` | Input tokens generation may use per UTC day, for all visitors. |
+| `SIE_DAILY_OUTPUT_TOKENS` | `200000` | Output tokens generation may use per UTC day, for all visitors. |
+| `REPO_MASTER_EMBED_CHUNK_CAP` | `300` | Most embedded symbols and code chunks kept per merge. |
 | `REPO_MASTER_EMBED_DAILY_TOKENS` | `200000` | Input tokens all visitors together may embed per UTC day. |
-| `REPO_MASTER_EMBED_BATCH` | `16` | Texts sent to SIE in one embedding call (at most 128). |
+| `REPO_MASTER_EMBED_BATCH` | `16` | Texts sent in one embedding call, at most 128. |
+| `REPO_MASTER_CHAT_LIMIT` | `30` | Chat messages one visitor may send per minute. |
 | `REPO_MASTER_CHAT_DAILY_LIMIT` | `200` | Chat messages one visitor may send per day. |
-| `REPO_MASTER_OVERVIEW_DAILY_LIMIT` | `40` | Overviews one visitor may generate per day. |
+| `REPO_MASTER_OVERVIEW_DAILY_LIMIT` | `40` | Written summaries one visitor may request per day. |
+| `REPO_MASTER_SUMMARY_REPOSITORY_DAILY` | `10` | Summaries written ahead of any visitor, per repository per UTC day. |
 
-## API
+## Limits
 
-- `GET /api/health` returns the server status, `github: { authenticated, remaining, resetAt }` (whether a token is configured, the API calls left in the current window and when it resets) `sie: { creditsToday }`, the SIE credits charged on the current UTC day, `index` and `embed` (`queued`, `running`, `oldestWaitSeconds`) for the background queues, and `embeddingTokens: { today, dailyLimit }`. The token itself is never returned.
-- `GET /api/repositories` lists repositories.
-- `POST /api/repositories` imports a repository from a GitHub URL and optional branch.
-- `GET /api/repositories/:owner/:name/merges` lists the merges of a repository.
-- `GET /api/repositories/:owner/:name/merges/:number/inventory` lists the files a merge changed.
-- `GET /api/repositories/:owner/:name/merges/:number/overview` returns the grouped overview of a merge.
-- `GET /api/repositories/:owner/:name/merges/:number/impact` returns the dependents of the changed symbols.
-- `GET /api/repositories/:owner/:name/merges/:number/files` returns the patch of a changed file.
-- `GET /api/repositories/:owner/:name/source` returns a source range at a revision.
-- `POST /api/retrieve` ranks evidence for a question.
-- `POST /api/chat` answers a question with cited evidence.
-- `GET /api/chat/:id/log` returns the action log of an answer.
-
-
-## Known limits
-
-- Symbol-level impact covers TypeScript and JavaScript. Other languages stay file-level.
-- Indexing reads a bounded set of files near the change. Files left out, unresolved imports and dynamic imports are reported as coverage gaps.
-- Analysis is static. Runtime wiring such as dynamic dispatch is not seen.
 - Only public GitHub repositories can be imported.
-- Imports share the GitHub API rate limit. When few calls are left, imports wait in the queue instead of failing, the page shows "Waiting for GitHub until HH:MM", and they resume automatically after the reset. Set `GITHUB_TOKEN` to raise the limit from 60 to 5,000 calls per hour.
-- Reranking and semantic search need `SIE_API_KEY` and network access. Without them only the keyword ranking is available.
+- Imports share the GitHub API rate limit. When few calls are left, imports wait in the queue and resume after the reset. The page shows "Waiting for GitHub until HH:MM".
+- Generation shares a daily budget of 2,000,000 input and 200,000 output tokens per UTC day. At either limit the page shows "Daily AI limit reached; showing source evidence" until 00:00 UTC. Computed overviews and cited evidence stay available.
+- Embedding has its own budget of 200,000 input tokens per UTC day. When it is used up, search uses keyword ranking until the next UTC day.
+- For one merge, at most 4,000 files and 64 MiB of file contents are fetched. Files left out are listed in the merge's coverage.
+- A repository import stops after 15 minutes and a single merge after 2 minutes. Merges left over stay queued, and the import continues the next time the repository is opened.
+- The package map reads up to 1,000,000 files in 60 seconds from one revision's tree. Larger or slower trees are marked partial. The map shows at most 200 packages and groups the rest into one block.
+- Local Git data is capped at 20 GiB and 50 repositories.
 
-## Development and testing
+## Development
 
 ```sh
-npm ci
-npx playwright-core install chromium
-npm run fixture:fetch     # fetch pinned commits for the integration tests
-npm run verify            # typecheck, tests and build
-npm run check:clean-start # start from an empty data directory and check the server
+npm run dev          # client with hot reload
+npm run dev:api      # API with restart on change
+npm run typecheck    # type check
+npm test             # all tests
+npm run build        # client and server build
+npm run verify       # type check, tests and build
+npm run worker       # separate worker process, with REPO_MASTER_WORKERS=0 on the server
+npm run index -- <owner/name> <commit-sha>
+npm run eval:retrieval
+npm run inspect:merge
+npm run fixture:fetch
+npm run check:clean-start
 ```
 
-On Linux, use `npx playwright-core install --with-deps chromium` if Chromium's system libraries are missing.
-
-The integration tests use pinned public commits in a separate fixture directory. The clean-start check uses empty temporary storage and needs no GitHub access.
+Tests live in `tests/` and run with the Node test runner: `node --test tests/<file>.test.ts`. Helpers are in `tests/support/`. Fixture repositories exist only under `tests/`. Integration tests for large repositories read pinned commits from `REPO_MASTER_GIT_ROOT` after `npm run fixture:fetch`. Browser tests use Playwright with headless Chromium.
 
 ## License
 
