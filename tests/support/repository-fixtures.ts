@@ -3,6 +3,8 @@ import type { RepositoryRecord } from '../../src/server/repositories/catalog.ts'
 
 export const fixtureGitRoot = resolve(process.env.REPO_MASTER_FIXTURE_GIT_ROOT ?? process.env.REPO_MASTER_GIT_ROOT ?? '.cache/fixtures/git');
 
+export const fixtureMerge = { owner: 'RocketChat', name: 'Rocket.Chat', number: 40991 } as const;
+
 export const fixtureCatalog: RepositoryRecord[] = [
   {
     owner: 'RocketChat',
