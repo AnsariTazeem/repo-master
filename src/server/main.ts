@@ -3,10 +3,11 @@ import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
 import { createGithubClient, tokenNotice } from './repositories/index.ts';
-import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker } from './jobs/index.ts';
+import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker, createSummaryWorker } from './jobs/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
 import { createSemanticService, dailyEmbedBudget, embedSettings } from './embeddings/index.ts';
 import { createSummaryService } from './summary/index.ts';
+import { createViewService, summaryJobWriter } from './views/index.ts';
 import { isStoreBusy, openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 import { defaultWorkspaceBudget } from './packages/index.ts';
@@ -45,6 +46,16 @@ const importer = createImporter({
   budget: { repositoryMs: config.queue.repositoryMs, mergeMs: config.queue.mergeMs },
 });
 const queue = createQueueHooks({ store, dailyEmbedTokens: config.embeddings.dailyTokens, onPrioritized: () => indexWorker?.pump() });
+const summaryViews = createViewService({ gitRoot, graph: store.graph, cache: store.viewCache, summaries, awaitingIndex: () => undefined });
+const summaryWorker =
+  config.workers > 0
+    ? createSummaryWorker({
+        store,
+        write: summaryJobWriter(store, summaryViews),
+        exhausted: () => summaries.exhausted(),
+        perRepositoryDaily: config.summaries.perRepositoryDaily,
+      })
+    : undefined;
 const app = createApp({
   store,
   originSecret: config.originSecret,
@@ -60,6 +71,7 @@ const app = createApp({
   sieUsage: store.sieUsage,
   chat: { usage, budget: store.sieBudget, cache: store.sieCache },
   summaries,
+  viewCache: store.viewCache,
   sieBudget: { inputTokens: config.sie.dailyInputTokens, outputTokens: config.sie.dailyOutputTokens },
   queue,
   backgroundIndexing: true,
@@ -83,8 +95,9 @@ app.addHook('onClose', async () => {
   importer.stop();
   indexWorker?.stop();
   embedWorker?.stop();
+  summaryWorker?.stop();
   try {
-    await Promise.all([importer.idle(), indexWorker?.idle(), embedWorker?.idle()]);
+    await Promise.all([importer.idle(), indexWorker?.idle(), embedWorker?.idle(), summaryWorker?.idle()]);
   } finally {
     store.close();
   }
@@ -103,6 +116,7 @@ try {
   importer.start(5_000);
   indexWorker?.start(2_000);
   embedWorker?.start(5_000);
+  summaryWorker?.start(5_000);
   process.stdout.write(`Repo Master listening at ${address}\n`);
   process.stdout.write(`${tokenNotice(!!github.status?.().authenticated)}\n`);
 } catch (error) {

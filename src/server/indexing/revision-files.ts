@@ -1,15 +1,14 @@
 import { spawn } from 'node:child_process';
 import { inheritedEnvironment } from '../config/index.ts';
 import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
-import { adapterConfigured } from './languages/index.ts';
+import { isSourcePath, sourceExtensions } from './source-paths.ts';
+import { isReferenceTarget } from './file-kinds.ts';
 
 export const defaultFileBudget = 600;
 export const maxBlobBytes = 1024 * 1024;
 const maxAncestorLevels = 2;
 
-export const sourceExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const;
-/** Paths whose symbols the indexer reads: TypeScript and JavaScript, and the languages with an adapter. */
-export const isSourcePath = (path: string) => sourceExtensions.some((extension) => path.endsWith(extension)) || adapterConfigured(path) !== undefined;
+export { isSourcePath, sourceExtensions };
 
 /** Most files and longest time spent listing one revision's tree. */
 const listingLimits = { limit: 2_000_000, timeoutMs: 120_000 };
@@ -127,7 +126,7 @@ export function selectScope(allPaths: string[], changedPaths: string[], fileBudg
     byDirectory.set(directory, [...(byDirectory.get(directory) ?? []), path]);
   }
 
-  const changed = [...new Set(changedPaths)].filter((path) => present.has(path) && isSourcePath(path)).sort();
+  const changed = [...new Set(changedPaths)].filter((path) => present.has(path) && (isSourcePath(path) || isReferenceTarget(path))).sort();
   const directories = [...new Set(changed.map(parentOf))].sort();
   const ordered: string[] = [...changed];
   const addDirectory = (directory: string) => ordered.push(...(byDirectory.get(directory) ?? []));

@@ -69,8 +69,11 @@ test('reports changed symbols, dependents with hop counts and evidenced paths', 
   ]);
 
   const guide = report.findings.find((finding) => finding.changed.path === 'docs/guide.md')!;
-  strictEqual(guide.traversal, 'unavailable');
-  ok(report.coverage.limits.some((limit) => limit.kind === 'unindexed-language' && limit.language === 'Markdown'));
+  strictEqual(guide, undefined, 'documentation is not a finding without symbols');
+  deepStrictEqual(report.coverage.limits, []);
+  const docs = report.effects.find((section) => section.group === 'docs')!;
+  strictEqual(docs.files[0].path, 'docs/guide.md');
+  strictEqual(docs.files[0].summary, 'Documentation only; no runtime effect');
 });
 
 test('expands one finding to five hops and rejects invalid depths', async (context) => {
@@ -106,7 +109,7 @@ test('changed lines outside any symbol become a file-level finding with its impo
   deepStrictEqual(file.dependents.map((item) => `${item.node.path}:${item.hops}:${item.path[0].kind}`), ['ui/Card.tsx:1:imports', 'ui/Page.tsx:2:imports']);
 });
 
-test('a Kotlin-only merge stays file-level and says symbol traversal is unavailable for Kotlin', async (context) => {
+test('a Kotlin-only merge is listed at file level without a coverage limit', async (context) => {
   const merge = createMerge(
     context,
     { 'cmd/Main.kt': 'fun main() {}\n', 'README.md': '# App\n' },
@@ -114,10 +117,12 @@ test('a Kotlin-only merge stays file-level and says symbol traversal is unavaila
   );
   const report = await merge.impact();
   strictEqual(report.state, 'available');
-  deepStrictEqual(report.findings.map((finding) => [finding.changed.scope, finding.changed.path, finding.traversal]), [['file', 'cmd/Main.kt', 'unavailable']]);
-  deepStrictEqual(report.coverage.limits.map((limit) => [limit.kind, limit.language, limit.detail]), [
-    ['unindexed-language', 'Kotlin', 'Symbol traversal is unavailable for Kotlin; these changes stay file-level.'],
-  ]);
+  deepStrictEqual(report.findings, []);
+  deepStrictEqual(report.coverage.limits, []);
+  deepStrictEqual(
+    report.effects.map((section) => [section.group, section.files.map((file) => [file.path, file.summary])]),
+    [['file-level', [['cmd/Main.kt', 'Listed at file level']]]],
+  );
   strictEqual(report.summary.dependents, 0);
 });
 
@@ -133,7 +138,7 @@ test('a Go merge maps hunks to functions and reports the calling function as a d
   strictEqual(finding.changed.scope, 'symbol');
   strictEqual(finding.changed.language, 'go');
   deepStrictEqual(finding.dependents.map((item) => [item.node.id, item.hops, item.path[0].kind]), [['symbol:cmd/main.go#main', 1, 'calls']]);
-  ok(!report.coverage.limits.some((limit) => limit.kind === 'unindexed-language'));
+  deepStrictEqual(report.coverage.limits, []);
 });
 
 test('a merge of .js and .jsx files gets symbol findings and dependents', async (context) => {
@@ -156,7 +161,7 @@ test('a merge of .js and .jsx files gets symbol findings and dependents', async 
   strictEqual(helper.traversal, 'indexed');
   deepStrictEqual(helper.dependents.map((item) => `${item.node.name}:${item.hops}`).sort(), ['Card:1', 'Page:2', 'run:1']);
   ok(report.findings.some((finding) => finding.changed.id === 'symbol:tools/old.cjs#legacy'));
-  strictEqual(report.coverage.limits.filter((limit) => limit.kind === 'unindexed-language').length, 0);
+  deepStrictEqual(report.coverage.limits, []);
 });
 
 test('reports unavailable when no local Git data exists', async (context) => {

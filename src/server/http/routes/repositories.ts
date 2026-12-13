@@ -23,7 +23,7 @@ function chatTokens(budget: NonNullable<RouteContext['chat']>['budget'] & object
   return { inputToday: used.input, outputToday: used.output, inputRemaining: left.input, outputRemaining: left.output, resetsAt: new Date(Math.floor(Date.now() / 86_400_000 + 1) * 86_400_000).toISOString() };
 }
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, chat, queue }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, chat, queue, metrics, views }: RouteContext) {
   const summarize = (repository: RepositoryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -49,6 +49,8 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
         ...(chat?.budget ? { tokens: chatTokens(chat.budget, chat.limits ?? budgetLimits) } : {}),
       },
       ...(queue ? queue.health() : {}),
+      routes: metrics.report(),
+      cache: { mergeViews: views.stats() },
     };
   });
 

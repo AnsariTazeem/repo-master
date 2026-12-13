@@ -13,7 +13,10 @@ test('exposes a health endpoint', async (context) => {
 
   const response = await app.inject('/api/health');
   strictEqual(response.statusCode, 200);
-  deepStrictEqual(response.json(), { status: 'ok', github: { authenticated: false, remaining: null, resetAt: null }, sie: { creditsToday: 0, inputTokensToday: 0, outputTokensToday: 0, remaining: { inputTokens: 2_000_000, outputTokens: 200_000 } } });
+  const { routes, cache, ...health } = response.json();
+  deepStrictEqual(routes, {});
+  deepStrictEqual(cache, { mergeViews: { hits: 0, misses: 0, hitRate: null } });
+  deepStrictEqual(health, { status: 'ok', github: { authenticated: false, remaining: null, resetAt: null }, sie: { creditsToday: 0, inputTokensToday: 0, outputTokensToday: 0, remaining: { inputTokens: 2_000_000, outputTokens: 200_000 } } });
 });
 
 test('reads only the pinned commit trees and preserves unusual filenames', async (context) => {

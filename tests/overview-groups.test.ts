@@ -53,31 +53,34 @@ test('coverage sentence for a fully indexed change', () => {
 test('coverage sentence when no source file changed', () => {
   const coverage = coverageStatement({ changedFiles: 1, sourceFiles: 0, analyzedFiles: 0, unanalyzed: [] });
   strictEqual(coverage.state, 'full');
-  strictEqual(coverage.sentence, 'No source files changed, so there were no symbols to analyze. The 1 changed file is listed from the Git comparison.');
+  strictEqual(coverage.sentence, 'No indexed source files changed, so there were no symbols to analyze. The 1 changed file is listed from the Git comparison.');
 });
 
-test('coverage sentence for a partly indexed change names what was skipped', () => {
-  const coverage = coverageStatement({
-    changedFiles: 6,
-    sourceFiles: 4,
-    analyzedFiles: 2,
-    unanalyzed: [
-      { language: 'Go', count: 1, cause: 'language' },
-      { language: 'TypeScript', count: 1, cause: 'index' },
-    ],
-  });
-  strictEqual(coverage.state, 'partial');
+test('coverage sentence names the kinds listed at file level without a warning', () => {
+  const coverage = coverageStatement({ changedFiles: 6, sourceFiles: 2, analyzedFiles: 2, unanalyzed: [], fileLevel: { docs: 2, data: 1, style: 1 } });
+  strictEqual(coverage.state, 'full');
   strictEqual(
     coverage.sentence,
-    'Analyzed symbols in 2 of 4 changed source files. Not analyzed: Go symbol coverage is unavailable (1 file); 1 file of TypeScript had no index entry. All 6 files are listed from the Git comparison.',
+    'Analyzed symbols in all 2 changed source files. 4 files changed without symbols (1 stylesheet, 1 data or config file, 2 docs); they are listed at file level. All 6 files are listed from the Git comparison.',
+  );
+});
+
+test('coverage sentence lists other languages and unindexed files at file level', () => {
+  const coverage = coverageStatement({
+    changedFiles: 4,
+    sourceFiles: 3,
+    analyzedFiles: 2,
+    unanalyzed: [{ language: 'TypeScript', count: 1 }],
+    listedLanguages: [{ language: 'Ruby', count: 1 }],
+  });
+  strictEqual(coverage.state, 'file-level');
+  strictEqual(
+    coverage.sentence,
+    'Analyzed symbols in 2 of 3 changed source files. 1 file of TypeScript had no index entry; listed at file level. Listed at file level: Ruby (1 file). All 4 files are listed from the Git comparison.',
   );
 });
 
 test('coverage sentence when nothing was indexed', () => {
-  const language = coverageStatement({ changedFiles: 4, sourceFiles: 2, analyzedFiles: 0, unanalyzed: [{ language: 'Go', count: 2, cause: 'language' }] });
-  strictEqual(language.state, 'missing');
-  strictEqual(language.sentence, 'No symbols were analyzed: Go symbol coverage is unavailable (2 files). All 4 files are listed from the Git comparison.');
-
   const index = coverageStatement({ changedFiles: 2, sourceFiles: 2, analyzedFiles: 0, unanalyzed: [] });
   strictEqual(index.state, 'missing');
   strictEqual(index.sentence, 'No symbols were analyzed: no index is available. All 2 files are listed from the Git comparison.');

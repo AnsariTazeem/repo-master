@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { readSummary, regenerateSummary, type RepositorySummary, type SummaryResult } from '../api.ts';
-import { useLoad } from '../hooks.ts';
+import { regenerateSummary, type RepositorySummary, type SummaryResult } from '../api.ts';
+import { loadView, type MergeView } from '../merge-views.ts';
 import { Skeleton } from './states.tsx';
 
 export const summaryCaption = 'Summary generated from the merged changes';
@@ -63,17 +63,21 @@ function SummaryBody({
   );
 }
 
-/** The written summary above the computed overview. It shows a skeleton while it is written and nothing when it is unavailable. */
+/**
+ * The written summary above the computed overview, as the merge view reports it. A reserved slot holds a skeleton
+ * while it is written, so the overview below does not move when it lands; nothing shows when it is unavailable.
+ */
 export function OverviewSummary({
   repository,
   merge,
+  summary,
   onSelectPath,
 }: {
   repository: RepositorySummary;
   merge: number;
+  summary: MergeView['summary'] | undefined;
   onSelectPath: (path: string) => void;
 }) {
-  const loaded = useLoad((signal) => readSummary(repository, merge, signal), `summary:${repository.id}:${merge}`);
   const [again, setAgain] = useState<{ key: string; state: 'running' | 'done'; result?: SummaryResult }>();
   const key = `${repository.id}:${merge}`;
   const regeneration = again?.key === key ? again : undefined;
@@ -81,16 +85,25 @@ export function OverviewSummary({
   const regenerate = () => {
     setAgain({ key, state: 'running' });
     regenerateSummary(repository, merge, new AbortController().signal)
-      .then((result) => setAgain({ key, state: 'done', result }))
+      .then((result) => {
+        setAgain({ key, state: 'done', result });
+        // The remembered view and the browser's copy still hold the earlier summary.
+        if (result.state === 'ready') void loadView(repository, merge, { fresh: true }).catch(() => undefined);
+      })
       .catch(() => setAgain({ key, state: 'done' }));
   };
 
-  if (!loaded || loaded.state === 'loading') return <Skeleton label="Writing the summary…" rows={4} />;
-  if (loaded.state === 'error') return null;
-  const current = regeneration?.result ?? loaded.value;
+  if (!summary || summary.state === 'pending') {
+    return (
+      <div className="summary-slot">
+        <Skeleton label="Writing the summary…" rows={4} />
+      </div>
+    );
+  }
+  const current: SummaryResult = regeneration?.result ?? summary;
   if (current.state === 'fallback') {
     // A failed regeneration keeps the earlier summary and says why a new one was not written.
-    const kept = loaded.value.state === 'ready' ? loaded.value : undefined;
+    const kept = summary.state === 'ready' ? summary : undefined;
     const notice = current.reason === 'unavailable' ? undefined : current.message;
     return (
       <>

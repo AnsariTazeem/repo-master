@@ -1,7 +1,9 @@
 import type { EdgeKind, GraphEdge, GraphNode, GraphStore, SnapshotKey } from '../../indexing/index.ts';
 
 /** Relations followed from a dependency back to the code that depends on it. */
-export const impactEdgeKinds: EdgeKind[] = ['calls', 'renders', 'references', 'imports'];
+export const impactEdgeKinds: EdgeKind[] = [
+  'calls', 'renders', 'references', 'imports', 'requires', 'asset-urls', 'css-imports', 'css-urls', 'html-scripts', 'html-styles', 'html-assets', 'html-links',
+];
 
 export const impactDefaults = { depth: 2, maxDepth: 5, fanOut: 25, nodes: 100 } as const;
 

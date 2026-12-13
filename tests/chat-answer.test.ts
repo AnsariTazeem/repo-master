@@ -85,12 +85,11 @@ test('citations stay on the pinned revision after later commits move the lines',
   ok(cited.revision !== later);
 });
 
-test('an unindexed language is reported as unverified instead of claimed', async (context) => {
+test('a language that is not indexed is listed at file level instead of claimed', async (context) => {
   const { ask } = await setup(context);
   const answer = await ask('Which callers use run in Main.kt?');
-  ok(answer.unverified.some((note) => note.startsWith('The Kotlin caller inventory is unverified')), answer.unverified.join('|'));
+  ok(answer.unverified.some((note) => note.startsWith('Kotlin file is listed at file level')), answer.unverified.join('|'));
   ok(answer.citations.some((citation) => citation.path === 'cmd/Main.kt'));
-  ok(answer.sentences.some((sentence) => sentence.text.includes('symbol-level analysis is unavailable')));
 });
 
 test('a selected file limits the evidence and says so', async (context) => {

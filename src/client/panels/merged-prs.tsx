@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { prefetchView, prefetchDelayMs } from '../merge-views.ts';
 import { listMergePage, readInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { isPending, plural } from '../format.ts';
 import { indexNote } from '../indexing.ts';
@@ -68,6 +69,15 @@ export function MergedPrs({
   const [scrollTop, setScrollTop] = useState(0);
   const filterId = useId();
   const list = useRef<HTMLDivElement>(null);
+  // Resting on a card for a moment asks for its view, so the server starts the summary before the card is opened.
+  const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const stopHover = () => clearTimeout(hover.current);
+  useEffect(() => stopHover, []);
+  const startHover = (number: number) => {
+    stopHover();
+    if (repository) hover.current = setTimeout(() => prefetchView(repository, number), prefetchDelayMs);
+  };
+
   const [focusRow, setFocusRow] = useState<{ index: number }>();
   const [counts, setCounts] = useState<ReadonlyMap<number, number>>(new Map());
   const key = `${repository?.id}:${term}:${attempt}`;
@@ -255,6 +265,10 @@ export function MergedPrs({
                     aria-pressed={merge.number === selected}
                     disabled={unready(merge)}
                     onClick={() => onSelect(merge.number)}
+                    onPointerEnter={() => startHover(merge.number)}
+                    onFocus={() => startHover(merge.number)}
+                    onPointerLeave={stopHover}
+                    onBlur={stopHover}
                     onKeyDown={(event) => onKeyDown(event, index)}
                   >
                     <span className="merge-title">

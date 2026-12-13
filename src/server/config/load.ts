@@ -105,6 +105,8 @@ export interface Config {
     dailyOutputTokens: number;
   };
   /** Job queue: imports run at once, per-visitor running limits, and time limits per repository import and per merge. */
+  /** Summaries written ahead of any visitor, per repository per UTC day. */
+  summaries: { perRepositoryDaily: number };
   queue: { concurrency: number; importsPerVisitor: number; indexJobsPerVisitor: number; repositoryMs: number; mergeMs: number };
   /** Reading one revision's tree: most files, longest listing time, and most nodes in the package map. */
   tree: { maxFiles: number; timeMs: number; mapNodes: number };
@@ -158,6 +160,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       dailyInputTokens: positiveInteger(env.SIE_DAILY_INPUT_TOKENS, defaultDailyInputTokens),
       dailyOutputTokens: positiveInteger(env.SIE_DAILY_OUTPUT_TOKENS, defaultDailyOutputTokens),
     },
+    summaries: { perRepositoryDaily: positiveInteger(env.REPO_MASTER_SUMMARY_REPOSITORY_DAILY, 10) },
     queue: {
       concurrency: Math.min(positiveInteger(env.REPO_MASTER_IMPORT_CONCURRENCY, defaultQueue.concurrency), maxWorkerCount),
       importsPerVisitor: positiveInteger(env.REPO_MASTER_VISITOR_IMPORTS, defaultQueue.importsPerVisitor),

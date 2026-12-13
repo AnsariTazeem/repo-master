@@ -45,7 +45,7 @@ test('Rocket.Chat #40991 impact reaches RoomRoute and both openers within two ho
   strictEqual(dependents.get('RoomOpenerEmbedded')!.hops, 1);
   strictEqual(dependents.get('RoomRoute')!.hops, 2);
   deepStrictEqual(dependents.get('RoomOpenerEmbedded')!.steps.length, 1);
-  ok(report.coverage.limits.some((limit) => limit.kind === 'unindexed-language' && limit.language === 'Markdown'));
+  ok(report.effects.some((section) => section.group === 'docs'), 'documentation changes are listed by kind');
 });
 
 test('GitHub CLI #15238 impact has symbol findings for its changed Go functions with an evidenced dependent', async (context) => {
@@ -62,7 +62,6 @@ test('GitHub CLI #15238 impact has symbol findings for its changed Go functions 
   const ids = symbols.map((finding) => finding.changed.id);
   ok(ids.includes('symbol:pkg/cmd/pr/review/review.go#reviewRun'), ids.join(', '));
   ok(ids.includes('symbol:pkg/cmd/pr/pr.go#NewCmdPR'), ids.join(', '));
-  ok(!report.coverage.limits.some((limit) => limit.language === 'Go'));
 
   const review = symbols.find((finding) => finding.changed.id === 'symbol:pkg/cmd/pr/review/review.go#NewCmdReview')!;
   const caller = review.dependents.find((dependent) => dependent.node.id === 'symbol:pkg/cmd/pr/pr.go#NewCmdPR')!;

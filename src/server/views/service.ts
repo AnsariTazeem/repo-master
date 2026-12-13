@@ -1,0 +1,179 @@
+// One view of a merged pull request: status, changed files, overview, impact and the written summary. The parts
+// that depend only on the pinned revisions are computed once, shared between concurrent requests and cached.
+import { buildImpactReport, buildOverviewReport } from '../analysis/index.ts';
+import type { ImpactResult, OverviewResult } from '../analysis/index.ts';
+import type { GraphStore } from '../indexing/index.ts';
+import { type IndexStatusBody, type MergeInventory, indexStatusBody, readMergeInventory } from '../merges/index.ts';
+import { type CatalogSource, type MergeRecord, type RepositoryRecord, repositoryId, useRepository } from '../repositories/index.ts';
+import type { SummaryOutcome, SummaryService } from '../summary/index.ts';
+import type { ViewCache, ViewKey } from './cache.ts';
+import { summaryInput } from './prepare-summary.ts';
+
+/** The written summary as the view reports it: ready, still being written, or the reason it stands aside. */
+export type ViewSummary = SummaryOutcome | { state: 'pending' };
+
+export interface ViewParts {
+  status: IndexStatusBody;
+  files: MergeInventory;
+  overview: OverviewResult | object;
+  impact: ImpactResult | object;
+}
+
+export interface MergeView extends ViewParts {
+  state: 'available';
+  repository: string;
+  merge: number;
+  summary: ViewSummary;
+}
+
+export interface MergeViewResult {
+  view: MergeView;
+  /** True when every part is fixed by the pinned revisions, so the response may be cached for good. */
+  pinned: boolean;
+  source: 'cache' | 'shared' | 'computed';
+  computeMs: number;
+}
+
+export interface ViewServiceOptions {
+  gitRoot?: string;
+  graph?: GraphStore;
+  patchLimit?: number;
+  cache: ViewCache;
+  summaries?: SummaryService;
+  /** Answer for a merge whose background indexing has not finished; such parts are never cached. */
+  awaitingIndex: (repository: RepositoryRecord, merge: MergeRecord) => object | undefined;
+  /** Replaces the reads behind a view; tests use it to count them. */
+  compute?: (repository: RepositoryRecord, merge: MergeRecord) => Promise<Pick<ViewParts, 'files' | 'overview' | 'impact'>>;
+  /** How long a failed summary is reported before the model is asked again. */
+  failureHoldMs?: number;
+  now?: () => number;
+}
+
+const unavailableOutcome: SummaryOutcome = { state: 'fallback', reason: 'unavailable', message: 'The summary is unavailable; showing the computed overview' };
+const unavailable: ViewSummary = unavailableOutcome;
+
+export function createViewService(options: ViewServiceOptions) {
+  const { gitRoot, graph, patchLimit, cache, summaries, awaitingIndex, failureHoldMs = 30_000, now = Date.now } = options;
+  const computing = new Map<string, Promise<{ parts: ViewParts; pinned: boolean; source: 'cache' | 'computed'; ms: number }>>();
+  const writing = new Map<string, Promise<SummaryOutcome>>();
+  const failed = new Map<string, { outcome: SummaryOutcome; until: number }>();
+  const stats = { hits: 0, misses: 0 };
+
+  const read =
+    options.compute ??
+    (async (repository: RepositoryRecord, merge: MergeRecord) => {
+      const [files, overview, impact] = await Promise.all([
+        readMergeInventory(gitRoot, repository, merge),
+        buildOverviewReport(repository, merge, { gitRoot, graph }),
+        buildImpactReport(repository, merge, { gitRoot, graph }),
+      ]);
+      return { files, overview, impact };
+    });
+
+  async function compute(repository: RepositoryRecord, merge: MergeRecord, key: ViewKey) {
+    const began = performance.now();
+    const waiting = awaitingIndex(repository, merge);
+    if (waiting) {
+      const files = await readMergeInventory(gitRoot, repository, merge);
+      const parts: ViewParts = { status: indexStatusBody(repository, merge), files, overview: waiting, impact: waiting };
+      return { parts, pinned: false, source: 'computed' as const, ms: performance.now() - began };
+    }
+    const stored = cache.get(key);
+    if (stored) {
+      try {
+        return { parts: JSON.parse(stored) as ViewParts, pinned: true, source: 'cache' as const, ms: performance.now() - began };
+      } catch {
+        // An unreadable row is recomputed and replaced.
+      }
+    }
+    const parts: ViewParts = { status: indexStatusBody(repository, merge), ...(await read(repository, merge)) };
+    const whole = [parts.files, parts.overview, parts.impact].every((part) => (part as { state?: string }).state === 'available');
+    if (whole) cache.put(key, JSON.stringify(parts));
+    return { parts, pinned: whole, source: 'computed' as const, ms: performance.now() - began };
+  }
+
+  const request = (repository: RepositoryRecord, merge: MergeRecord) => ({
+    repository: repositoryId(repository),
+    merge: merge.number,
+    before: merge.before,
+    landed: merge.landed,
+  });
+
+  /** Writes the summary, or joins the write already running for the same revision. */
+  function write(repository: RepositoryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<SummaryOutcome> {
+    const key = summaries!.cacheKey(request(repository, merge));
+    const running = writing.get(key);
+    if (running) return running;
+    const work = summaries!
+      .summarize({ ...request(repository, merge), prepare: summaryInput(repository, merge, { gitRoot, graph, patchLimit }), takeVisitorCap })
+      .catch((): SummaryOutcome => unavailableOutcome)
+      .then((outcome) => {
+        if (outcome.state === 'fallback' && outcome.reason !== 'visitor-cap') failed.set(key, { outcome, until: now() + failureHoldMs });
+        return outcome;
+      })
+      .finally(() => writing.delete(key));
+    writing.set(key, work);
+    return work;
+  }
+
+  async function summaryOf(repository: RepositoryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<ViewSummary> {
+    if (!summaries) return unavailable;
+    const stored = summaries.peek(request(repository, merge));
+    if (stored) return stored;
+    const key = summaries.cacheKey(request(repository, merge));
+    const hold = failed.get(key);
+    if (hold && hold.until > now() && !writing.has(key)) return hold.outcome;
+    const work = write(repository, merge, takeVisitorCap);
+    // A refusal such as an exhausted budget settles at once; a model call is still pending after one turn of the loop.
+    return (await Promise.race([work, new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)))])) ?? { state: 'pending' };
+  }
+
+  return {
+    async view(
+      repository: RepositoryRecord,
+      merge: MergeRecord,
+      { takeVisitorCap = () => undefined as number | undefined } = {},
+    ): Promise<MergeViewResult> {
+      const key: ViewKey = { repository: repositoryId(repository), merge: merge.number, before: merge.before, landed: merge.landed };
+      const id = `${key.repository}#${key.merge}#${key.before}#${key.landed}`;
+      let work = computing.get(id);
+      const shared = Boolean(work);
+      if (!work) {
+        work = compute(repository, merge, key).finally(() => computing.delete(id));
+        computing.set(id, work);
+      }
+      const done = await work;
+      if (done.source === 'cache' || shared) stats.hits += 1;
+      else stats.misses += 1;
+      const indexing = (done.parts.overview as { state?: string }).state === 'indexing';
+      const summary: ViewSummary = indexing ? { state: 'pending' } : await summaryOf(repository, merge, takeVisitorCap);
+      return {
+        view: { state: 'available', repository: key.repository, merge: merge.number, ...done.parts, summary },
+        pinned: done.pinned && summary.state === 'ready',
+        source: shared ? 'shared' : done.source,
+        computeMs: done.ms,
+      };
+    },
+
+    /** Writes the summary for the background queue, sharing a write already running for a visitor. */
+    generate: (repository: RepositoryRecord, merge: MergeRecord) => write(repository, merge, () => undefined),
+
+    stats: () => ({ ...stats, hitRate: stats.hits + stats.misses ? stats.hits / (stats.hits + stats.misses) : null }),
+  };
+}
+
+export type ViewService = ReturnType<typeof createViewService>;
+
+/** The background queue's way to write one merge's summary: finds the stored merge and shares writes already running. */
+export const summaryJobWriter =
+  (source: CatalogSource, views: Pick<ViewService, 'generate' | 'view'>) =>
+  async ({ owner, name, number }: { owner: string; name: string; number: number }): Promise<'written' | 'unavailable' | 'budget'> => {
+    const repository = useRepository(source, owner, name);
+    const merge = repository?.merges.find((candidate) => candidate.number === number);
+    if (!repository || !merge) return 'unavailable';
+    // Computing the view first leaves the changed files and impact cached for the first visitor.
+    await views.view(repository, merge).catch(() => undefined);
+    const outcome = await views.generate(repository, merge);
+    if (outcome.state === 'ready') return 'written';
+    return outcome.reason === 'daily-budget' ? 'budget' : 'unavailable';
+  };

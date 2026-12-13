@@ -84,6 +84,19 @@ export function createSummaryService(options: SummaryServiceOptions) {
     cacheKey: (request: Pick<SummaryRequest, 'repository' | 'merge' | 'before' | 'landed'>, model = settings().model) =>
       createHash('sha256').update([promptVersion, request.repository, request.merge, request.before, request.landed, model].join('\0')).digest('hex'),
 
+    /** The stored summary of a revision, if one was written; never calls the model. */
+    peek(request: Pick<SummaryRequest, 'repository' | 'merge' | 'before' | 'landed'>): Extract<SummaryOutcome, { state: 'ready' }> | undefined {
+      const stored = options.store.get(this.cacheKey(request));
+      return stored ? { state: 'ready', summary: stored.summary, model: stored.model, generatedAt: stored.generatedAt, cached: true } : undefined;
+    },
+
+    /** True when today's generation tokens are used up. */
+    exhausted(): boolean {
+      const { budget } = settings();
+      const used = options.usage.usageToday();
+      return used.inputTokens >= budget.inputTokens || used.outputTokens >= budget.outputTokens;
+    },
+
     async summarize(request: SummaryRequest): Promise<SummaryOutcome> {
       const { model, budget } = settings();
       const key = this.cacheKey(request, model);
