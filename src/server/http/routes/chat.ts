@@ -91,7 +91,7 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
         },
         controller.signal,
       );
-      const log = chatLogs.record(outcome.answer, Math.round(performance.now() - started));
+      const log = chatLogs.record(outcome.answer, Math.round(performance.now() - started), request.visitorId);
       if (!failed) write({ type: 'done', id: log.id, log: `/api/chat/${log.id}/log`, mode: outcome.mode, unverified: outcome.answer.unverified, ranker: outcome.answer.ranker });
       reply.raw.end();
       return reply;

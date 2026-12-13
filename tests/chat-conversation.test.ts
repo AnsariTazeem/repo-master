@@ -7,6 +7,7 @@ import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { fitPrompt, trimHistory } from '../src/server/chat/conversation.ts';
 import { createThinkFilter } from '../src/server/sie/index.ts';
+import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { startFakeModel, type FakeModel } from './support/fake-model.ts';
 
@@ -30,7 +31,7 @@ afterEach(async () => {
   await model.close();
 });
 
-function setup(context: TestContext, limits = { dailyInputTokens: 2_000_000, dailyOutputTokens: 200_000 }) {
+function setup(context: TestContext, limits = { dailyInputTokens: 2_000_000, dailyOutputTokens: 200_000 }, withVisitors = false) {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-chat-conversation-'));
   context.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, 'acme', 'app.git');
@@ -49,13 +50,14 @@ function setup(context: TestContext, limits = { dailyInputTokens: 2_000_000, dai
   };
   const before = commit(files);
   const landed = commit({ 'lib/util.ts': util.replace('return 1;', 'return 11;') });
-  const store = openStore(':memory:', []);
-  context.after(() => store.close());
   const catalog = [{ owner: 'acme', name: 'app', defaultBranch: 'main', merges: [{ number: 7, title: 'Speed up rooms', url: 'https://github.com/acme/app/pull/7', before, landed }] }];
+  const store = openStore(':memory:', withVisitors ? catalog : []);
+  context.after(() => store.close());
   const app = createApp({
     gitRoot: root,
     catalog,
     graph: store.graph,
+    visitors: withVisitors ? store : undefined,
     sieUsage: store.sieUsage,
     chat: { usage: store.sieUsage, budget: store.sieBudget, cache: store.sieCache, limits, call: { baseUrl: model.url, sleep: async () => {} } },
   });
@@ -341,4 +343,29 @@ test('reads any file of the revision when a path is focused', async (context) =>
   const result = model.chats[1].body.messages.find((message: { role: string }) => message.role === 'tool').content as string;
   ok(result.includes('export function loadRoom'));
   ok(!result.includes('limited to'));
+});
+
+test('a streamed answer log is readable by the visitor who asked and nobody else', async (context) => {
+  const { app, store } = setup(context, undefined, true);
+  const addVisitor = () => {
+    const id = newVisitorId();
+    store.add(id, 'acme', 'app');
+    return `${visitorCookieName}=${id}`;
+  };
+  const owner = addVisitor();
+  const other = addVisitor();
+  const reply = await app.inject({
+    method: 'POST',
+    url: '/api/chat',
+    headers: { accept: 'text/event-stream', cookie: owner },
+    payload: { repository: 'acme/app', merge: 7, question: 'hi' },
+  });
+  const done = reply.body
+    .split('\n\n')
+    .filter((chunk) => chunk.startsWith('data: '))
+    .map((chunk) => JSON.parse(chunk.slice(6)) as { type: string; log?: string })
+    .find((event) => event.type === 'done')!;
+  ok(done.log);
+  strictEqual((await app.inject({ url: done.log, headers: { cookie: owner } })).statusCode, 200);
+  strictEqual((await app.inject({ url: done.log, headers: { cookie: other } })).statusCode, 404);
 });
