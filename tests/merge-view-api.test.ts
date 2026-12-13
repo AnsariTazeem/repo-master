@@ -98,6 +98,26 @@ test('a revision-pinned view carries a strong ETag, an immutable cache header an
   strictEqual((await get({ 'if-none-match': '"other"' })).statusCode, 200);
 });
 
+test('the view right after a summary is written is byte-identical to later views', async (context) => {
+  const { get } = setup(context);
+  const first = await settled(get);
+  strictEqual(first.json().summary.cached, undefined);
+  const later = await get();
+  strictEqual(later.body, first.body);
+  strictEqual(later.headers.etag, first.headers.etag);
+  strictEqual((await get({ 'if-none-match': String(first.headers.etag) })).statusCode, 304);
+});
+
+test('repeated runs of the pinned view never differ', async (context) => {
+  for (let run = 0; run < 20; run += 1) {
+    const { get } = setup(context);
+    const first = await settled(get);
+    const later = await get();
+    strictEqual(later.body, first.body, `run ${run}`);
+    strictEqual((await get({ 'if-none-match': String(first.headers.etag) })).statusCode, 304, `run ${run}`);
+  }
+});
+
 test('compresses a body above 1 KB for clients that accept gzip and leaves small bodies alone', async (context) => {
   const { get } = setup(context, { padding: 200 });
   const plain = await settled(get);
