@@ -23,6 +23,7 @@ try {
       commit,
       changedPaths: changedPaths.length ? changedPaths : undefined,
       budgets: config.index,
+      prepareSources: true,
     });
     process.stdout.write(`${JSON.stringify({ created, ...snapshot }, null, 2)}\n`);
   } finally {

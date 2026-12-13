@@ -118,7 +118,8 @@ export async function buildRevisionSnapshot(
   const requested = options.changedPaths ?? (await readChangedPaths(repositoryPath, commit));
   const existing = graph.findSnapshot({ repository, commit });
   const known = existing ? (graph.readScope({ repository, commit }) ?? []) : [];
-  if (existing && requested.every((path) => known.includes(path))) return { existing };
+  const refresh = options.prepareSources && (existing?.coverage.search?.notDownloaded ?? 0) > 0;
+  if (existing && !refresh && requested.every((path) => known.includes(path))) return { existing };
   // A snapshot built for another merge that shares this revision is rebuilt to cover both.
   const changedPaths = [...new Set([...known, ...requested])].sort();
 
@@ -314,7 +315,8 @@ export async function buildRevisionSnapshot(
   };
   return {
     input: {
-      repository, commit, indexerVersion, facts, coverage, scope: changedPaths, durationMs: performance.now() - started,
+      repository, commit, indexerVersion, facts, coverage, scope: changedPaths,
+      refreshSnapshotId: refresh ? existing?.id : undefined, durationMs: performance.now() - started,
     },
   };
 }

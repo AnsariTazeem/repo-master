@@ -58,7 +58,13 @@ test('preparing a merge fetches its changed files, and indexing fetches the sour
   const store = openStore(':memory:', []);
   context.after(() => store.close());
   const graph = store.graph;
-  const { snapshot } = await indexRevision({ graph, repositoryPath: path, repository: 'acme/widgets', commit: landed, changedPaths: ['src/app/util.ts'], blobs: report });
+  const options = { graph, repositoryPath: path, repository: 'acme/widgets', commit: landed, changedPaths: ['src/app/util.ts'], blobs: report };
+  const partial = await indexRevision(options);
+  ok((partial.snapshot.coverage.search?.notDownloaded ?? 0) > 0);
+  ok(new Set(missingBlobs(path, before, landed)).has(blobOf(path, landed, 'src/app/card.ts')));
+
+  const { snapshot, created } = await indexRevision({ ...options, prepareSources: true });
+  strictEqual(created, true, 'background indexing refreshed the incomplete snapshot');
   const missing = new Set(missingBlobs(path, before, landed));
   for (let index = 0; index < 6; index += 1) ok(missing.has(blobOf(path, landed, `assets/image-${index}.txt`)));
   ok(!missing.has(blobOf(path, landed, 'src/app/card.ts')));

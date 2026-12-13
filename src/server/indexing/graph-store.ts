@@ -83,6 +83,8 @@ export interface SnapshotRecord {
 }
 
 export interface PublishInput extends SnapshotKey {
+  /** Refreshes a partial snapshot if this is still the stored version and fewer source files are missing. */
+  refreshSnapshotId?: number;
   /** Changed paths the snapshot was built for, so a later merge that shares the revision can tell whether it covers them. */
   scope?: string[];
   facts: GraphFacts;
@@ -266,7 +268,9 @@ export function createGraphStore(db: DatabaseSync): GraphStore {
         const existing = findSnapshot(key);
         if (existing) {
           const previous = new Set(this.readScope(key) ?? []);
-          if (!input.scope || input.scope.every((path) => previous.has(path))) {
+          const refresh = existing.id === input.refreshSnapshotId &&
+            (input.coverage.search?.notDownloaded ?? 0) < (existing.coverage.search?.notDownloaded ?? 0);
+          if (!input.scope || (!refresh && input.scope.every((path) => previous.has(path)))) {
             if (own) db.exec('COMMIT');
             return { snapshot: existing, created: false };
           }
