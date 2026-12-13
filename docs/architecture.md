@@ -49,10 +49,9 @@ daily budget is unavailable the view carries a `fallback` summary with the reaso
   cached bytes count toward the Git data limit that triggers least-recently-used repository eviction.
 - **Deduplication**: concurrent requests for the same merge share one computation, and concurrent summary writes for the
   same revision share one model call.
-- **HTTP**: a view whose parts are all pinned (summary written) carries a strong `ETag` and
-  `cache-control: private, max-age=31536000, immutable`; a matching `If-None-Match` gets `304`. A view with a pending or
-  unavailable summary carries `cache-control: private, no-cache`. Bodies above 1 KB are gzip-compressed for clients that
-  accept it, with a separate tag per representation and `Vary: Accept-Encoding`.
+- **HTTP**: a merge view carries a strong `ETag` and `Cache-Control: private, no-cache`. The server checks repository access
+  before returning `304` for a matching `If-None-Match`. Direct responses above 1 KB support gzip, with a separate tag
+  per representation. The response varies by accepted encoding and visitor cookie.
 - **Client**: finished views are kept per repository and merge for the session, so reopening a merge makes no request.
   A view with a pending summary is requested again with a growing delay.
 

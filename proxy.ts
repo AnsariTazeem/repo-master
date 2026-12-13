@@ -1,7 +1,7 @@
 import { next } from '@vercel/functions';
 
 const hopByHop = ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'host'];
-const responseStrip = ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'content-encoding', 'content-length'];
+const responseStrip = ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'content-length'];
 const TIMEOUT_MS = 120_000;
 
 function backendOrigin(): string | undefined {
@@ -24,6 +24,8 @@ function json(status: number, error: string): Response {
   });
 }
 
+const mergeViewPath = /^\/api\/repositories\/[^/]+\/[^/]+\/merges\/\d+\/view$/;
+
 export default async function proxy(request: Request): Promise<Response | undefined> {
   const url = new URL(request.url);
   if (!url.pathname.startsWith('/api/')) return next();
@@ -37,6 +39,7 @@ export default async function proxy(request: Request): Promise<Response | undefi
   const headers = new Headers(request.headers);
   for (const name of hopByHop) headers.delete(name);
   headers.set('x-origin-secret', secret);
+  // Fetch may decode compressed upstream bodies while preserving their original headers.
   headers.set('accept-encoding', 'identity');
   const realIp = request.headers.get('x-real-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
   if (realIp) headers.set('x-real-ip', realIp);
@@ -52,9 +55,27 @@ export default async function proxy(request: Request): Promise<Response | undefi
       signal: AbortSignal.timeout(TIMEOUT_MS),
       ...(hasBody ? { duplex: 'half' } : {}),
     } as RequestInit);
+
     const responseHeaders = new Headers(upstream.headers);
     for (const name of responseStrip) responseHeaders.delete(name);
-    responseHeaders.set('cache-control', 'private, no-store');
+    const encoded = responseHeaders.has('content-encoding');
+    responseHeaders.delete('content-encoding');
+    if (encoded) responseHeaders.delete('etag');
+
+    // The URL stays the same when a summary is regenerated or repository access changes.
+    // Revalidate against the current visitor and the current representation on every reuse.
+    const directives = new Set(responseHeaders.get('cache-control')?.split(',').map((part) => part.trim().toLowerCase()));
+    const revalidate =
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      mergeViewPath.test(url.pathname) && !encoded && !responseHeaders.has('set-cookie') &&
+      directives.has('private') && !directives.has('public') && !directives.has('no-store') &&
+      (upstream.status === 200 || upstream.status === 304) && responseHeaders.has('etag');
+    responseHeaders.set('cache-control', revalidate ? 'private, no-cache' : 'private, no-store');
+    if (revalidate) {
+      const vary = responseHeaders.get('vary')?.split(',').map((value) => value.trim().toLowerCase()) ?? [];
+      if (!vary.includes('cookie') && !vary.includes('*')) responseHeaders.append('vary', 'cookie');
+    }
+
     return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: responseHeaders });
   } catch (error) {
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {

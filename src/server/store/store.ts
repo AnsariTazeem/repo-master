@@ -278,6 +278,20 @@ export interface SummaryJob {
   token: string;
 }
 
+/** A claimed job that precomputes and caches the merge view. Every later write must present its attempt token. */
+export interface ViewJob {
+  id: number;
+  repositoryId: number;
+  owner: string;
+  name: string;
+  number: number;
+  before: string;
+  landed: string;
+  attempt: number;
+  maxAttempts: number;
+  token: string;
+}
+
 type JobLease = Pick<ImportJob, 'id' | 'token'>;
 
 export const defaultIndexAttempts = 3;
@@ -289,6 +303,9 @@ const defaultSummaryAttempts = 2;
 /** Newest merges of a repository that get a summary before anyone opens them. */
 export const summaryMergeCount = 5;
 const indexStalled = 'Indexing stopped responding too many times.';
+/** Most precomputed view jobs queued per repository at a time. */
+export const viewJobsPerRepository = 30;
+const defaultViewAttempts = 2;
 
 export interface JobState {
   status: 'queued' | 'running' | 'done' | 'failed';
@@ -351,6 +368,17 @@ export interface Store extends CatalogSource, VisitorCollections {
    * repositories that already started `perRepositoryDaily` summaries on the UTC day of `now`.
    */
   claimSummaryJob(now: number, leaseMs: number, perRepositoryDaily: number): SummaryJob | undefined;
+  /**
+   * Queues view precompute jobs for indexed merges of repositories a visitor opened in the last 24 hours, newest
+   * first, at most `viewJobsPerRepository` per repository. Skips merges already cached or with a view job pending.
+   * Called after an index job finishes. Returns how many jobs were added.
+   */
+  enqueueViewJobs(repositoryId: number, now: number): number;
+  /**
+   * Leases the next view job: newest merge first, only when no import or index job is due, one at a time.
+   * View jobs run before summary jobs.
+   */
+  claimViewJob(now: number, leaseMs: number): ViewJob | undefined;
   /** Queue length, running count and oldest waiting age for index and embedding jobs. */
   queueCounts(now: number): { index: QueueCounts; embed: QueueCounts };
   /** Input tokens sent for embedding on the UTC day of `now`, across all visitors. */
@@ -552,6 +580,41 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
        VALUES (?, '', 0, 'queued', ?, 0, 'summary', ?)`,
     ).run(repositoryId, defaultSummaryAttempts, number);
+  };
+  /** Enqueues view precompute jobs for indexed merges of one repository that a visitor has open. Called without a transaction. */
+  const insertViewJobs = (repositoryId: number, now: number): number => {
+    const since = now - 24 * 60 * 60 * 1000;
+    const active = db.prepare(
+      `SELECT 1 FROM collection_entries e JOIN repositories r ON r.id = e.repository_id
+       WHERE r.id = ? AND MAX(e.added_at, COALESCE(r.last_used_at, 0)) >= ? LIMIT 1`,
+    ).get(repositoryId, since);
+    if (!active) return 0;
+    const candidates = db.prepare(
+      `SELECT m.number FROM merges m
+       WHERE m.repository_id = ? AND m.status IN ('ready', 'partial')
+         AND EXISTS (
+           SELECT 1 FROM import_jobs i WHERE i.repository_id = m.repository_id AND i.kind = 'index'
+             AND i.merge_number = m.number AND i.status = 'done'
+         )
+       ORDER BY m.merged_at DESC, m.number DESC LIMIT ?`,
+    ).all(repositoryId, viewJobsPerRepository);
+    const latest = candidates.map((row) => Number(row.number));
+    const keep = latest.length ? `AND merge_number NOT IN (${latest.map(() => '?').join(', ')})` : '';
+    db.prepare(`DELETE FROM import_jobs WHERE repository_id = ? AND kind = 'view' AND status = 'queued' ${keep}`)
+      .run(repositoryId, ...latest);
+
+    const insert = db.prepare(
+      `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
+       SELECT ?, '', 0, 'queued', ?, 0, 'view', ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM import_jobs WHERE repository_id = ? AND kind = 'view' AND merge_number = ?
+       )`,
+    );
+    let added = 0;
+    for (const number of latest) {
+      added += Number(insert.run(repositoryId, defaultViewAttempts, number, repositoryId, number).changes);
+    }
+    return added;
   };
   const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
@@ -840,7 +903,10 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
            attempt_token = NULL, lease_expires_at = NULL WHERE id = ?`,
         ).run(outcome, job.id);
         const row = db.prepare('SELECT repository_id, merge_number FROM import_jobs WHERE id = ?').get(job.id);
-        if (row) enqueueSummary(Number(row.repository_id), Number(row.merge_number));
+        if (row) {
+          enqueueSummary(Number(row.repository_id), Number(row.merge_number));
+          insertViewJobs(Number(row.repository_id), Date.now());
+        }
         return true;
       }),
 
@@ -952,7 +1018,11 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
             `SELECT 1 FROM import_jobs WHERE kind = 'import' AND ((status = 'queued' AND run_after <= ?) OR (status = 'running' AND lease_expires_at <= ?)) LIMIT 1`,
           )
           .get(now, now);
-        if (importDue || indexDue(now)) return undefined;
+        const viewDue = db.prepare(
+          `SELECT 1 FROM import_jobs WHERE kind = 'view' AND
+           ((status = 'queued' AND run_after <= ?) OR (status = 'running' AND (lease_expires_at > ? OR attempts < max_attempts))) LIMIT 1`,
+        ).get(now, now);
+        if (importDue || indexDue(now) || viewDue) return undefined;
         const dayStart = Date.parse(`${utcDay(now)}T00:00:00Z`);
         const started = db.prepare("SELECT COUNT(*) AS total FROM import_jobs WHERE repository_id = ? AND kind = 'summary' AND claimed_at >= ?");
         const underCap = (repositoryId: number) => perRepositoryDaily <= 0 || Number(started.get(repositoryId, dayStart)?.total) < perRepositoryDaily;
@@ -990,6 +1060,68 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           owner: String(row.owner),
           name: String(row.name),
           number: Number(row.merge_number),
+          attempt: Number(row.attempts) + 1,
+          maxAttempts: Number(row.max_attempts),
+          token,
+        };
+      }),
+
+    enqueueViewJobs: (repositoryId, now) =>
+      transaction(() => insertViewJobs(repositoryId, now)),
+
+    claimViewJob: (now, leaseMs) =>
+      transaction(() => {
+        db.prepare(
+          `UPDATE import_jobs SET status = 'failed', failure_reason = 'View precompute stopped responding too many times.', attempt_token = NULL, lease_expires_at = NULL
+           WHERE kind = 'view' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts`,
+        ).run(now);
+        const importDue = db
+          .prepare(
+            `SELECT 1 FROM import_jobs WHERE kind = 'import' AND ((status = 'queued' AND run_after <= ?) OR (status = 'running' AND lease_expires_at <= ?)) LIMIT 1`,
+          )
+          .get(now, now);
+        if (importDue || indexDue(now)) return undefined;
+        // Only one view job at a time.
+        const running = db.prepare("SELECT 1 FROM import_jobs WHERE kind = 'view' AND status = 'running' AND lease_expires_at > ? LIMIT 1").get(now);
+        if (running) return undefined;
+        const expired = db.prepare("SELECT id FROM import_jobs WHERE kind = 'view' AND status = 'running' AND lease_expires_at <= ? ORDER BY id LIMIT 1").get(now);
+        let next = expired ? Number(expired.id) : undefined;
+        if (next === undefined) {
+          const waiting = db
+            .prepare(
+              `SELECT j.id FROM import_jobs j
+               JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number
+               WHERE j.kind = 'view' AND j.status = 'queued' AND j.run_after <= ?
+               ORDER BY m.merged_at DESC, m.number DESC, j.id`,
+            )
+            .all(now);
+          next = waiting[0]?.id as number | undefined;
+          if (next === undefined) return undefined;
+        }
+        const row = db
+          .prepare(
+            `SELECT j.*, r.owner, r.name, m.before, m.landed FROM import_jobs j
+             JOIN repositories r ON r.id = j.repository_id
+             JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number
+             WHERE j.id = ?`,
+          )
+          .get(next);
+        if (!row) {
+          db.prepare("UPDATE import_jobs SET status = 'failed', failure_reason = 'The merge is no longer stored.' WHERE id = ?").run(next);
+          return undefined;
+        }
+        const token = randomUUID();
+        db.prepare(
+          "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, claimed_at = ? WHERE id = ?",
+        ).run(token, now + leaseMs, now, row.id as number);
+        return {
+          id: Number(row.id),
+          repositoryId: Number(row.repository_id),
+          owner: String(row.owner),
+          name: String(row.name),
+          number: Number(row.merge_number),
+          before: String(row.before),
+          landed: String(row.landed),
           attempt: Number(row.attempts) + 1,
           maxAttempts: Number(row.max_attempts),
           token,

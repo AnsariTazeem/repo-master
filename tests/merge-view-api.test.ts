@@ -6,6 +6,7 @@ import { createApp } from '../src/server/app.ts';
 import { createViewService, summaryJobWriter } from '../src/server/views/index.ts';
 import { createSummaryService } from '../src/server/summary/index.ts';
 import { openStore } from '../src/server/store/index.ts';
+import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
 import { createMergeRepo } from './support/merge-repo.ts';
 import { startFakeSie, type FakeSie } from './support/fake-sie.ts';
 
@@ -23,17 +24,17 @@ afterEach(async () => {
 
 const base = '/api/repositories/acme/app/merges/7';
 
-function setup(context: TestContext, options: { budget?: { inputTokens: number; outputTokens: number }; withSummaries?: boolean; padding?: number } = {}) {
+function setup(context: TestContext, options: { budget?: { inputTokens: number; outputTokens: number }; withSummaries?: boolean; padding?: number; collections?: boolean } = {}) {
   const lines = (count: number) => Array.from({ length: count }, (_, index) => `export const value${index} = ${index};`).join('\n') + '\n';
   const repo = createMergeRepo(
     context,
     { 'src/a.ts': 'export function a() {\n  return 1;\n}\n', 'README.md': '# App\n' },
     { 'src/a.ts': 'export function a() {\n  return 2;\n}\n', 'README.md': '# App\n\nMore.\n', ...(options.padding ? { 'src/big.ts': lines(options.padding) } : {}) },
   );
-  const store = openStore(':memory:', []);
+  const record = repo.repository([[7, 0, 1]]);
+  const store = openStore(':memory:', options.collections ? [record] : []);
   const budget = options.budget ?? { inputTokens: 100_000, outputTokens: 10_000 };
   const summaries = createSummaryService({ store: store.summaries, usage: store.sieUsage, sie: { baseUrl: sie.url, usage: store.sieUsage }, budget });
-  const record = repo.repository([[7, 0, 1]]);
   const app = createApp({
     gitRoot: repo.root,
     catalog: [record],
@@ -42,6 +43,7 @@ function setup(context: TestContext, options: { budget?: { inputTokens: number; 
     sieBudget: budget,
     summaries: options.withSummaries === false ? undefined : summaries,
     viewCache: store.viewCache,
+    visitors: options.collections ? store : undefined,
   });
   context.after(async () => {
     await app.close();
@@ -83,12 +85,12 @@ test('matches the separate endpoints', async (context) => {
   strictEqual(view.summary.state, summary.state);
 });
 
-test('a revision-pinned view carries a strong ETag, an immutable cache header and answers 304', async (context) => {
+test('a revision-pinned view carries a strong ETag, private revalidation and answers 304', async (context) => {
   const { get } = setup(context);
   const pending = await get();
   strictEqual(pending.headers['cache-control'], 'private, no-cache');
   const ready = await settled(get);
-  strictEqual(ready.headers['cache-control'], 'private, max-age=31536000, immutable');
+  strictEqual(ready.headers['cache-control'], 'private, no-cache');
   const etag = String(ready.headers.etag);
   ok(/^"[0-9a-f]+"$/.test(etag), etag);
   const again = await get({ 'if-none-match': etag });
@@ -125,7 +127,7 @@ test('compresses a body above 1 KB for clients that accept gzip and leaves small
   strictEqual(plain.headers['content-encoding'], undefined);
   const zipped = await get({ 'accept-encoding': 'gzip' });
   strictEqual(zipped.headers['content-encoding'], 'gzip');
-  strictEqual(zipped.headers.vary, 'accept-encoding');
+  strictEqual(zipped.headers.vary, 'accept-encoding, cookie');
   ok(zipped.rawPayload.length < plain.rawPayload.length);
   deepStrictEqual(JSON.parse(gunzipSync(zipped.rawPayload).toString()), plain.json());
   ok(String(zipped.headers.etag).endsWith('-gzip"'));
@@ -192,4 +194,45 @@ test('a background summary job leaves the view cached and the summary ready for 
   const first = await get();
   strictEqual(first.json().summary.state, 'ready');
   strictEqual(sie.calls.length, 1);
+});
+
+test('server-timing on the view route includes per-part timings when computed', async (context) => {
+  const { get } = setup(context);
+  const response = await get();
+  const timing = String(response.headers['server-timing']);
+  ok(/view;desc="computed"/.test(timing), `expected computed in ${timing}`);
+  ok(/files;dur=/.test(timing), `expected files in ${timing}`);
+  ok(/overview;dur=/.test(timing), `expected overview in ${timing}`);
+  ok(/impact;dur=/.test(timing), `expected impact in ${timing}`);
+  // On subsequent (cached) open the per-part timings are absent.
+  await settled(get); // ensure pinned
+  const cached = await get();
+  const cachedTiming = String(cached.headers['server-timing']);
+  ok(/view;desc="cache"/.test(cachedTiming), `expected cache in ${cachedTiming}`);
+});
+
+test('the first request reads the precomputed view without recomputing its parts', async (context) => {
+  const { get, store, record, repo } = setup(context, { withSummaries: false, padding: 100 });
+  const views = createViewService({ gitRoot: repo.root, graph: store.graph, cache: store.viewCache, awaitingIndex: () => undefined });
+  strictEqual(await views.warm(record, record.merges[0]), true);
+  const first = await get();
+  strictEqual(first.statusCode, 200);
+  ok(/view;desc="cache"/.test(String(first.headers['server-timing'])));
+  strictEqual(first.json().impact.state, 'available');
+  strictEqual(sie.calls.length, 0);
+});
+
+test('a merge view validator still requires the current visitor to have repository access', async (context) => {
+  const { get, store } = setup(context, { withSummaries: false, collections: true });
+  const owner = newVisitorId();
+  const cookie = `${visitorCookieName}=${owner}`;
+  ok(store.add(owner, 'acme', 'app'));
+  const first = await get({ cookie });
+  strictEqual(first.statusCode, 200);
+  const etag = String(first.headers.etag);
+  const conditional = { cookie, 'if-none-match': etag };
+  strictEqual((await get(conditional)).statusCode, 304);
+  strictEqual((await get({ ...conditional, cookie: `${visitorCookieName}=${newVisitorId()}` })).statusCode, 404);
+  ok(store.remove(owner, 'acme', 'app'));
+  strictEqual((await get(conditional)).statusCode, 404);
 });

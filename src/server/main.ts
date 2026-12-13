@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
 import { createGithubClient, tokenNotice } from './repositories/index.ts';
-import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker, createSummaryWorker } from './jobs/index.ts';
+import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker, createSummaryWorker, createViewWorker } from './jobs/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
 import { createSemanticService, dailyEmbedBudget, embedSettings } from './embeddings/index.ts';
 import { createSummaryService } from './summary/index.ts';
@@ -56,6 +56,14 @@ const summaryWorker =
         perRepositoryDaily: config.summaries.perRepositoryDaily,
       })
     : undefined;
+const viewWorker =
+  config.workers > 0
+    ? createViewWorker({
+        store,
+        source: store,
+        views: summaryViews,
+      })
+    : undefined;
 const app = createApp({
   store,
   originSecret: config.originSecret,
@@ -95,9 +103,10 @@ app.addHook('onClose', async () => {
   importer.stop();
   indexWorker?.stop();
   embedWorker?.stop();
+  viewWorker?.stop();
   summaryWorker?.stop();
   try {
-    await Promise.all([importer.idle(), indexWorker?.idle(), embedWorker?.idle(), summaryWorker?.idle()]);
+    await Promise.all([importer.idle(), indexWorker?.idle(), embedWorker?.idle(), viewWorker?.idle(), summaryWorker?.idle()]);
   } finally {
     store.close();
   }
@@ -116,6 +125,7 @@ try {
   importer.start(5_000);
   indexWorker?.start(2_000);
   embedWorker?.start(5_000);
+  viewWorker?.start(5_000);
   summaryWorker?.start(5_000);
   process.stdout.write(`Repo Master listening at ${address}\n`);
   process.stdout.write(`${tokenNotice(!!github.status?.().authenticated)}\n`);

@@ -35,6 +35,8 @@ export interface MergeViewResult {
   pinned: boolean;
   source: 'cache' | 'shared' | 'computed';
   computeMs: number;
+  /** Per-part wall-clock times in milliseconds; absent when the view was served from cache. */
+  partMs?: { files: number; overview: number; impact: number };
 }
 
 export interface ViewServiceOptions {
@@ -57,21 +59,35 @@ const unavailable: ViewSummary = unavailableOutcome;
 
 export function createViewService(options: ViewServiceOptions) {
   const { gitRoot, graph, patchLimit, cache, summaries, awaitingIndex, failureHoldMs = 30_000, now = Date.now } = options;
-  const computing = new Map<string, Promise<{ parts: ViewParts; pinned: boolean; source: 'cache' | 'computed'; ms: number }>>();
+  const computing = new Map<string, Promise<{ parts: ViewParts; pinned: boolean; source: 'cache' | 'computed'; ms: number; partMs?: { files: number; overview: number; impact: number } }>>();
   const writing = new Map<string, Promise<SummaryOutcome>>();
   const failed = new Map<string, { outcome: SummaryOutcome; until: number }>();
   const stats = { hits: 0, misses: 0 };
 
   const read =
-    options.compute ??
-    (async (repository: RepositoryRecord, merge: MergeRecord) => {
-      const [files, overview, impact] = await Promise.all([
-        readMergeInventory(gitRoot, repository, merge),
-        buildOverviewReport(repository, merge, { gitRoot, graph }),
-        buildImpactReport(repository, merge, { gitRoot, graph }),
-      ]);
-      return { files, overview, impact };
-    });
+    options.compute
+      ? async (repository: RepositoryRecord, merge: MergeRecord) => {
+          const result = await options.compute!(repository, merge);
+          return { ...result, partMs: undefined as { files: number; overview: number; impact: number } | undefined };
+        }
+      : async (repository: RepositoryRecord, merge: MergeRecord) => {
+          const timed = async <T>(read: () => Promise<T>) => {
+            const start = performance.now();
+            const value = await read();
+            return { value, ms: performance.now() - start };
+          };
+          const files = await timed(() => readMergeInventory(gitRoot, repository, merge));
+          const [overview, impact] = await Promise.all([
+            timed(() => buildOverviewReport(repository, merge, { gitRoot, graph })),
+            timed(() => buildImpactReport(repository, merge, { gitRoot, graph })),
+          ]);
+          return {
+            files: files.value,
+            overview: overview.value,
+            impact: impact.value,
+            partMs: { files: files.ms, overview: overview.ms, impact: impact.ms },
+          };
+        };
 
   async function compute(repository: RepositoryRecord, merge: MergeRecord, key: ViewKey) {
     const began = performance.now();
@@ -89,10 +105,11 @@ export function createViewService(options: ViewServiceOptions) {
         // An unreadable row is recomputed and replaced.
       }
     }
-    const parts: ViewParts = { status: indexStatusBody(repository, merge), ...(await read(repository, merge)) };
+    const { files, overview, impact, partMs } = await read(repository, merge);
+    const parts: ViewParts = { status: indexStatusBody(repository, merge), files, overview, impact };
     const whole = [parts.files, parts.overview, parts.impact].every((part) => (part as { state?: string }).state === 'available');
     if (whole) cache.put(key, JSON.stringify(parts));
-    return { parts, pinned: whole, source: 'computed' as const, ms: performance.now() - began };
+    return { parts, pinned: whole, source: 'computed' as const, ms: performance.now() - began, partMs };
   }
 
   const request = (repository: RepositoryRecord, merge: MergeRecord) => ({
@@ -140,31 +157,42 @@ export function createViewService(options: ViewServiceOptions) {
     return storedSummary(repository, merge) ?? { state: 'pending' };
   }
 
+  async function getParts(repository: RepositoryRecord, merge: MergeRecord) {
+    const key: ViewKey = { repository: repositoryId(repository), merge: merge.number, before: merge.before, landed: merge.landed };
+    const id = `${key.repository}#${key.merge}#${key.before}#${key.landed}`;
+    let work = computing.get(id);
+    const shared = Boolean(work);
+    if (!work) {
+      work = compute(repository, merge, key).finally(() => computing.delete(id));
+      computing.set(id, work);
+    }
+    const done = await work;
+    return { done, shared };
+  }
+
   return {
+    /** Stores revision-dependent parts without generating a written summary. */
+    async warm(repository: RepositoryRecord, merge: MergeRecord): Promise<boolean> {
+      return (await getParts(repository, merge)).done.pinned;
+    },
+
     async view(
       repository: RepositoryRecord,
       merge: MergeRecord,
       { takeVisitorCap = () => undefined as number | undefined } = {},
     ): Promise<MergeViewResult> {
-      const key: ViewKey = { repository: repositoryId(repository), merge: merge.number, before: merge.before, landed: merge.landed };
-      const id = `${key.repository}#${key.merge}#${key.before}#${key.landed}`;
-      let work = computing.get(id);
-      const shared = Boolean(work);
-      if (!work) {
-        work = compute(repository, merge, key).finally(() => computing.delete(id));
-        computing.set(id, work);
-      }
-      const done = await work;
+      const { done, shared } = await getParts(repository, merge);
       if (done.source === 'cache' || shared) stats.hits += 1;
       else stats.misses += 1;
       const indexing = (done.parts.overview as { state?: string }).state === 'indexing';
       const summary: ViewSummary = indexing ? { state: 'pending' } : await summaryOf(repository, merge, takeVisitorCap);
       return {
-        view: { state: 'available', repository: key.repository, merge: merge.number, ...done.parts, summary },
+        view: { state: 'available', repository: repositoryId(repository), merge: merge.number, ...done.parts, summary },
         // Pinned only when every part comes from stored, revision-keyed data.
         pinned: done.pinned && summary.state === 'ready' && storedSummary(repository, merge)?.state === 'ready',
         source: shared ? 'shared' : done.source,
         computeMs: done.ms,
+        ...(done.partMs ? { partMs: done.partMs } : {}),
       };
     },
 
