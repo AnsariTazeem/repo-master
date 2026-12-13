@@ -79,6 +79,19 @@ test('at most one view job runs at a time', (context) => {
   strictEqual(store.claimViewJob(1, 60_000), undefined, 'second claim while one is running');
 });
 
+test('queued view jobs allow eviction while a running view job protects its Git data', (context) => {
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+  indexMerges(store, 'app', [1]);
+  deepStrictEqual(store.evictionCandidate(), { owner: 'acme', name: 'app' });
+
+  const active = store.claimViewJob(Date.now(), 60_000)!;
+  ok(active);
+  strictEqual(store.evictionCandidate(), undefined);
+  strictEqual(store.completeJob(active), true);
+  deepStrictEqual(store.evictionCandidate(), { owner: 'acme', name: 'app' });
+});
+
 test('view jobs stop at the per-repository cap', (context) => {
   const store = openStore(':memory:', []);
   context.after(() => store.close());
