@@ -23,11 +23,13 @@ after(async () => {
   removeClient?.();
 });
 
+const viewCeilingMs = 60_000;
 const isView = (url: string) => /\/merges\/\d+\/view$/.test(new URL(url).pathname);
 const isTree = (url: string) => new URL(url).pathname.endsWith('/tree') || new URL(url).pathname.endsWith('/map');
 
 test('opening a merged PR requests the view and the tree together, shows the files before the summary and reopens without a request', async () => {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  page.setDefaultTimeout(viewCeilingMs);
   const events: string[] = [];
   page.on('request', (request: any) => {
     if (isView(request.url())) events.push('view:start');
@@ -70,14 +72,19 @@ test('opening a merged PR requests the view and the tree together, shows the fil
     await page.getByPlaceholder('PR number, title or author').fill(String(number));
     await page.getByRole('button', { name: new RegExp(`#${number}`) }).click();
   };
+  // The first view of a merge parses source files with grammars loaded on first use, so it can take
+  // several seconds on a busy machine; wait for that response instead of a fixed interface state.
+  const answered = page.waitForResponse((response: any) => isView(response.url()), { timeout: viewCeilingMs });
   await open(40991);
+  const viewResponse = await answered;
+  strictEqual(viewResponse.status(), 200);
 
   const slot = page.locator('.summary-slot');
-  await slot.waitFor();
+  await slot.waitFor({ timeout: viewCeilingMs });
   // The computed overview is on screen while the summary is pending.
-  await page.locator('.overview-group').first().waitFor();
+  await page.locator('.overview-group').first().waitFor({ timeout: viewCeilingMs });
   ok(await slot.isVisible(), 'the summary slot is held while the summary is pending');
-  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 60_000 });
+  await page.getByText('Reworks how rooms open.').waitFor({ timeout: viewCeilingMs });
   strictEqual(await slot.count(), 0);
 
   const viewStart = events.indexOf('view:start');
@@ -91,7 +98,7 @@ test('opening a merged PR requests the view and the tree together, shows the fil
   await page.getByRole('tab', { name: 'Merged PRs' }).click();
   const before = views.length;
   await open(40991);
-  await page.getByText('Reworks how rooms open.').waitFor({ timeout: 60_000 });
+  await page.getByText('Reworks how rooms open.').waitFor({ timeout: viewCeilingMs });
   await page.waitForTimeout(500);
   strictEqual(views.length, before, 'reopening makes no request for that merge');
   await page.context().close();
