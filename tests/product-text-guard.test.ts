@@ -48,7 +48,10 @@ test('product text names no reference repository, pull request number, or demo d
     /\bdemo\b/i,
     /\bsample (repositor(y|ies)|data)\b/i,
   ];
-  const targets = ['src', 'README.md', 'docs', 'index.html'].flatMap((name) => files(join(root, name)));
+  const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const topLevel = new Set(tracked.map((path) => path.split('/')[0]!));
+  const skipped = new Set(['tests', 'package-lock.json']);
+  const targets = [...new Set(['src', 'README.md', 'docs', 'index.html', ...[...topLevel].filter((name) => !skipped.has(name))])].flatMap((name) => files(join(root, name)));
   const hits: string[] = [];
   for (const file of targets) {
     const text = readFileSync(file, 'utf8');

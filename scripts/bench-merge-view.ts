@@ -6,11 +6,9 @@ import { createSummaryService } from '../src/server/summary/index.ts';
 import { openStore } from '../src/server/store/index.ts';
 import { createViewService, summaryJobWriter } from '../src/server/views/index.ts';
 import { fakeOverview, startFakeSie } from '../tests/support/fake-sie.ts';
-import { fixtureCatalog, fixtureGitRoot } from '../tests/support/repository-fixtures.ts';
+import { fixtureCatalog, fixtureGitRoot, fixtureMerge } from '../tests/support/repository-fixtures.ts';
 
-const owner = 'RocketChat';
-const name = 'Rocket.Chat';
-const number = 40991;
+const { owner, name, number } = fixtureMerge;
 const limits = { first: 100, second: 50 };
 
 const sie = await startFakeSie();
