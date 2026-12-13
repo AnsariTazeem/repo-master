@@ -18,6 +18,7 @@
     "eval:retrieval": "node scripts/eval-retrieval.ts",
     "index": "node scripts/index-revision.ts",
     "bench:import": "node scripts/bench-import.ts",
+    "bench:merge-view": "node scripts/bench-merge-view.ts",
     "inspect:merge": "node scripts/inspect-merge.ts",
     "fixture:fetch": "node scripts/fetch-fixture.ts",
     "check:clean-start": "npm run build --silent && node scripts/check-clean-start.ts"
