@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { createViewService, summaryJobWriter } from '../src/server/views/index.ts';
 import { createSummaryService } from '../src/server/summary/index.ts';
 import { openStore } from '../src/server/store/index.ts';
 import { createMergeRepo } from './support/merge-repo.ts';
@@ -32,9 +33,10 @@ function setup(context: TestContext, options: { budget?: { inputTokens: number; 
   const store = openStore(':memory:', []);
   const budget = options.budget ?? { inputTokens: 100_000, outputTokens: 10_000 };
   const summaries = createSummaryService({ store: store.summaries, usage: store.sieUsage, sie: { baseUrl: sie.url, usage: store.sieUsage }, budget });
+  const record = repo.repository([[7, 0, 1]]);
   const app = createApp({
     gitRoot: repo.root,
-    catalog: [repo.repository([[7, 0, 1]])],
+    catalog: [record],
     graph: store.graph,
     sieUsage: store.sieUsage,
     sieBudget: budget,
@@ -45,7 +47,7 @@ function setup(context: TestContext, options: { budget?: { inputTokens: number; 
     await app.close();
     store.close();
   });
-  return { app, store, get: (headers: Record<string, string> = {}) => app.inject({ url: `${base}/view`, headers }) };
+  return { app, store, record, repo, summaries, get: (headers: Record<string, string> = {}) => app.inject({ url: `${base}/view`, headers }) };
 }
 
 /** Asks until the summary is no longer pending. */
@@ -159,4 +161,15 @@ test('health reports per-route percentiles and the view cache hit rate, and repl
 test('an unknown merge is not found', async (context) => {
   const { app } = setup(context);
   strictEqual((await app.inject('/api/repositories/acme/app/merges/99/view')).statusCode, 404);
+});
+
+test('a background summary job leaves the view cached and the summary ready for the first open', async (context) => {
+  const { get, store, record, repo, summaries } = setup(context);
+  const views = createViewService({ gitRoot: repo.root, graph: store.graph, cache: store.viewCache, summaries, awaitingIndex: () => undefined });
+  strictEqual(await summaryJobWriter({ repositories: () => [record] }, views)({ owner: 'acme', name: 'app', number: 7 }), 'written');
+  strictEqual(sie.calls.length, 1);
+  ok(store.viewCache.bytes() > 0);
+  const first = await get();
+  strictEqual(first.json().summary.state, 'ready');
+  strictEqual(sie.calls.length, 1);
 });

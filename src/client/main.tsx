@@ -1,17 +1,16 @@
-import { useRef, useState, type CSSProperties } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   findMerge,
   requestOlderMerges,
   listRepositories,
   readHeadRevision,
   readImpact,
-  readInventory,
-  readOverview,
   type RepositorySummary,
 } from './api.ts';
 import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection } from './impact-graph.ts';
 import { useLoad, usePolled } from './hooks.ts';
+import { useMergeView, viewParts } from './use-merge-view.ts';
 import { readSelection } from './selection-url.ts';
 import { syncAddress } from './address-sync.ts';
 import { useWorkspace, workspaceStore, type LeftTab, type ReportTab } from './store.ts';
@@ -59,10 +58,9 @@ function Workspace() {
     (found) => !!found && isIndexPending(found),
   );
   const merge = selectedMerge?.state === 'ready' ? selectedMerge.value : undefined;
-  const inventory = useLoad(
-    repository && merge && ((signal) => readInventory(repository, merge.number, signal)),
-    `inventory:${repository?.id}:${merge?.number}`,
-  );
+  // One request carries status, files, overview, impact and the summary state; it starts without waiting for the merge record.
+  const view = useMergeView(repository, selection.merge);
+  const { inventory, overview, impact: viewImpact, summary } = useMemo(() => viewParts(view), [view]);
 
   const scope = fileSelectionScope(repository?.id, merge?.number);
   const selectedPath = resolveSelectedPath(
@@ -74,22 +72,15 @@ function Workspace() {
   const selectPath = (path: string) => {
     if (path !== selection.path) actions.selectPath(path);
   };
-  const [overview] = usePolled(
-    repository && merge && reportTab === 'overview' ? (signal) => readOverview(repository, merge.number, signal) : undefined,
-    `overview:${reportTab === 'overview'}:${repository?.id}:${merge?.number}`,
+  // A deeper look at one endpoint is a separate request; the default impact comes with the view.
+  const [expandedImpact] = usePolled(
+    repository && merge && expanded ? (signal) => readImpact(repository, merge.number, signal, { depth: expanded.depth, endpoint: expanded.endpoint }) : undefined,
+    `impact:${repository?.id}:${merge?.number}:${expanded?.endpoint ?? ''}:${expanded?.depth ?? ''}`,
     false,
     '',
     isIndexingState,
   );
-  const [impact] = usePolled(
-    repository && merge && reportTab === 'impact'
-      ? (signal) => readImpact(repository, merge.number, signal, expanded ? { depth: expanded.depth, endpoint: expanded.endpoint } : {})
-      : undefined,
-    `impact:${reportTab === 'impact'}:${repository?.id}:${merge?.number}:${expanded?.endpoint ?? ''}:${expanded?.depth ?? ''}`,
-    false,
-    '',
-    isIndexingState,
-  );
+  const impact = expanded ? expandedImpact : viewImpact;
   const resolvedImpact = resolveImpactSelection(
     impactSelection,
     impact?.state === 'ready' && impact.value.state === 'available' ? impact.value.findings : undefined,
@@ -229,6 +220,7 @@ function Workspace() {
                     content: (
                       <OverviewPanel
                         overview={repository && merge ? overview : undefined}
+                        summary={summary}
                         repository={repository}
                         title={merge?.title}
                         onOpenDiff={() => actions.setReportTab('diff')}

@@ -20,6 +20,7 @@ export interface ViewParts {
 }
 
 export interface MergeView extends ViewParts {
+  state: 'available';
   repository: string;
   merge: number;
   summary: ViewSummary;
@@ -147,7 +148,7 @@ export function createViewService(options: ViewServiceOptions) {
       const indexing = (done.parts.overview as { state?: string }).state === 'indexing';
       const summary: ViewSummary = indexing ? { state: 'pending' } : await summaryOf(repository, merge, takeVisitorCap);
       return {
-        view: { repository: key.repository, merge: merge.number, ...done.parts, summary },
+        view: { state: 'available', repository: key.repository, merge: merge.number, ...done.parts, summary },
         pinned: done.pinned && summary.state === 'ready',
         source: shared ? 'shared' : done.source,
         computeMs: done.ms,
@@ -165,11 +166,13 @@ export type ViewService = ReturnType<typeof createViewService>;
 
 /** The background queue's way to write one merge's summary: finds the stored merge and shares writes already running. */
 export const summaryJobWriter =
-  (source: CatalogSource, views: Pick<ViewService, 'generate'>) =>
+  (source: CatalogSource, views: Pick<ViewService, 'generate' | 'view'>) =>
   async ({ owner, name, number }: { owner: string; name: string; number: number }): Promise<'written' | 'unavailable' | 'budget'> => {
     const repository = useRepository(source, owner, name);
     const merge = repository?.merges.find((candidate) => candidate.number === number);
     if (!repository || !merge) return 'unavailable';
+    // Computing the view first leaves the changed files and impact cached for the first visitor.
+    await views.view(repository, merge).catch(() => undefined);
     const outcome = await views.generate(repository, merge);
     if (outcome.state === 'ready') return 'written';
     return outcome.reason === 'daily-budget' ? 'budget' : 'unavailable';
