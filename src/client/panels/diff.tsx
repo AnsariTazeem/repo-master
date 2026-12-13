@@ -13,6 +13,7 @@ import { useLoad, type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
 import { shortHead } from '../explorer-source.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
+import { highlightLine, syntaxLanguage } from '../syntax.ts';
 import { Skeleton } from './states.tsx';
 
 export function Comparison({ merge }: { merge: MergeRecord }) {
@@ -151,6 +152,12 @@ export function FileHunks({
         <p>The patch service could not be reached.</p>
       </div>
     );
+  } else if (patch.value.state === 'binary') {
+    body = (
+      <p role="status" className="binary-row" data-binary="true">
+        Binary file, {sizeLabel(patch.value.sizes.before)} → {sizeLabel(patch.value.sizes.after)}
+      </p>
+    );
   } else if (patch.value.state !== 'available') {
     body = (
       <div className="unavailable" role="status">
@@ -161,7 +168,7 @@ export function FileHunks({
   } else if (!patch.value.hunks.length) {
     body = <p role="status">No line changes are recorded for this file, for example a mode change.</p>;
   } else {
-    body = <HunkList key={`${repository.id}:${merge.number}:${path}`} hunks={patch.value.hunks} />;
+    body = <HunkList key={`${repository.id}:${merge.number}:${path}`} hunks={patch.value.hunks} path={path} />;
   }
 
   return (
@@ -175,7 +182,10 @@ export function FileHunks({
   );
 }
 
-function HunkList({ hunks }: { hunks: readonly PatchHunk[] }) {
+const sizeLabel = (bytes?: number) => (bytes === undefined ? 'none' : bytes < 1024 ? `${bytes} B` : `${Math.round((bytes / 1024) * 10) / 10} KiB`);
+
+function HunkList({ hunks, path }: { hunks: readonly PatchHunk[]; path: string }) {
+  const language = syntaxLanguage(path);
   const [active, setActive] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const step = (delta: -1 | 1) => {
@@ -222,7 +232,19 @@ function HunkList({ hunks }: { hunks: readonly PatchHunk[] }) {
               <td className="line-text">
                 <span className="visually-hidden">{kindLabels[line.kind]}: </span>
                 <span aria-hidden="true">{markers[line.kind]}</span>
-                <code>{line.text}</code>
+                <code>
+                  {language
+                    ? highlightLine(language, line.text).map((segment, index) =>
+                        segment.kind ? (
+                          <span key={index} className={`tok tok-${segment.kind}`}>
+                            {segment.text}
+                          </span>
+                        ) : (
+                          segment.text
+                        ),
+                      )
+                    : line.text}
+                </code>
                 {line.noNewline && <em className="no-newline"> No newline at end of file</em>}
               </td>
             </tr>
