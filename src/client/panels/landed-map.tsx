@@ -3,6 +3,7 @@ import { useWorkspace, workspaceStore } from '../store.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { readPackageMap, readTree, type ImpactReport, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
+import { isPending } from '../format.ts';
 import { collectRepositoryFiles } from '../repository-graph.ts';
 import { Map3dView } from './map-3d.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
@@ -46,6 +47,7 @@ export function LandedMap({
 }) {
   const directory = useWorkspace((state) => state.mapDirectory);
   const revision = head?.state === 'ready' ? head.value : undefined;
+  const headUnavailable = head && head.state !== 'loading' && !revision && !isPending(repository?.status);
   // A large repository opens at package level; the file map reads too much of its tree.
   const packages = useLoad(
     repository && revision ? (signal) => readPackageMap(repository, revision, undefined, signal) : undefined,
@@ -80,12 +82,12 @@ export function LandedMap({
         onSelectPath={merge ? onOpenDiff : onSelectPath}
       />
     );
-  } else if (!head || (revision && !decided) || head.state === 'loading' || !repositoryFiles || repositoryFiles.state === 'loading') {
-    body = <Skeleton label="Reading the repository tree…" rows={5} />;
-  } else if (!revision || repositoryFiles.state === 'error') {
+  } else if (headUnavailable || repositoryFiles?.state === 'error') {
     body = (
       <Notice title="Repository map unavailable">The tree of the default branch could not be read from the local Git data. Reload the page, or add the repository again if this continues.</Notice>
     );
+  } else if (!revision || !repositoryFiles || repositoryFiles.state === 'loading') {
+    body = <Skeleton label="Reading the repository tree…" rows={5} />;
   } else if (!repositoryFiles.value.length && !files.length) {
     body = <p role="status">The default branch has no files to map.</p>;
   } else {
