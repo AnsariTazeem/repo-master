@@ -36,8 +36,8 @@ test('takes over a job whose lease was left behind by a stopped process', async 
   const store = openStore(path, []);
   context.after(() => store.close());
   deepStrictEqual(states(store), ['indexing', 'inventory-ready']);
-  // While the lease is valid the stopped job is not taken, and the visitor-less queue goes on with the other merge.
-  const early = createIndexWorker({ store, gitRoot: first.repo.root, now: () => 2_000, log: () => {} });
+  // A third slot allows another merge from this repository while the first lease is still valid.
+  const early = createIndexWorker({ store, gitRoot: first.repo.root, concurrency: 3, now: () => 2_000, log: () => {} });
   strictEqual(await early.runOnce(), true);
   deepStrictEqual(states(store), ['indexing', 'indexed']);
   strictEqual(await early.runOnce(), false);
@@ -141,8 +141,9 @@ test('merges that share a revision and run together build it once', async (conte
   const { repo, store, repositoryId } = setup(context, [7, 8]);
   store.enqueueIndex(repositoryId, 7, 0);
   store.enqueueIndex(repositoryId, 8, 0);
-  const worker = createIndexWorker({ store, gitRoot: repo.root, concurrency: 2, log: () => {} });
+  const worker = createIndexWorker({ store, gitRoot: repo.root, concurrency: 3, log: () => {} });
   worker.pump();
+  deepStrictEqual(states(store), ['indexing', 'indexing']);
   await worker.idle();
   deepStrictEqual(states(store), ['indexed', 'indexed']);
 });

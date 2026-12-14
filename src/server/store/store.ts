@@ -162,10 +162,12 @@ export interface ImportRequest {
   reason?: string;
 }
 
-/** Limits that keep one visitor from holding every worker. */
+/** Limits for concurrent claims. */
 export interface ClaimOptions {
-  /** Most jobs of this kind one visitor may have running at once; 0 or unset means no limit. */
+  /** Most background jobs of this kind one visitor may have running at once; 0 or unset means no limit. */
   perVisitor?: number;
+  /** Most index jobs from one repository that may run at once; 0 or unset means no limit. */
+  perRepository?: number;
 }
 
 interface QueuedRow {
@@ -518,15 +520,24 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   };
 
   /**
-   * The next job of a kind to claim; jobs whose lease expired are taken over first. Indexing jobs go by tier: jobs a
-   * visitor asked for (priority above zero, newest request first), then ordinary jobs, then idle ones. Within a tier
-   * jobs take turns across repositories; imports take turns across visitors.
+   * Claims the next eligible job. Expired leases come first, then requested merges, ordinary jobs, and idle jobs.
+   * The index repository limit applies at every priority so a single repository cannot monopolize the worker pool.
    */
-  const nextFair = (kind: 'import' | 'index', now: number, perVisitor = 0): number | undefined => {
+  const nextFair = (kind: 'import' | 'index', now: number, { perVisitor = 0, perRepository = 0 }: ClaimOptions): number | undefined => {
     const join = kind === 'index' ? 'JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number' : '';
+    const atCapacity = new Set(
+      kind === 'index' && perRepository > 0
+        ? db.prepare(
+            `SELECT repository_id FROM import_jobs
+             WHERE kind = 'index' AND status = 'running' AND lease_expires_at > ?
+             GROUP BY repository_id HAVING COUNT(*) >= ?`,
+          ).all(now, perRepository).map((row) => Number(row.repository_id))
+        : [],
+    );
     const expired = db
-      .prepare(`SELECT j.id FROM import_jobs j ${join} WHERE j.kind = ? AND j.status = 'running' AND j.lease_expires_at <= ? ORDER BY j.id LIMIT 1`)
-      .get(kind, now);
+      .prepare(`SELECT j.id, j.repository_id FROM import_jobs j ${join} WHERE j.kind = ? AND j.status = 'running' AND j.lease_expires_at <= ? ORDER BY j.id`)
+      .all(kind, now)
+      .find((row) => !atCapacity.has(Number(row.repository_id)));
     if (expired) return Number(expired.id);
     const rows = db
       .prepare(
@@ -534,6 +545,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
          WHERE j.kind = ? AND j.status = 'queued' AND j.run_after <= ?`,
       )
       .all(kind, now)
+      .filter((row) => !atCapacity.has(Number(row.repository_id)))
       .map((row) => ({
         id: Number(row.id),
         priority: Number(row.priority),
@@ -544,9 +556,9 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     if (!rows.length) return undefined;
     const requested = rows.filter((row) => row.priority > 0).sort((a, b) => b.priority - a.priority || a.id - b.id)[0];
     if (requested) return requested.id;
-    const tier = rows.some((row) => row.priority === 0) ? 0 : -1;
     const { served, running } = visitorLoad(kind, now);
-    return fairOrder(rows.filter((row) => row.priority === tier), served, running, perVisitor)[0];
+    const ordinary = fairOrder(rows.filter((row) => row.priority === 0), served, running, perVisitor)[0];
+    return ordinary ?? fairOrder(rows.filter((row) => row.priority === -1), served, running, perVisitor)[0];
   };
   const visitorLoad = (kind: 'import' | 'index', now: number) => {
     const served = new Map<string, number>();
@@ -788,7 +800,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           db.prepare("UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL WHERE id = ?").run(reason, row.id as number);
           db.prepare("UPDATE repositories SET status = 'failed', failure_reason = ? WHERE id = ?").run(reason, row.repository_id as number);
         }
-        const next = nextFair('import', now, options.perVisitor);
+        const next = nextFair('import', now, options);
         if (next === undefined) return undefined;
         const row = db.prepare('SELECT j.*, r.owner, r.name FROM import_jobs j JOIN repositories r ON r.id = j.repository_id WHERE j.id = ?').get(next)!;
         const token = randomUUID();
@@ -874,7 +886,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           `UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL
            WHERE kind = 'index' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts`,
         ).run(indexStalled, now);
-        const next = nextFair('index', now, options.perVisitor);
+        const next = nextFair('index', now, options);
         if (next === undefined) return undefined;
         const row = db
           .prepare(

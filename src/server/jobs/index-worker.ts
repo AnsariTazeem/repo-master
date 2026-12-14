@@ -69,6 +69,7 @@ export function createIndexWorker({
   watchdogMs = defaultWatchdogMs,
 }: IndexWorkerOptions): IndexWorker {
   const limit = Math.max(1, Math.min(concurrency, maxWorkerCount));
+  const perRepository = Math.max(1, limit - 1);
   /** Snapshots being built now, so two merges that share a revision build it once. */
   const building = new Map<string, ReturnType<typeof buildRevisionSnapshot>>();
   const buildShared = (options: Parameters<typeof buildRevisionSnapshot>[0]) => {
@@ -167,7 +168,7 @@ export function createIndexWorker({
     if (stopping) return undefined;
     let job: IndexJob | undefined;
     try {
-      job = store.claimIndexJob(now(), leaseMs, { perVisitor });
+      job = store.claimIndexJob(now(), leaseMs, { perVisitor, perRepository });
     } catch (error) {
       if (isStoreBusy(error)) return undefined;
       throw error;
