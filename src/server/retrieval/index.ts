@@ -1,5 +1,5 @@
 // Public entry of the retrieval module.
-export { baselineOrder, maxCandidates } from './baseline.ts';
+export { baselineOrder, maxCandidates, terms } from './baseline.ts';
 export { buildRevisionPool, poolLimits } from './evidence.ts';
 export { isRankerChoice, rank } from './rank.ts';
 export type { RankOptions, RankerChoice, RankerReport } from './rank.ts';

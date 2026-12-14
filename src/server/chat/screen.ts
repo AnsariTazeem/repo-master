@@ -70,15 +70,16 @@ async function classify(kind: string, model: string, text: string, labels: strin
 }
 
 const greetingPattern =
-  /^\s*(hi|hello|hey|yo|hola|good (morning|afternoon|evening)|thanks|thank you|help|what can you do|who are you|how do you work|what are you)\b[\s!?.,]*(there|you|me)?[\s!?.,]*$/i;
+  /^\s*(hi|hello|hey|yo|hola|good (morning|afternoon|evening)|thanks(?: a lot)?|thank you(?: so much)?|help|what can you do|who are you|how do you work|what are you)\b[\s!?.,]*(there|you|me)?[\s!?.,]*$/i;
 const pullRequestPattern = /\b(pr|pull request|merge[ds]?|merged|this change|this diff)\b|#\d+/i;
 const codeTerm = /[A-Za-z_]\w*[._/(]|\.(ts|tsx|js|py|go|rs|java)\b|\b(function|class|method|file|code|bug|test|api|endpoint|module|import|where|how|what|why)\b/i;
+const repositorySubject = /\b(?:api|architecture|backend|build|codebase|config(?:uration)?|database|deploy(?:ment)?|entry point|frontend|module|repository|routes?|server|startup|tests?)\b/i;
 
 /** Local routing rules, used when the router model is unavailable. */
 export function routeByRules(text: string): Route {
   if (greetingPattern.test(text)) return 'greeting';
   if (pullRequestPattern.test(text)) return 'pull-request';
-  return codeTerm.test(text) || text.split(/\s+/).length > 3 ? 'repository' : 'greeting';
+  return 'repository';
 }
 
 export async function routeMessage(text: string, options: ScreenOptions = {}): Promise<Route> {
@@ -91,7 +92,8 @@ export async function routeMessage(text: string, options: ScreenOptions = {}): P
   const best = [...scored].sort((a, b) => b.score - a.score)[0];
   const route = routeLabels[best.label];
   // The model decides only when it is clear; a weak answer keeps the rule's route.
-  return route && best.score >= 0.5 ? route : rule;
+  if (route === 'off-topic') return best.score >= 0.85 && !repositorySubject.test(text) && rule !== 'pull-request' ? route : rule;
+  return route && route !== 'greeting' && best.score >= 0.5 ? route : rule;
 }
 
 const injectionPatterns = [

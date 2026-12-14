@@ -345,6 +345,12 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     strictEqual(await reply.locator('.citation').count(), 0);
     await check('greeting answered');
 
+    const chatScope = page.getByRole('combobox', { name: 'Chat scope' });
+    await chatScope.selectOption({ label: 'Repository' });
+    strictEqual(await page.getByRole('list', { name: 'Conversation' }).locator('li').count(), 0, 'repository scope has its own conversation');
+    await chatScope.selectOption({ label: 'PR #40991' });
+    await page.locator('.chat-answer[data-status="done"]').first().waitFor();
+
     await input.fill('Does this apply to embedded rooms too, and what happens while the room data loads?');
     await input.press('Enter');
     const answer = page.locator('.chat-answer').nth(1);
@@ -354,12 +360,21 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     ok((await answer.innerText()).includes('useOpenRoom'));
     await check('code question answered');
 
-    const cited = (await citations.first().getAttribute('title'))?.split(':')[0];
+    const changedCitation = answer.locator('.citation[title$="open in Diff"]').first();
+    const cited = (await changedCitation.getAttribute('title'))?.split(':')[0];
     ok(cited, 'the source chip names its file');
-    await citations.first().click();
+    await changedCitation.click();
     await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
     await page.waitForFunction((path: string | undefined) => new URL(location.href).searchParams.get('path') === path, cited);
     await check('citation opened');
+
+    const retryAnswer = answer.getByRole('button', { name: 'Retry answer' });
+    await retryAnswer.waitFor();
+    await input.fill('hi');
+    await input.press('Enter');
+    await page.locator('.chat-answer[data-status="done"]').nth(2).waitFor();
+    strictEqual(await retryAnswer.count(), 0, 'retrying an older answer cannot erase newer messages');
+    await input.blur();
 
     await page.keyboard.press('Escape');
     await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();

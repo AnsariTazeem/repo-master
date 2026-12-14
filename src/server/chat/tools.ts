@@ -1,11 +1,13 @@
 // Read-only tools the chat model may call. Each is scoped to the visitor's repository and revision, and each
 // result is size-capped. Code spans a tool returns become numbered citations the answer can refer to as [n].
 import { buildOverviewReport, type ImpactResult } from '../analysis/index.ts';
-import { isTreePath, readSourceRange } from '../git/index.ts';
+import { readSourceRange } from '../git/index.ts';
 import type { MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 import type { ChatToolSpec } from '../sie/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
 import { answerQuestion, shortRevision, type AnswerOptions, type Citation } from './answer.ts';
+import { findChatFiles, isChatSourcePath, prepareChatFiles } from './files.ts';
+import { redactByRules } from './screen.ts';
 
 export const maxToolRounds = 4;
 const maxSnippetLines = 40;
@@ -14,6 +16,14 @@ const maxSnippets = 4;
 const maxResultChars = 2200;
 
 export const toolSpecs: ChatToolSpec[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'find_files',
+      description: 'Find repository paths by name or topic, including documentation, configuration and startup files. Use read_source to inspect a result.',
+      parameters: { type: 'object', properties: { query: { type: 'string', description: 'A file name, path, or topic to locate' } }, required: ['query'] },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -92,10 +102,10 @@ export function createCitations(initial: Citation[] = []) {
 export type CitationList = ReturnType<typeof createCitations>;
 
 export async function snippetText(repositoryPath: string | undefined, citation: Citation, maxLines = maxSnippetLines) {
-  if (!repositoryPath) return undefined;
+  if (!repositoryPath || !isChatSourcePath(citation.path)) return undefined;
   const end = Math.min(citation.endLine, citation.startLine + maxLines - 1);
   const source = await readSourceRange(repositoryPath, citation.revision, citation.path, citation.startLine, end);
-  return source.state === 'ok' ? source.lines.map((line) => line.text).join('\n') : undefined;
+  return source.state === 'ok' ? redactByRules(source.lines.map((line) => line.text).join('\n')) : undefined;
 }
 
 const cap = (text: string) => (text.length > maxResultChars ? `${text.slice(0, maxResultChars)}\n…(truncated)` : text);
@@ -122,12 +132,19 @@ export async function runTool(name: string, rawArguments: string, scope: ToolSco
   }
   const text = (key: string) => (typeof args[key] === 'string' ? (args[key] as string).trim().slice(0, 300) : '');
 
+  if (name === 'find_files') {
+    const query = text('query');
+    const options = scope.repositoryPath && query ? { repositoryPath: scope.repositoryPath, revision: scope.revision, question: query, focusPath: scope.path } : undefined;
+    const matches = options ? await findChatFiles(options) : [];
+    return { label: `Looked for files about ${short(query || 'this repository')}`, content: matches.map(({ path, line }) => `- ${path}${line ? ` near line ${line}` : ''}`).join('\n') || 'No matching files were found.' };
+  }
+
   if (name === 'search_code') {
     const query = text('query');
     if (!query) return { label: 'Searched code', content: 'A query is required.' };
     const result = await answerQuestion({
       graph: scope.graph, repository: scope.repositoryId, repositoryPath: scope.repositoryPath, question: query, revision: scope.revision,
-      merge: scope.merge?.number, before: scope.merge?.before, path: scope.path, ...scope.search,
+      merge: scope.merge?.number, before: scope.merge?.before, focusPath: scope.path, discoverFiles: true, ...scope.search,
     });
     const blocks: string[] = [];
     for (const found of result.citations.slice(0, maxSnippets)) {
@@ -143,16 +160,20 @@ export async function runTool(name: string, rawArguments: string, scope: ToolSco
     const path = text('path');
     const start = asInteger(args.start_line);
     const requestedEnd = asInteger(args.end_line);
-    if (!path || !isTreePath(path) || !start || !requestedEnd || requestedEnd < start) {
+    if (!path || !isChatSourcePath(path) || !start || !requestedEnd || requestedEnd < start) {
       return { label: 'Read source', content: 'A repository path and a valid line range are required.' };
     }
     const end = Math.min(requestedEnd, start + maxReadLines - 1);
-    const source = scope.repositoryPath ? await readSourceRange(scope.repositoryPath, scope.revision, path, start, end) : undefined;
+    let source = scope.repositoryPath ? await readSourceRange(scope.repositoryPath, scope.revision, path, start, end) : undefined;
+    if (scope.repositoryPath && source?.state === 'not-found') {
+      await prepareChatFiles(scope.repositoryPath, scope.revision, [path]);
+      source = await readSourceRange(scope.repositoryPath, scope.revision, path, start, end);
+    }
     const label = `Read ${baseName(path)} ${start}-${end}`;
     if (source?.state !== 'ok' || !source.lines.length) return { label, content: 'That file or line range could not be read at this revision.' };
     const last = source.lines.at(-1)!.number;
     const citation = citations.add({ path, startLine: start, endLine: last, revision: scope.revision, symbol: baseName(path), kind: 'file' });
-    return { label: `Read ${baseName(path)} ${start}-${last}`, content: cap(`[${citation.id}] ${path}:${start}-${last}\n${source.lines.map((line) => line.text).join('\n')}`) };
+    return { label: `Read ${baseName(path)} ${start}-${last}`, content: cap(`[${citation.id}] ${path}:${start}-${last}\n${redactByRules(source.lines.map((line) => line.text).join('\n'))}`) };
   }
 
   if (name === 'get_impact') {

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import { localGitPath, readFilePatch } from '../merges/index.ts';
 import { type ChangedPath, commitPattern, inspectLandedChanges, readSourceRange, runGit } from '../git/index.ts';
 import { type GraphNode, type GraphStore, type SnapshotKey, isSourcePath } from '../indexing/index.ts';
@@ -343,6 +344,8 @@ export async function buildRevisionPool(options: {
   semantic?: SemanticSearch;
   /** Limits the semantic matches to one file. */
   path?: string;
+  /** Preserve matching file chunks even when they contain no named symbol. */
+  includeFileChunks?: boolean;
 }): Promise<RevisionPool> {
   const { graph, repository, repositoryPath, revision, question } = options;
   if (!commitPattern.test(revision)) return { state: 'unavailable', reason: 'The revision must be a full lowercase commit ID' };
@@ -355,15 +358,22 @@ export async function buildRevisionPool(options: {
     .readNodes({ repository, commit: revision }, { limit: maxNodes })
     .filter((node) => node.kind !== 'file' && node.span);
   const labels = nodes.map((node) => ({ id: node.id, text: `${node.name} ${node.path} ${terms(node.name).join(' ')}` }));
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const byId = new Map(nodes.map((node) => [node.id, {
+    id: node.id, name: node.name, kind: node.kind, path: node.path, startLine: node.span!.startLine, endLine: node.span!.endLine,
+  }]));
 
   let order = baselineOrder(labels, question);
   let search: SearchReport = { mode: 'lexical' };
   if (options.semantic) {
     const outcome = await options.semantic.search({ repository, commits: [revision], question, path: options.path });
     if (outcome.status === 'ok') {
-      const symbolsOf = (units: EmbeddingUnit[]) => units.flatMap((unit) => nodesOfUnit(unit, nodes));
-      order = reciprocalRankFusion([order.slice(0, maxCandidates), symbolsOf(outcome.dense), symbolsOf(outcome.sparse)]);
+      const candidatesOf = (units: EmbeddingUnit[]) => units.flatMap((unit) => {
+        if (unit.kind !== 'chunk' || !options.includeFileChunks) return nodesOfUnit(unit, nodes);
+        const id = `chunk:${unit.path}:${unit.startLine}:${unit.endLine}`;
+        byId.set(id, { id, name: posix.basename(unit.path), kind: 'file', path: unit.path, startLine: unit.startLine, endLine: unit.endLine });
+        return [id];
+      });
+      order = reciprocalRankFusion([order.slice(0, maxCandidates), candidatesOf(outcome.dense), candidatesOf(outcome.sparse)]);
       search = { mode: 'hybrid', model: outcome.model };
     } else search = { mode: 'lexical', reason: outcome.reason };
   }
@@ -373,8 +383,8 @@ export async function buildRevisionPool(options: {
     if (items.length === maxCandidates) break;
     const node = byId.get(id);
     if (!node) continue;
-    const startLine = node.span!.startLine;
-    const endLine = Math.min(node.span!.endLine, startLine + poolLimits.excerptLines - 1);
+    const startLine = node.startLine;
+    const endLine = Math.min(node.endLine, startLine + poolLimits.excerptLines - 1);
     const source = await readSourceRange(repositoryPath, revision, node.path, startLine, endLine);
     if (source.state !== 'ok') continue;
     items.push({

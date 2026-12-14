@@ -44,12 +44,13 @@ export interface BlobFetchReport {
 }
 
 /** Blob IDs of the named paths at a commit. Paths that are missing or are not files are left out. */
-export async function treeBlobs(repository: string, commit: string, paths: string[]): Promise<Map<string, string>> {
+export async function treeBlobs(repository: string, commit: string, paths: string[], signal?: AbortSignal): Promise<Map<string, string>> {
   const blobs = new Map<string, string>();
   const unique = [...new Set(paths)];
   for (let index = 0; index < unique.length; index += pathsPerListing) {
     const output = await runGit(repository, ['ls-tree', '-z', '--full-tree', commit, '--', ...unique.slice(index, index + pathsPerListing)], {
       maxBuffer: 64 * 1024 * 1024,
+      signal,
     });
     for (const entry of output.toString('utf8').split('\0')) {
       const tab = entry.indexOf('\t');
@@ -62,10 +63,11 @@ export async function treeBlobs(repository: string, commit: string, paths: strin
 }
 
 /** Blob IDs referenced by the tree of a commit whose contents are not stored locally. */
-export async function missingBlobIds(repository: string, commit: string): Promise<Set<string>> {
+export async function missingBlobIds(repository: string, commit: string, signal?: AbortSignal): Promise<Set<string>> {
   const output = await runGit(repository, ['rev-list', '--objects', '--missing=print', `${commit}^{tree}`], {
     maxBuffer: 512 * 1024 * 1024,
     timeout: 60_000,
+    signal,
   });
   const missing = new Set<string>();
   for (const line of output.toString('utf8').split('\n')) if (line.startsWith('?')) missing.add(line.slice(1).trim());
@@ -73,12 +75,13 @@ export async function missingBlobIds(repository: string, commit: string): Promis
 }
 
 /** Sizes of blobs that are stored locally. */
-async function blobSizes(repository: string, ids: string[]): Promise<Map<string, number>> {
+async function blobSizes(repository: string, ids: string[], signal?: AbortSignal): Promise<Map<string, number>> {
   const sizes = new Map<string, number>();
   if (!ids.length) return sizes;
   const output = await runGit(repository, ['cat-file', '--batch-check=%(objectname) %(objectsize)'], {
     input: ids.map((id) => `${id}\n`).join(''),
     maxBuffer: 64 * 1024 * 1024,
+    signal,
   });
   for (const line of output.toString('utf8').split('\n')) {
     const [id, size] = line.split(' ');
@@ -87,16 +90,17 @@ async function blobSizes(repository: string, ids: string[]): Promise<Map<string,
   return sizes;
 }
 
-async function originUrl(repository: string): Promise<string | undefined> {
+async function originUrl(repository: string, signal?: AbortSignal): Promise<string | undefined> {
   try {
-    return (await runGit(repository, ['config', '--get', 'remote.origin.url'])).toString('utf8').trim() || undefined;
+    return (await runGit(repository, ['config', '--get', 'remote.origin.url'], { signal })).toString('utf8').trim() || undefined;
   } catch {
+    signal?.throwIfAborted();
     return undefined;
   }
 }
 
 /** Fetches exactly the given blob IDs. No history is negotiated, so nothing but these objects is sent. */
-async function fetchIds(repository: string, remote: string, ids: string[]) {
+async function fetchIds(repository: string, remote: string, ids: string[], signal?: AbortSignal) {
   await runGit(
     repository,
     [
@@ -104,7 +108,7 @@ async function fetchIds(repository: string, remote: string, ids: string[]) {
       'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-gc',
       'origin', ...ids,
     ],
-    { network: { remote }, timeout: fetchTimeout },
+    { network: { remote }, timeout: fetchTimeout, signal },
   );
 }
 
@@ -114,7 +118,7 @@ async function fetchIds(repository: string, remote: string, ids: string[]) {
  * before each batch, and a batch is sized from the largest file seen so far. A batch the remote rejects is split until
  * the failing files are found. Everything not made available is listed in `skipped`.
  */
-export async function fetchBlobs(repository: string, wanted: WantedBlob[], limits: FetchLimits = fetchLimits()): Promise<BlobFetchReport> {
+export async function fetchBlobs(repository: string, wanted: WantedBlob[], limits: FetchLimits = fetchLimits(), signal?: AbortSignal): Promise<BlobFetchReport> {
   const byCommit = new Map<string, string[]>();
   for (const { commit, path } of wanted) {
     if (!commitPattern.test(commit)) throw new Error('Revision must be a full lowercase Git commit ID');
@@ -124,9 +128,9 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
   const missing = new Set<string>();
   const trees = new Map<string, Map<string, string>>();
   for (const [commit, paths] of byCommit) {
-    const blobs = await treeBlobs(repository, commit, paths);
+    const blobs = await treeBlobs(repository, commit, paths, signal);
     trees.set(commit, blobs);
-    if (blobs.size) for (const id of await missingBlobIds(repository, commit)) missing.add(id);
+    if (blobs.size) for (const id of await missingBlobIds(repository, commit, signal)) missing.add(id);
   }
 
   // One entry per blob ID, in the order it is first wanted.
@@ -142,14 +146,14 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
   }
 
   const ids = [...owners.keys()];
-  const sizes = await blobSizes(repository, ids.filter((id) => !missing.has(id)));
+  const sizes = await blobSizes(repository, ids.filter((id) => !missing.has(id)), signal);
   let bytes = [...sizes.values()].reduce((total, size) => total + size, 0);
   let files = sizes.size;
   let largest = Math.max(1, ...sizes.values());
   let fetched = 0;
   const queue = ids.filter((id) => missing.has(id));
   const unavailable = new Set<string>();
-  const remote = queue.length ? await originUrl(repository) : undefined;
+  const remote = queue.length ? await originUrl(repository, signal) : undefined;
 
   let failuresWithoutProgress = 0;
   const attempt = async (batch: string[]): Promise<void> => {
@@ -158,8 +162,9 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
       return;
     }
     try {
-      await fetchIds(repository, remote!, batch);
+      await fetchIds(repository, remote!, batch, signal);
     } catch {
+      signal?.throwIfAborted();
       if (batch.length === 1) {
         unavailable.add(batch[0]);
         failuresWithoutProgress += 1;
@@ -171,7 +176,7 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
       return;
     }
     failuresWithoutProgress = 0;
-    const received = await blobSizes(repository, batch);
+    const received = await blobSizes(repository, batch, signal);
     for (const [id, size] of received) {
       bytes += size;
       files += 1;

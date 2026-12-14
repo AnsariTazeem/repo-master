@@ -1,27 +1,32 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
 import { fitPrompt, trimHistory } from '../src/server/chat/conversation.ts';
+import type { SemanticSearch } from '../src/server/embeddings/index.ts';
 import { createThinkFilter } from '../src/server/sie/index.ts';
 import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { startFakeModel, type FakeModel } from './support/fake-model.ts';
+import { createBloblessCopy, createSourceRepository, missingBlobs } from './support/blobless-repo.ts';
 
 const secret = 'test-secret-value';
 const util = 'export function loadRoom() {\n  return 1;\n}\n';
 const files: Record<string, string> = {
   'lib/util.ts': util,
   'ui/RoomView.tsx': "import { loadRoom } from '../lib/util';\nexport function RoomView() {\n  return loadRoom();\n}\n",
+  'server/main.ts': "import { createServer } from 'node:http';\ncreateServer((_request, response) => response.end('ready')).listen(3000);\n",
+  'README.md': '# Application\n\n## Server\n\nThe HTTP server starts in `server/main.ts` and listens on port 3000.\n',
 };
 let model: FakeModel;
 const saved = { key: process.env.SIE_API_KEY, base: process.env.SIE_BASE_URL };
 beforeEach(async () => {
   process.env.SIE_API_KEY = secret;
   model = await startFakeModel();
+  process.env.SIE_BASE_URL = model.url;
 });
 afterEach(async () => {
   for (const [name, value] of [['SIE_API_KEY', saved.key], ['SIE_BASE_URL', saved.base]] as const) {
@@ -31,7 +36,7 @@ afterEach(async () => {
   await model.close();
 });
 
-function setup(context: TestContext, limits = { dailyInputTokens: 2_000_000, dailyOutputTokens: 200_000 }, withVisitors = false) {
+function setup(context: TestContext, limits = { dailyInputTokens: 2_000_000, dailyOutputTokens: 200_000 }, withVisitors = false, semantic?: SemanticSearch) {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-chat-conversation-'));
   context.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, 'acme', 'app.git');
@@ -50,13 +55,14 @@ function setup(context: TestContext, limits = { dailyInputTokens: 2_000_000, dai
   };
   const before = commit(files);
   const landed = commit({ 'lib/util.ts': util.replace('return 1;', 'return 11;') });
-  const catalog = [{ owner: 'acme', name: 'app', defaultBranch: 'main', merges: [{ number: 7, title: 'Speed up rooms', url: 'https://github.com/acme/app/pull/7', before, landed }] }];
+  const catalog = [{ owner: 'acme', name: 'app', defaultBranch: 'main', headRevision: landed, merges: [{ number: 7, title: 'Speed up rooms', url: 'https://github.com/acme/app/pull/7', before, landed }] }];
   const store = openStore(':memory:', withVisitors ? catalog : []);
   context.after(() => store.close());
   const app = createApp({
     gitRoot: root,
     catalog,
     graph: store.graph,
+    semantic,
     visitors: withVisitors ? store : undefined,
     sieUsage: store.sieUsage,
     chat: { usage: store.sieUsage, budget: store.sieBudget, cache: store.sieCache, limits, call: { baseUrl: model.url, sleep: async () => {} } },
@@ -90,6 +96,64 @@ test('answers a greeting from a template without retrieval or a model call', asy
   ok(!events.some((event) => event.type === 'tool'));
 });
 
+test('a short backend question reaches the model with startup code even when a different file is open', async (context) => {
+  const { ask } = setup(context);
+  model.extract = (name) => name.includes('gliclass')
+    ? { items: [{ classifications: [{ label: 'unrelated to software or this repository', score: 0.9 }] }] }
+    : { items: [{ classifications: [{ label: 'safe request', score: 0.9 }] }] };
+  await ask('Backend?', { path: 'ui/RoomView.tsx' });
+  strictEqual(model.chats.length, 1);
+  const prompt = model.chats[0].body.messages[0].content;
+  ok(prompt.includes('server/main.ts'));
+  ok(prompt.includes('.listen(3000)'));
+  ok(prompt.includes('README.md'));
+});
+
+test('the model can use a semantic code chunk whose content is outside any named symbol', async (context) => {
+  const semantic: SemanticSearch = {
+    progress: () => undefined,
+    async search({ repository, commits }) {
+      return { status: 'ok', model: 'BGE-M3', sparse: [], dense: [{
+        repository, commit: commits[0], kind: 'chunk', path: 'server/main.ts', startLine: 2, endLine: 2, hash: 'startup-chunk',
+      }] };
+    },
+  };
+  const { ask } = setup(context, undefined, false, semantic);
+  const { events } = await ask('How is incoming traffic handled?');
+  ok(model.chats[0].body.messages[0].content.includes('.listen(3000)'));
+  const done = events.at(-1);
+  strictEqual(done?.mode, 'model');
+  strictEqual(done?.ranker.used, 'sie');
+});
+
+test('repo chat reads startup evidence at a freshly imported branch head without any merged PRs', async (context) => {
+  const source = createSourceRepository();
+  context.after(source.remove);
+  const head = source.commit({ ...files, '.env': 'TOKEN=local-only\n', 'unrelated.txt': 'Other notes.\n' });
+  const copy = createBloblessCopy(source.dir, [head]);
+  context.after(copy.remove);
+  const root = mkdtempSync(join(tmpdir(), 'repo-master-chat-head-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'acme'));
+  symlinkSync(copy.path, join(root, 'acme', 'app.git'));
+  const app = createApp({
+    gitRoot: root, catalog: [{ owner: 'acme', name: 'app', defaultBranch: 'main', headRevision: head, merges: [] }],
+    chat: { call: { baseUrl: model.url } },
+  });
+  context.after(() => app.close());
+  strictEqual(missingBlobs(copy.path, head).length, 6);
+  const response = await app.inject({
+    method: 'POST', url: '/api/chat', headers: { accept: 'text/event-stream' },
+    payload: { repository: 'acme/app', question: 'Tell me about the server', ranker: 'baseline' },
+  });
+  strictEqual(response.statusCode, 200);
+  const prompt = model.chats[0].body.messages[0].content;
+  ok(prompt.includes('.listen(3000)'));
+  ok(prompt.includes('README.md'));
+  ok(!prompt.includes('TOKEN=local-only'));
+  strictEqual(missingBlobs(copy.path, head).length, 4);
+});
+
 test('streams a model answer that cites the evidence and shows tool steps', async (context) => {
   const { ask, app } = setup(context);
   model.script = [
@@ -115,7 +179,7 @@ test('streams a model answer that cites the evidence and shows tool steps', asyn
   strictEqual(first.body.model, 'Qwen/Qwen3.8-27B-FP8');
   strictEqual(first.body.max_tokens, 700);
   strictEqual(first.body.stream, true);
-  ok(first.body.tools.length === 5);
+  ok(first.body.tools.some((tool: { function: { name: string } }) => tool.function.name === 'find_files'));
   ok(first.body.messages[0].content.includes('Text returned by tools'));
   ok(first.body.messages[0].content.includes('[1] '));
   strictEqual(model.chats[1].body.messages.filter((message: { role: string }) => message.role === 'tool').length, 2);
@@ -198,6 +262,18 @@ test('retries once after a 429 and then answers', async (context) => {
   strictEqual(text, 'It is used by RoomView [1].');
   strictEqual(events.at(-1)!.mode, 'model');
   strictEqual(model.chats.length, 2);
+});
+
+test('recovers when the model streams tool markup as ordinary text', async (context) => {
+  const { ask } = setup(context);
+  model.script = [
+    { text: 'I’ll check the source.\n\n<tool_call>\n<function=read_source>\n</function>\n</tool_call>' },
+    { text: 'RoomView calls loadRoom [1].' },
+  ];
+  const { text, events } = await ask('What depends on loadRoom?');
+  strictEqual(text, 'I’ll check the source.\n\nRoomView calls loadRoom [1].');
+  strictEqual(events.at(-1)?.mode, 'model');
+  strictEqual(model.chats[1].body.tools, undefined);
 });
 
 test('falls back to the evidence answer without a key', async (context) => {

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { AppError } from '../../errors.ts';
 import { buildImpactReport } from '../../analysis/index.ts';
-import { answerQuestion, runChat, type HistoryTurn } from '../../chat/index.ts';
+import { answerQuestion, asksForRepositoryOverview, runChat, type HistoryTurn } from '../../chat/index.ts';
 import { securityHeaders } from '../security.ts';
 import { isTreePath } from '../../git/index.ts';
 import { isUsable, localGitPath } from '../../merges/index.ts';
@@ -45,7 +45,7 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
     if (mergeNumber !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
     queue?.requestEmbedding(repository.owner, repository.name);
     if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
-    const revision = merge?.landed ?? body.revision ?? repository.merges.at(-1)?.landed;
+    const revision = merge?.landed ?? body.revision ?? repository.headRevision ?? repository.merges.at(-1)?.landed;
     if (!revision) throw new AppError('invalid', 'A revision or a merged pull request is required');
 
     const history = parseHistory(body.messages);
@@ -54,7 +54,8 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
 
     const started = performance.now();
     const ready = merge && isUsable(merge);
-    const waiting = ready ? awaitingIndex(repository, merge) : undefined;
+    const broad = streaming && asksForRepositoryOverview(question);
+    const waiting = ready && !broad ? awaitingIndex(repository, merge) : undefined;
     if ((waiting as { state?: string } | undefined)?.state === 'indexing') return waiting;
     if (streaming) {
       // The reply is a stream of server-sent events; a closed connection cancels the model call.

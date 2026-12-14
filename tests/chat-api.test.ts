@@ -94,10 +94,12 @@ test('only the visitor who asked can read an answer log', async (context) => {
   strictEqual((await app.inject(url)).statusCode, 404);
 });
 
-test('a repository-wide question uses the latest merged revision', async (context) => {
-  const { chat, landed } = setup(context);
+test('a repository-wide question uses the tracked branch head', async (context) => {
+  const { chat, before, store } = setup(context);
+  const { repositoryId } = store.enqueueImport({ owner: 'acme', name: 'app', defaultBranch: 'main' }, Date.now());
+  store.setBrowsable(repositoryId, before);
   const body = (await chat({ merge: undefined, question: 'Where is loadRoom defined?' })).json();
-  strictEqual(body.scope.revision, landed);
+  strictEqual(body.scope.revision, before);
   strictEqual(body.scope.merge, undefined);
   ok(body.citations.some((citation: { symbol: string }) => citation.symbol === 'loadRoom'));
 });
