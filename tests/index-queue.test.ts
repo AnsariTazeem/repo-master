@@ -64,6 +64,60 @@ test('moves a merge that was opened to the front of the queue', (context) => {
   strictEqual(store.bumpIndex('big', 'app', 7), false);
 });
 
+test('a repository cannot take a second slot even when its next merge was opened', (context) => {
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+  importMerges(store, 'first', [9, 8], 'visitor');
+  // The same visitor switches repositories while the first index is still running.
+  importMerges(store, 'second', [3], 'visitor');
+  const caps = { perVisitor: 1, perRepository: 1 };
+
+  const first = store.claimIndexJob(1, 60_000, caps)!;
+  strictEqual(first.number, 9);
+  store.bumpIndex('second', 'app', 3);
+  store.bumpIndex('first', 'app', 8);
+
+  strictEqual(store.claimIndexJob(2, 60_000, caps)?.number, 3);
+  strictEqual(store.claimIndexJob(3, 60_000, caps), undefined);
+  store.publishIndex(first, [], 'indexed');
+  strictEqual(store.claimIndexJob(4, 60_000, caps)?.number, 8);
+});
+
+test('uses eligible idle jobs when all ordinary jobs are at the visitor limit', (context) => {
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+  importMerges(store, 'first', [9, 8], 'visitor');
+  importMerges(store, 'second', [7, 6, 5, 4, 3, 2], 'another-visitor');
+  const first = store.claimIndexJob(1, 60_000)!;
+  strictEqual(first.number, 9);
+
+  for (let number = 7; number >= 3; number--) {
+    const ordinary = store.claimIndexJob(2, 60_000, { perVisitor: 1 })!;
+    strictEqual(ordinary.number, number);
+    store.publishIndex(ordinary, [], 'indexed');
+  }
+  strictEqual(store.claimIndexJob(3, 60_000, { perVisitor: 1 })?.number, 2);
+});
+
+test('another repository can use the available slot when the first has an expired job to reclaim', (context) => {
+  const store = openStore(':memory:', []);
+  context.after(() => store.close());
+  importMerges(store, 'first', [9, 8]);
+  importMerges(store, 'second', [3]);
+
+  const expired = store.claimIndexJob(1, 1)!;
+  store.bumpIndex('first', 'app', 8);
+  const active = store.claimIndexJob(1, 60_000)!;
+  strictEqual(expired.number, 9);
+  strictEqual(active.number, 8);
+
+  strictEqual(store.claimIndexJob(3, 60_000, { perRepository: 1 })?.number, 3);
+  store.publishIndex(active, [], 'indexed');
+  const reclaimed = store.claimIndexJob(4, 60_000, { perRepository: 1 });
+  strictEqual(reclaimed?.number, 9);
+  strictEqual(reclaimed?.attempt, 2);
+});
+
 test('serves the merge asked about last first when several are opened', (context) => {
   const store = openStore(':memory:', []);
   context.after(() => store.close());
