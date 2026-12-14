@@ -235,7 +235,8 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
       if (!output) output = Math.ceil((text.length + toolCalls.reduce((sum, call) => sum + call.arguments.length, 0)) / 4);
       counted = true;
       options.tokens?.add(input, output);
-      if (!text.trim() && !toolCalls.length) return fail(toolMarkup.sawTag ? 'The language model returned an unstructured tool call' : 'The language model returned an empty reply');
+      if (!toolCalls.length && toolMarkup.sawTag) return fail('The language model returned an unstructured tool call');
+      if (!text.trim() && !toolCalls.length) return fail('The language model returned an empty reply');
       return finish({ status: 'ok', text, toolCalls, inputTokens: input, outputTokens: output });
     } catch (error) {
       if (!counted && (input || output)) options.tokens?.add(input, output);

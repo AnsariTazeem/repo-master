@@ -232,6 +232,11 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
     const history = trimHistory(input.history).map((turn) => ({ ...turn, content: redactByRules(turn.content) }));
     const fitted = fitPrompt({ system: systemPrompt(repositoryId, scope), evidence, history, question: started.question });
     const messages = fitted.messages;
+    const [initialSystem, ...initialTurns] = messages;
+    const answerOnly: ChatMessage = {
+      role: 'system',
+      content: `${initialSystem.content}\n\nTools are unavailable for this response. Answer directly in English using the source excerpts already provided. Do not emit a tool call or tool syntax.`,
+    };
     const toolScope: ToolScope = {
       repository: input.repository, repositoryId, repositoryPath: input.repositoryPath, gitRoot: input.gitRoot, graph: input.graph, revision, merge, path,
       impact: input.impact, search: input.search,
@@ -253,10 +258,9 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
         { messages, tools: last ? undefined : toolSpecs, maxTokens: config.chatMaxTokens, onText, signal },
         call,
       );
-      if (!last && !sent && !exhausted() && reply.status === 'unavailable' && reply.reason === 'The language model returned an unstructured tool call') {
-        const [system, ...turns] = messages;
-        const answerOnly: ChatMessage = { role: 'system', content: `${system.content}\n\nTools are unavailable for this response. Answer directly in English using the source excerpts already provided. Do not emit a tool call or tool syntax.` };
-        reply = await chatCompletion({ messages: [answerOnly, ...turns], maxTokens: config.chatMaxTokens, onText, signal }, call);
+      if (!exhausted() && reply.status === 'unavailable' && (reply.reason === 'The language model returned an unstructured tool call' ||
+          (!sent && reply.reason === 'The language model returned an empty reply'))) {
+        reply = await chatCompletion({ messages: [answerOnly, ...initialTurns], maxTokens: config.chatMaxTokens, onText, signal }, call);
       }
       if (reply.status !== 'ok') {
         actions.push({ step: 'answer', outcome: 'model unavailable' });
