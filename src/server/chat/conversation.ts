@@ -239,6 +239,7 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
     const call: ChatCallOptions = { usage: services.usage, tokens: services.budget, ...services.call };
     let sent = false;
     const onText = (text: string) => {
+      if (!sent && !text.trim()) return;
       sent = true;
       emit({ type: 'delta', text });
     };

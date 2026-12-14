@@ -267,7 +267,7 @@ test('retries once after a 429 and then answers', async (context) => {
 test('recovers when the model streams tool markup as ordinary text', async (context) => {
   const { ask } = setup(context);
   model.script = [
-    { text: '<tool_call>\n<function=read_source>\n</function>\n</tool_call>' },
+    { text: '\n\n<tool_call>\n<function=read_source>\n</function>\n</tool_call>' },
     { text: 'RoomView calls loadRoom [1].' },
   ];
   const { text, events } = await ask('What depends on loadRoom?');
