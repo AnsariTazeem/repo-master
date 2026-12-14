@@ -254,7 +254,9 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
         call,
       );
       if (!last && !sent && !exhausted() && reply.status === 'unavailable' && reply.reason === 'The language model returned an unstructured tool call') {
-        reply = await chatCompletion({ messages, maxTokens: config.chatMaxTokens, onText, signal }, call);
+        const [system, ...turns] = messages;
+        const answerOnly: ChatMessage = { role: 'system', content: `${system.content}\n\nTools are unavailable for this response. Answer directly in English using the source excerpts already provided. Do not emit a tool call or tool syntax.` };
+        reply = await chatCompletion({ messages: [answerOnly, ...turns], maxTokens: config.chatMaxTokens, onText, signal }, call);
       }
       if (reply.status !== 'ok') {
         actions.push({ step: 'answer', outcome: 'model unavailable' });
