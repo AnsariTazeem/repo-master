@@ -32,7 +32,7 @@ function highlightPath(path: string | undefined) {
 
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-function CitationChips({ citations, onOpen }: { citations: Citation[]; onOpen: (citation: Citation) => void }) {
+function CitationChips({ citations, onOpenDiff, onSource, hasDiff }: { citations: Citation[]; onOpenDiff?: (citation: Citation) => void; onSource: (citation: Citation) => void; hasDiff: (path: string) => boolean }) {
   if (!citations.length) return null;
   return (
     <ul className="citation-chips" aria-label="Sources">
@@ -41,8 +41,8 @@ function CitationChips({ citations, onOpen }: { citations: Citation[]; onOpen: (
           <button
             type="button"
             className="citation"
-            title={`${citationLabel(citation)}: open in Diff`}
-            onClick={() => onOpen(citation)}
+            title={`${citationLabel(citation)}: ${onOpenDiff && hasDiff(citation.path) ? 'open in Diff' : 'open source'}`}
+            onClick={() => (onOpenDiff && hasDiff(citation.path) ? onOpenDiff : onSource)(citation)}
             onPointerEnter={() => highlightPath(citation.path)}
             onPointerLeave={() => highlightPath(undefined)}
             onFocus={() => highlightPath(citation.path)}
@@ -68,7 +68,7 @@ function AnswerSkeleton() {
   );
 }
 
-function Assistant({ message, onOpen, onSource, onRetry, busy }: { message: ThreadMessage; onOpen: (citation: Citation) => void; onSource: (citation: Citation) => void; onRetry: () => void; busy: boolean }) {
+function Assistant({ message, onOpenDiff, onSource, hasDiff, onRetry, busy }: { message: ThreadMessage; onOpenDiff?: (citation: Citation) => void; onSource: (citation: Citation) => void; hasDiff: (path: string) => boolean; onRetry?: () => void; busy: boolean }) {
   const streaming = message.status === 'streaming';
   const citations = message.citations ?? [];
   const cited = useMemo(() => {
@@ -112,19 +112,17 @@ function Assistant({ message, onOpen, onSource, onRetry, busy }: { message: Thre
           {message.text ? 'Writing…' : 'Thinking…'}
         </p>
       )}
-      {!streaming && <CitationChips citations={cited} onOpen={onOpen} />}
-      {message.status === 'done' && message.mode === 'model' && citations.length > 0 && !cited.length && (
+      {!streaming && <CitationChips citations={cited} onOpenDiff={onOpenDiff} onSource={onSource} hasDiff={hasDiff} />}
+      {message.status === 'done' && message.mode === 'model' && !cited.length && (
         <p className="chat-notice" role="status">The answer did not cite a source.</p>
       )}
-      {message.status === 'done' && message.mode === 'evidence' && message.notice?.includes('unavailable') && (
+      {onRetry && message.status === 'done' && message.mode === 'evidence' && message.notice?.includes('unavailable') && (
         <div className="chat-error"><button type="button" disabled={busy} onClick={onRetry}>Retry answer</button></div>
       )}
       {message.status === 'error' || message.status === 'stopped' ? (
         <div className="chat-error" role={message.status === 'error' ? 'alert' : 'status'}>
           <p>{message.status === 'stopped' ? 'Stopped.' : (message.error ?? 'The question could not be answered.')}</p>
-          <button type="button" disabled={busy} onClick={onRetry}>
-            Retry
-          </button>
+          {onRetry && <button type="button" disabled={busy} onClick={onRetry}>Retry</button>}
         </div>
       ) : null}
       {!streaming && (message.unverified?.length ?? 0) > 0 && message.unverified!.some((note) => !message.text.includes(note)) && (
@@ -145,6 +143,7 @@ interface ChatPanelProps {
   repository?: RepositorySummary;
   merge?: number;
   path?: string;
+  hasDiff: (path: string) => boolean;
   onOpenCitation: (citation: Citation) => void;
 }
 
@@ -154,7 +153,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <ChatConversation key={`${props.repository?.id}:${merge}`} {...props} merge={merge} openMerge={props.merge} onScopeChange={setRepoScope} />;
 }
 
-function ChatConversation({ repository, merge, path, onOpenCitation, openMerge, onScopeChange }: ChatPanelProps & {
+function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, openMerge, onScopeChange }: ChatPanelProps & {
   openMerge?: number;
   onScopeChange: (repositoryWide: boolean) => void;
 }) {
@@ -225,6 +224,7 @@ function ChatConversation({ repository, merge, path, onOpenCitation, openMerge, 
     setWaiting(undefined);
   };
   const retry = (at: number) => {
+    if (at !== latest.current.length - 1) return;
     const question = latest.current[at - 1];
     if (question?.role === 'user') ask(question.text, at - 1);
   };
@@ -298,7 +298,7 @@ function ChatConversation({ repository, merge, path, onOpenCitation, openMerge, 
               {message.role === 'user' ? (
                 <p className="chat-question">{message.text}</p>
               ) : (
-                  <Assistant message={message} onOpen={merge === openMerge ? onOpenCitation : openSource} onSource={openSource} onRetry={() => retry(at)} busy={sending} />
+                <Assistant message={message} onOpenDiff={merge ? onOpenCitation : undefined} onSource={openSource} hasDiff={hasDiff} onRetry={at === messages.length - 1 ? () => retry(at) : undefined} busy={sending} />
               )}
             </li>
           ))}

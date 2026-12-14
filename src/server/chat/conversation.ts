@@ -248,10 +248,13 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
       if (signal?.aborted) return outcome('model', { citations: citations.list });
       if (exhausted()) return sent ? finishPartial(dailyLimitNotice) : fallback(dailyLimitNotice);
       const last = round === maxToolRounds || !remainingTools;
-      const reply = await chatCompletion(
+      let reply = await chatCompletion(
         { messages, tools: last ? undefined : toolSpecs, maxTokens: config.chatMaxTokens, onText, signal },
         call,
       );
+      if (!last && !sent && !exhausted() && reply.status === 'unavailable' && reply.reason === 'The language model returned an unstructured tool call') {
+        reply = await chatCompletion({ messages, maxTokens: config.chatMaxTokens, onText, signal }, call);
+      }
       if (reply.status !== 'ok') {
         actions.push({ step: 'answer', outcome: 'model unavailable' });
         if (signal?.aborted) return outcome('model', { citations: citations.list });

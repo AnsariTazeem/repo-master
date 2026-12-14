@@ -274,6 +274,7 @@ function Workspace() {
             repository={repository}
             merge={merge?.number}
             path={selectedPath}
+            hasDiff={(path) => inventory?.state === 'ready' && inventory.value.state !== 'unavailable' && inventory.value.files.some((file) => file.path === path)}
             onOpenCitation={(citation) => {
               const focus = citationImpact(citation);
               if (focus) actions.setImpactSelection(focus);

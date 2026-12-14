@@ -264,6 +264,18 @@ test('retries once after a 429 and then answers', async (context) => {
   strictEqual(model.chats.length, 2);
 });
 
+test('recovers when the model streams tool markup as ordinary text', async (context) => {
+  const { ask } = setup(context);
+  model.script = [
+    { text: '<tool_call>\n<function=read_source>\n</function>\n</tool_call>' },
+    { text: 'RoomView calls loadRoom [1].' },
+  ];
+  const { text, events } = await ask('What depends on loadRoom?');
+  strictEqual(text, 'RoomView calls loadRoom [1].');
+  strictEqual(events.at(-1)?.mode, 'model');
+  strictEqual(model.chats[1].body.tools, undefined);
+});
+
 test('falls back to the evidence answer without a key', async (context) => {
   const { ask } = setup(context);
   delete process.env.SIE_API_KEY;

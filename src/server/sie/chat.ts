@@ -48,15 +48,19 @@ const retryStatuses = new Set([429, 503]);
 
 /** Removes `<think>…</think>` spans from a stream of text pieces, including tags split across pieces. */
 export function createThinkFilter() {
+  return createTagFilter('<think>', '</think>');
+}
+
+function createTagFilter(open: string, close: string) {
   let inside = false;
   let held = '';
-  const open = '<think>';
-  const close = '</think>';
+  let sawTag = false;
   const partial = (text: string, tag: string) => {
     for (let length = Math.min(tag.length - 1, text.length); length > 0; length -= 1) if (tag.startsWith(text.slice(-length))) return length;
     return 0;
   };
   return {
+    get sawTag() { return sawTag; },
     push(piece: string): string {
       let text = held + piece;
       held = '';
@@ -65,6 +69,7 @@ export function createThinkFilter() {
         const tag = inside ? close : open;
         const at = text.indexOf(tag);
         if (at >= 0) {
+          sawTag = true;
           if (!inside) out += text.slice(0, at);
           text = text.slice(at + tag.length);
           inside = !inside;
@@ -111,6 +116,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
   const began = Date.now();
   const remaining = () => timeoutMs - (Date.now() - began);
   const filter = createThinkFilter();
+  const toolMarkup = createTagFilter('<tool_call>', '</tool_call>');
   let text = '';
   let creditsCharged = 0;
   // Tokens the stream has reported so far; kept outside the attempt so a cut stream is still counted.
@@ -154,7 +160,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
       creditsCharged = credits(undefined, response.headers);
       const calls = new Map<number, ChatToolCall>();
       const emit = (piece: string) => {
-        const visible = filter.push(piece);
+        const visible = toolMarkup.push(filter.push(piece));
         if (!visible) return;
         text += visible;
         request.onText?.(visible);
@@ -219,7 +225,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
           return fail('The language model returned an unreadable reply');
         }
       } else line(pending);
-      const rest = filter.flush();
+      const rest = toolMarkup.push(filter.flush()) + toolMarkup.flush();
       if (rest) {
         text += rest;
         request.onText?.(rest);
@@ -229,7 +235,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
       if (!output) output = Math.ceil((text.length + toolCalls.reduce((sum, call) => sum + call.arguments.length, 0)) / 4);
       counted = true;
       options.tokens?.add(input, output);
-      if (!text.trim() && !toolCalls.length) return fail('The language model returned an empty reply');
+      if (!text.trim() && !toolCalls.length) return fail(toolMarkup.sawTag ? 'The language model returned an unstructured tool call' : 'The language model returned an empty reply');
       return finish({ status: 'ok', text, toolCalls, inputTokens: input, outputTokens: output });
     } catch (error) {
       if (!counted && (input || output)) options.tokens?.add(input, output);
