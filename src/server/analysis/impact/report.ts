@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { localGitPath, prepareMergeBlobs, readFilePatch, skipDetail } from '../../merges/index.ts';
 import { type ChangedPath, inspectLandedChanges } from '../../git/index.ts';
-import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileNodeId, indexRevision, isReferenceTarget, isSourcePath, searchDepth } from '../../indexing/index.ts';
+import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileKind, fileNodeId, indexRevision, isReferenceTarget, isSourcePath, searchDepth } from '../../indexing/index.ts';
 import { type MergeRecord, type RepositoryRecord, repositoryId } from '../../repositories/index.ts';
 import { collectFileEffects } from './collect-effects.ts';
 import type { EffectSection } from './file-effects.ts';
@@ -68,7 +68,7 @@ export interface ImpactFinding {
 }
 
 export interface CoverageLimit {
-  /** `dependents-checked` and `dependents-unchecked` are plain statements about the search for importers; they carry no item count. */
+  /** Each limit describes its own scope. Counts can overlap and must not be added across limits. */
   kind: 'out-of-scope' | 'unresolved-reference' | 'dependents-checked' | 'dependents-unchecked';
   detail: string;
   count: number;
@@ -126,12 +126,16 @@ const rank = (limit: CoverageLimit) => (limit.kind.startsWith('dependents') ? 0 
 
 const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
-const gapKinds = {
-  'unresolved-module': 'unresolved-reference',
-  'unresolved-export': 'unresolved-reference',
-  'dynamic-import': 'unresolved-reference',
-  'out-of-scope': 'out-of-scope',
+const referenceLimits = {
+  'unresolved-module': { kind: 'unresolved-reference', detail: 'A module referenced by the changed code could not be located in the revision.' },
+  'unresolved-export': { kind: 'unresolved-reference', detail: 'A named export referenced by the changed code could not be resolved.' },
+  'dynamic-import': { kind: 'unresolved-reference', detail: 'A dynamic import has a target that cannot be determined from the source.' },
+  'external-module': { kind: 'out-of-scope', detail: 'An external package or aliased module was not resolved within the indexed source.' },
+  'out-of-scope': { kind: 'out-of-scope', detail: 'A reference points outside the indexed part of this revision.' },
 } as const;
+const missingIndex = 'No graph index was available to trace dependencies for these changes.';
+const fileLevelOnly = 'These file types are compared at file level; their dependents are not traced.';
+const unsupportedCode = 'The dependency index does not support the language of these changed files.';
 
 export async function buildImpactReport(
   repository: RepositoryRecord,
@@ -175,7 +179,7 @@ export async function buildImpactReport(
   const addLimit = (key: string, limit: Omit<CoverageLimit, 'count' | 'paths'>, path: string, count = 1) => {
     const known = limits.get(key) ?? { ...limit, count: 0, paths: [] };
     known.count += count;
-    if (path && !known.paths.includes(path)) known.paths.push(path);
+    if (path && known.paths.length < 100 && !known.paths.includes(path)) known.paths.push(path);
     limits.set(key, known);
   };
 
@@ -235,10 +239,18 @@ export async function buildImpactReport(
   for (const file of [...files].sort((left, right) => compare(left.path, right.path))) {
     if (!isSourcePath(file.path)) {
       const finding = referencedFinding(file);
-      if (finding) findings.push(finding);
+      if (finding) {
+        findings.push(finding);
+      } else {
+        const reason = isReferenceTarget(file.path)
+          ? (snapshots ? 'These changed files were absent from the dependency index.' : missingIndex)
+          : (fileKind(file.path) === 'code-other' ? unsupportedCode : fileLevelOnly);
+        addLimit(reason, { kind: 'out-of-scope', detail: reason }, file.path);
+      }
       continue;
     }
     if (!snapshots || !options.graph) {
+      addLimit(missingIndex, { kind: 'out-of-scope', detail: missingIndex }, file.path);
       findings.push(unavailableFinding(file, indexedLanguage(file.path), 'No graph index is available, so this change stays file-level.'));
       continue;
     }
@@ -281,18 +293,26 @@ export async function buildImpactReport(
       });
     }
 
-    const gapSide = file.status === 'D' ? beforeKey : afterKey;
-    for (const gap of graph.readGaps(gapSide, { path: file.path, limit: 1000 })) {
-      if (gap.kind === 'unreadable-file') {
-        const reason = gap.detail.replace(/^File was not read: /, '');
-        addLimit(`unread:${reason}`, { kind: 'out-of-scope', detail: `Some changed files stay file-level because ${reason}.` }, file.path);
-        continue;
-      }
-      if (gap.kind === 'budget' && gap.path === file.path) continue;
-      const kind = gapKinds[gap.kind as keyof typeof gapKinds];
-      if (kind !== 'unresolved-reference') continue;
-      addLimit(kind, { kind, detail: 'Changed files contain references that could not be resolved to a source symbol.' }, file.path);
+    // A removed symbol in an otherwise surviving file is traced on the before revision.
+    // One file can have repeated gaps on either side. Count it once per reason, not once per reference.
+    const sides = new Set(seeds.map((seed) => seed.side));
+    if (!sides.size) {
+      const reason = 'No indexed endpoint was available on the changed side of these files.';
+      addLimit(reason, { kind: 'out-of-scope', detail: reason }, file.path);
+      sides.add(file.status === 'D' ? 'before' : 'after');
     }
+    const fileLimits = new Map<string, Omit<CoverageLimit, 'paths' | 'count'>>();
+    for (const side of sides) {
+      for (const gap of graph.readGaps(sideKey(side), { path: file.path, limit: 1000 })) {
+        if (gap.kind === 'unreadable-file') {
+          const reason = gap.detail.replace(/^File was not read: /, '');
+          fileLimits.set(`unread:${reason}`, { kind: 'out-of-scope', detail: `Symbol analysis was unavailable: ${reason}.` });
+        } else if (Object.hasOwn(referenceLimits, gap.kind)) {
+          fileLimits.set(gap.kind, referenceLimits[gap.kind as keyof typeof referenceLimits]);
+        }
+      }
+    }
+    for (const [key, limit] of fileLimits) addLimit(key, limit, file.path);
     if (patch.state !== 'available') {
       addLimit('patch', { kind: 'out-of-scope', detail: 'Some hunks could not be read, so those files stay file-level.' }, file.path);
     }
@@ -378,19 +398,19 @@ function dependentLimits(
   ];
   if (unchecked > 0) {
     const reasons = [...new Set(gaps.map((gap) => gap.detail.slice('Not checked because '.length)))].slice(0, 3);
-    const detail = `${unchecked} ${unchecked === 1 ? 'candidate file' : 'candidate files'} could not be checked: ${reasons.join('; ')}`;
-    out.push({ kind: 'dependents-unchecked', detail: `${detail}. First: ${uncheckedPaths.slice(0, firstPaths).join(', ')}`, count: unchecked, paths: uncheckedPaths.slice(0, firstPaths) });
+    const detail = `At least ${unchecked} ${unchecked === 1 ? 'candidate file' : 'candidate files'} could not be checked${reasons.length ? ': ' + reasons.join('; ') : ''}`;
+    out.push({ kind: 'dependents-unchecked', detail: `${detail}.${uncheckedPaths.length ? ' First: ' + uncheckedPaths.slice(0, firstPaths).join(', ') : ''}`, count: unchecked, paths: uncheckedPaths.slice(0, firstPaths) });
   }
   if (notDownloaded > 0) {
     out.push({
       kind: 'dependents-unchecked',
-      detail: `${notDownloaded} source ${notDownloaded === 1 ? 'file is' : 'files are'} not downloaded yet, so ${notDownloaded === 1 ? 'it was' : 'they were'} not searched for importers`,
+      detail: `At least ${notDownloaded} source ${notDownloaded === 1 ? 'file is' : 'files are'} not downloaded yet, so ${notDownloaded === 1 ? 'it was' : 'they were'} not searched for importers`,
       count: notDownloaded,
       paths: [],
     });
   }
   if (oversized > 0) {
-    out.push({ kind: 'dependents-unchecked', detail: `${oversized} source ${oversized === 1 ? 'file exceeded' : 'files exceeded'} the fallback search size limit`, count: oversized, paths: [] });
+    out.push({ kind: 'dependents-unchecked', detail: `At least ${oversized} source ${oversized === 1 ? 'file exceeded' : 'files exceeded'} the fallback search size limit`, count: oversized, paths: [] });
   }
   return out;
 }

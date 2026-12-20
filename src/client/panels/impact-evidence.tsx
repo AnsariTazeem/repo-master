@@ -2,6 +2,8 @@ import { readSource, type ImpactReport, type ImpactStep, type RepositorySummary 
 import { citationSourceUrl } from '../chat-view.ts';
 import { useLoad } from '../hooks.ts';
 import { sourceWindow, spanLabel } from '../impact-graph.ts';
+import { isTestPath } from '../impact-groups.ts';
+import { describeEdge, edgeProofLabel, isPinnedRevision, proofForPath, type PathProof } from '../impact-proof.ts';
 import type { ImpactPathSelection } from './impact.tsx';
 
 function EdgeSource({ repository, step }: { repository: RepositorySummary; step: ImpactStep }) {
@@ -12,15 +14,12 @@ function EdgeSource({ repository, step }: { repository: RepositorySummary; step:
   );
   return (
     <section className="edge-source" aria-label="Source span">
-      <h3>
+      <h5>
         <code>{spanLabel(step)}</code>{' '}
         <a className="impact-source-link" href={citationSourceUrl(repository.id, { path: step.path, revision: step.revision, ...step.span })} target="_blank" rel="noreferrer">
           Open source on GitHub
         </a>
-      </h3>
-      <p>
-        {step.from.name} {step.kind} {step.to.name}
-      </p>
+      </h5>
       {!source || source.state === 'loading' ? (
         <p role="status">Reading the source…</p>
       ) : source.state === 'error' ? (
@@ -46,6 +45,31 @@ function EdgeSource({ repository, step }: { repository: RepositorySummary; step:
   );
 }
 
+function SuggestedChecks({ repository, resolved, comparison, proof }: {
+  repository: RepositorySummary;
+  resolved: ImpactPathSelection;
+  comparison: ImpactReport['comparison'];
+  proof: PathProof;
+}) {
+  const { finding, dependent } = resolved;
+  const change = finding.changed;
+  const prior = change.side === 'before';
+  // A test filename suggests an inspection target, not an assertion, passing test or covered behavior.
+  const testEdge = !prior && (dependent ? [dependent] : finding.dependents).find((candidate) =>
+    isTestPath(candidate.node.path) && proofForPath(finding, candidate, comparison) !== 'unverified',
+  )?.path[0];
+  return <section className="impact-next-check" aria-label="Suggested checks">
+    <h4>Suggested checks</h4>
+    {prior ? <p>Compare the earlier code with the file diff. Look for uses that may still need updating.</p> :
+      testEdge ? <p>Inspect <a href={citationSourceUrl(repository.id, { path: testEdge.path, revision: testEdge.revision, ...testEdge.span })}
+        target="_blank" rel="noreferrer"><code>{testEdge.path}:{testEdge.span.startLine}</code></a> to see which behavior it tests before running it.</p> :
+      dependent && proof === 'file' ? <p>Inspect the file reference to see whether it uses the part that changed.</p> :
+      dependent && proof === 'symbol' ? <p>Check whether the edit to <code>{change.name}</code> changes what <code>{dependent.node.name}</code> expects.</p> :
+      <p>Review the file diff and identify a test for the behavior that changed.</p>}
+    <p className="impact-note">No CI results checked.</p>
+  </section>;
+}
+
 /** The change and its dependency edges are independent pieces of evidence, pinned to the side that owns each line. */
 export function ImpactEvidence({ repository, resolved, comparison, onSelectEdge, onOpenDiff }: {
   repository: RepositorySummary;
@@ -57,8 +81,8 @@ export function ImpactEvidence({ repository, resolved, comparison, onSelectEdge,
   const { finding, dependent, step } = resolved;
   const change = finding.changed;
   const lines = change.lines;
-  const pinned = (edge: ImpactStep) => (edge.revision === comparison.before || edge.revision === comparison.landed)
-    && edge.path !== '' && edge.span.startLine > 0 && edge.span.endLine >= edge.span.startLine;
+  const proof = dependent ? proofForPath(finding, dependent, comparison) : 'unverified';
+  const active = dependent && step && dependent.path.includes(step) && proof !== 'unverified' ? step : undefined;
   return (
     <section className="impact-evidence-detail" aria-label={`Impact evidence for ${dependent?.node.name ?? change.name}`}>
       <h4>What changed</h4>
@@ -66,8 +90,8 @@ export function ImpactEvidence({ repository, resolved, comparison, onSelectEdge,
       <div className="impact-source-actions">
         {(['before', 'after'] as const).map((side) => {
           const line = lines?.[side];
-          if (!line) return null;
           const revision = side === 'before' ? comparison.before : comparison.landed;
+          if (!line || !Number.isSafeInteger(line) || line < 1 || !isPinnedRevision(revision)) return null;
           return (
             <a key={side} href={citationSourceUrl(repository.id, { path: change.path, revision, startLine: line, endLine: line })} target="_blank" rel="noreferrer">
               {side === 'before' ? 'Before' : 'After'}: line {line}
@@ -79,27 +103,26 @@ export function ImpactEvidence({ repository, resolved, comparison, onSelectEdge,
       {!lines?.before && !lines?.after && <p className="impact-note">No individual changed line was mapped for this finding.</p>}
       {dependent && <>
         <h4>Why it may be affected</h4>
-        {dependent.path.length > 0 && <p>
-          {dependent.node.name} has a source dependency on {change.name}{dependent.hops > 1 ? ` through ${dependent.hops} steps` : ''}.
-          {' '}This does not establish a runtime failure.
-        </p>}
-        {change.side === 'before' && <p className="impact-note">This path comes from the earlier revision; it does not establish a current caller.</p>}
-        {dependent.path.length === 0 ? <p>No source path was recorded for this result.</p> :
+        {proof === 'unverified' ? <p>No complete source path was verified for this result.</p> : <>
+          <p><span className="impact-proof-label">{proof === 'file' ? 'File reference only' :
+            dependent.path.length === 1 ? edgeProofLabel(dependent.path[0]) : 'Source dependency chain'}</span>{' · '}
+            {proof === 'file' ? 'At least one step identifies a file, not a specific symbol within it.' :
+              'The source shows a dependency, not a runtime outcome.'}</p>
+          {change.side === 'before' && <p className="impact-note">This path is from the earlier revision; it does not establish a current dependency.</p>}
           <ol className="impact-path" aria-label="Evidenced path">
             {dependent.path.map((edge, index) => (
               <li key={index}>
-                {pinned(edge) ? <button type="button" aria-pressed={step === edge} onClick={() => onSelectEdge(index)}>
-                  {edge.from.name} {edge.kind} {edge.to.name} · <code>{spanLabel(edge)}</code>
-                </button> : <span>{edge.from.name} → {edge.to.name}: no pinned source available</span>}
+                <button type="button" aria-pressed={step === edge} onClick={() => onSelectEdge(index)}>
+                  {edge.from.name}: {describeEdge(edge)} · <code>{spanLabel(edge)}</code>
+                </button>
               </li>
             ))}
-          </ol>}
-        {step && pinned(step) && <>
-          {step.basis === 'file' && <p className="impact-note">Resolved to a file, not an individual symbol.</p>}
-          <EdgeSource repository={repository} step={step} />
+          </ol>
+          {active && <EdgeSource repository={repository} step={active} />}
         </>}
       </>}
       {finding.traversal === 'unavailable' && <p className="impact-note">Dependents not assessed: {finding.reason}</p>}
+      <SuggestedChecks repository={repository} resolved={resolved} comparison={comparison} proof={proof} />
     </section>
   );
 }

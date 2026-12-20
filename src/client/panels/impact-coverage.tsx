@@ -1,0 +1,51 @@
+import type { ImpactReport } from '../api.ts';
+import type { describeImpactCoverage } from '../impact-coverage.ts';
+import { plural } from '../format.ts';
+
+type Coverage = ReturnType<typeof describeImpactCoverage>;
+
+export function ImpactCoverage({ report, coverage, onOpenChangedFiles }: {
+  report: ImpactReport;
+  coverage: Coverage;
+  onOpenChangedFiles: () => void;
+}) {
+  const { affected, limits } = coverage;
+  // Keep individual paths inside the disclosure, not on the first line of the report.
+  const lead = limits[0]?.detail.split('. First: ')[0];
+  return (
+    <div className="impact-summary impact-report-summary" role="region" aria-label="Impact summary">
+      <section className="impact-report-row" data-report-row="changed">
+        <h3>Changed</h3>
+        <div className="impact-report-value">
+          {report.summary.changedFiles ? <>
+            {plural(report.summary.changedFiles, 'file')} in the patch.{' '}
+            <button type="button" className="impact-report-link" onClick={onOpenChangedFiles}>View changed files</button>
+          </> : 'No files changed between these revisions.'}
+        </div>
+      </section>
+      <section className="impact-report-row" data-report-row="affected">
+        <h3>May be affected</h3>
+        <div className="impact-report-value">{affected}</div>
+      </section>
+      <section className="impact-report-row" data-report-row="unassessed">
+        <h3>Not assessed</h3>
+        <div className="impact-report-value">
+          {lead ?? 'Runtime behavior. This report traces source dependencies, not what ran.'}
+          {limits.length > 0 && <details className="impact-report-limits">
+            <summary>View coverage details</summary>
+            <ul aria-label="Coverage limits">
+              {limits.map(({ detail, paths }) => <li key={detail}>
+                {detail}
+                {paths.length > 0 && !detail.includes('. First: ') && <div className="impact-note">
+                  {paths.slice(0, 5).map((path, index) => <span key={path}>{index > 0 && ', '}<code>{path}</code></span>)}
+                  {paths.length > 5 && ' …'}
+                </div>}
+              </li>)}
+            </ul>
+            <p className="impact-note">Runtime behavior isn't checked by this report.</p>
+          </details>}
+        </div>
+      </section>
+    </div>
+  );
+}

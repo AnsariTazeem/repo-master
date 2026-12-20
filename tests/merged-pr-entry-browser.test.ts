@@ -1,4 +1,4 @@
-import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
@@ -22,12 +22,15 @@ async function submit(page: Page, value: string) {
 
 test('a pasted GitHub PR opens its own evidence, without replacing the repository workflow', async (ctx) => {
   const repo = createMergeRepo(ctx,
-    { 'validate.ts': validator, 'checkout.ts': consumer },
-    { 'validate.ts': validator.replace('>= 0', '> 0') },
-    { 'guide.md': 'A different PR.\n' },
+    { 'validate.ts': validator, 'checkout.ts': consumer, 'theme.css': 'body { color: blue; }\n',
+      'preview.ts': "import './theme.css';\n", 'tests/order.test.ts': "import { validName } from '../validate';\nexport function checkOrder() { return validName('sample'); }\n",
+      'standalone.ts': 'export function standalone() { return 1; }\n' },
+    { 'validate.ts': validator.replace('>= 0', '> 0'), 'theme.css': 'body { color: green; }\n', 'engine.kt': 'fun tick() = 1\n' },
+    { 'engine.kt': 'fun tick() = 2\n' },
+    { 'standalone.ts': 'export function standalone() { return 2; }\n' },
   );
   const [before, landed] = repo.commits;
-  const catalog = repo.repository([[7, 0, 1], [17, 1, 2]]);
+  const catalog = repo.repository([[7, 0, 1], [17, 1, 2], [18, 2, 3]]);
   const store = openStore(':memory:', [catalog]);
   const mocked = mockGithubFetch({
     '/repos/acme/app': { name: 'app', default_branch: 'main', owner: { login: 'acme' } },
@@ -64,7 +67,9 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     const dock = page.getByRole('region', { name: 'Report dock' });
     await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
     await dock.locator('[data-indexing]').waitFor();
-    strictEqual(await dock.locator('.impact-summary').count(), 0, 'pending impact is not presented as a completed report');
+    const pending = dock.locator('[data-indexing]');
+    match(await pending.innerText(), /checking what depends/i);
+    doesNotMatch(await dock.innerText(), /no (?:possible )?dependents found|0 (?:possible )?dependents/i, 'an unfinished search cannot report a result');
     await dock.getByRole('tab', { name: 'Diff' }).click();
     await dock.getByRole('button', { name: /validate\.ts/ }).first().click();
     await dock.getByText('return name.length > 0;', { exact: false }).first().waitFor();
@@ -76,10 +81,26 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await createIndexWorker({ store, gitRoot: repo.root }).drain();
     await ready;
     await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await dock.getByText('return name.length > 0;', { exact: false }).first().waitFor();
+    await dock.getByRole('tab', { name: 'Impact' }).click();
+    const row = (key: string) => dock.locator(`[data-report-row="${key}"]`);
+    await row('changed').getByRole('heading', { name: 'Changed', exact: true }).waitFor();
+    match(await row('changed').innerText(), /3 (?:changed )?files/i);
+    await row('affected').getByRole('heading', { name: 'May be affected', exact: true }).waitFor();
+    match(await row('affected').innerText(), /3 possible dependents/);
+    await row('unassessed').getByRole('heading', { name: 'Not assessed', exact: true }).waitFor();
+    match(await row('unassessed').innerText(), /language|unsupported|not support/i, 'the excluded Kotlin file has an actual coverage reason');
+    await row('unassessed').getByText('View coverage details', { exact: true }).click();
+    await row('unassessed').getByRole('list', { name: 'Coverage limits' }).getByText('engine.kt', { exact: true }).waitFor();
+    await row('changed').getByRole('button', { name: 'View changed files' }).click();
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
     await dock.getByRole('tab', { name: 'Impact' }).click();
     await dock.getByRole('button', { name: 'Show evidence for Checkout', exact: true }).click();
     const evidence = dock.getByRole('region', { name: 'Impact evidence for Checkout' });
     await evidence.getByText("return validName('order');", { exact: false }).waitFor();
+    await evidence.getByText('Call in source', { exact: true }).first().waitFor();
+    await evidence.getByRole('heading', { name: 'Suggested checks' }).waitFor();
+    match(await evidence.innerText(), /No CI results checked/i);
     const source = sourceUrls.find((url) => url.searchParams.get('path') === 'checkout.ts');
     ok(source, 'the proof loads the call site, not just the changed file');
     strictEqual(source.searchParams.get('revision'), landed);
@@ -87,6 +108,23 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     ok(links.includes(`${ownerUrl}/blob/${landed}/checkout.ts#L3`), 'call site link is pinned to the selected PR, not HEAD');
     ok(links.some(href => href.startsWith(`${ownerUrl}/blob/${before}/validate.ts#L`)), 'the changed lines include the before side');
     ok(links.some(href => href.startsWith(`${ownerUrl}/blob/${landed}/validate.ts#L`)), 'the changed lines include the landed side');
+    await dock.getByRole('button', { name: 'Show evidence for checkOrder', exact: true }).click();
+    const testFile = dock.getByRole('region', { name: 'Impact evidence for checkOrder' });
+    await testFile.getByRole('heading', { name: 'Suggested checks' }).waitFor();
+    const suggestion = testFile.getByRole('region', { name: 'Suggested checks' });
+    strictEqual(await suggestion.getByRole('link', { name: 'tests/order.test.ts:2', exact: true }).getAttribute('href'), `${ownerUrl}/blob/${landed}/tests/order.test.ts#L2`);
+    match(await testFile.innerText(), /No CI results checked/i);
+    doesNotMatch(await testFile.innerText(), /tests? (?:passed|failed)|verified by CI/i);
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await dock.getByRole('button', { name: 'Show evidence for preview.ts', exact: true }).click();
+    const file = dock.getByRole('region', { name: 'Impact evidence for preview.ts' });
+    await file.getByText('File reference only', { exact: true }).first().waitFor();
+    await file.getByText("import './theme.css';", { exact: false }).first().waitFor();
+    await file.getByRole('link', { name: 'Open source on GitHub' }).waitFor();
+    strictEqual(await file.getByRole('link', { name: 'Open source on GitHub' }).getAttribute('href'), `${ownerUrl}/blob/${landed}/preview.ts#L1`);
+    doesNotMatch(await file.innerText(), /Call in source|symbol call|runtime failure confirmed/i);
+    ok(await row('changed').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'summary fits the narrow report dock');
     strictEqual(readViews.includes('/api/repositories/acme/app/merges/17/view'), false, 'no fallback to the newer PR');
     const target = page.url();
     await page.reload();
@@ -99,6 +137,29 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
     strictEqual(new URL(page.url()).searchParams.get('merge'), '7');
     deepStrictEqual(errors, []);
+  });
+
+  await ctx.test('an unsupported-only change is not presented as a checked zero', async (sub) => {
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    sub.after(() => page.close());
+    await page.goto(origin);
+    await submit(page, `${ownerUrl}/pull/17`);
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    const result = dock.locator('[data-report-row=affected]');
+    await result.waitFor();
+    match(await result.innerText(), /No dependency search was performed/i);
+    doesNotMatch(await result.innerText(), /no dependents found|0 dependents/i);
+    match(await dock.locator('[data-report-row=unassessed]').innerText(), /language|unsupported|not support/i);
+  });
+
+  await ctx.test('a traced but unused symbol has a scoped zero', async (sub) => {
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    sub.after(() => page.close());
+    await page.goto(origin);
+    await submit(page, `${ownerUrl}/pull/18`);
+    const result = page.getByRole('region', { name: 'Report dock' }).locator('[data-report-row=affected]');
+    await result.waitFor();
+    match(await result.innerText(), /No dependents found in the code checked/i);
   });
 
   await ctx.test('an unmerged pull request returns a clear explanation instead of a workspace', async (sub) => {

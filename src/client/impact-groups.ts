@@ -1,5 +1,7 @@
 import type { ImpactFinding, ImpactReport, ImpactStep } from '../server/analysis/impact/report.ts';
 
+import { describeEdge } from './impact-proof.ts';
+
 export type DistanceId = 'direct' | 'one' | 'two' | 'further';
 
 export interface ImpactItem {
@@ -32,28 +34,11 @@ const testPath = /(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[^./]+$|_
 
 export const isTestPath = (path: string) => testPath.test(path);
 
-const verbs: Record<ImpactStep['kind'], string> = {
-  calls: 'Calls',
-  imports: 'Imports',
-  renders: 'Renders',
-  reexports: 'Re-exports',
-  'lazy-imports': 'Lazily imports',
-  references: 'References',
-  requires: 'Requires',
-  'asset-urls': 'Loads',
-  'css-imports': 'Imports style',
-  'css-urls': 'Uses',
-  'html-scripts': 'Loads script',
-  'html-styles': 'Loads style',
-  'html-assets': 'Loads',
-  'html-links': 'Links to',
-};
-
 /** Name the observed relationship; a test-file reference does not establish execution or coverage. */
-export function reasonFor(path: string, steps: readonly Pick<ImpactStep, 'kind' | 'to'>[]): string {
+export function reasonFor(path: string, steps: readonly Pick<ImpactStep, 'kind' | 'basis' | 'to'>[]): string {
   const first = steps[0];
-  if (!first) return 'Depends on the change';
-  return `${verbs[first.kind]} ${first.to.name}${isTestPath(path) ? ' (test file)' : ''}`;
+  if (!first) return 'No source path';
+  return `${describeEdge(first)}${isTestPath(path) ? ' (test file)' : ''}`;
 }
 
 /** Changed endpoints first, then dependents by distance from the change. Empty groups are left out. */

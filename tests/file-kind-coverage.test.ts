@@ -21,12 +21,14 @@ function setup(context: TestContext) {
 const effectFor = (report: ImpactReport, path: string) => report.effects.flatMap((section) => section.files).find((file) => file.path === path)!;
 const evidence = (report: ImpactReport, path: string) => effectFor(report, path).lines.filter((line) => line.path).map((line) => `${line.path}:${line.line}`);
 
-test('a merge that changes every common file kind has full coverage and no unavailable finding', async (context) => {
+test('a mixed merge distinguishes indexed findings from changes assessed only at file level', async (context) => {
   const { impact, overview } = setup(context);
   const report = await impact(kindMerges.mixed);
   strictEqual(report.state, 'available');
   ok(report.findings.every((finding) => finding.traversal === 'indexed'), JSON.stringify(report.findings.map((finding) => [finding.changed.path, finding.traversal])));
-  ok(report.coverage.limits.every((limit) => limit.kind.startsWith('dependents')), JSON.stringify(report.coverage.limits));
+  deepStrictEqual(report.coverage.limits.filter((limit) => limit.kind === 'out-of-scope').map((limit) => limit.paths), [
+    ['README.md', 'package-lock.json', 'package.json'],
+  ]);
   const summary = await overview(kindMerges.mixed);
   strictEqual(summary.coverage.state, 'full');
   ok(!/unavailable|Not analyzed/.test(summary.coverage.sentence), summary.coverage.sentence);
@@ -64,7 +66,9 @@ test('a merge of only docs and config shows a neutral line and no warning', asyn
   const { impact, overview } = setup(context);
   const report = await impact(kindMerges.docsAndConfig);
   deepStrictEqual(report.findings.map((finding) => [finding.changed.path, finding.traversal, finding.dependents.length]), [['config.yml', 'indexed', 0]]);
-  ok(report.coverage.limits.every((limit) => limit.kind.startsWith('dependents')), JSON.stringify(report.coverage.limits));
+  deepStrictEqual(report.coverage.limits.filter((limit) => limit.kind === 'out-of-scope').map((limit) => limit.paths), [
+    ['.github/workflows/ci.yml', 'README.md'],
+  ]);
   const ci = effectFor(report, '.github/workflows/ci.yml').lines.map((line) => line.text);
   deepStrictEqual(ci, ['Jobs changed: test', 'Steps of test changed: Test']);
   const summary = await overview(kindMerges.docsAndConfig);
@@ -76,7 +80,9 @@ test('a merge of only docs and config shows a neutral line and no warning', asyn
 test('Ruby and C# files are listed at file level, never as unavailable', async (context) => {
   const { impact, overview } = setup(context);
   const report = await impact(kindMerges.otherLanguages);
-  deepStrictEqual(report.coverage.limits, []);
+  deepStrictEqual(report.coverage.limits.map(({ kind, count, paths }) => [kind, count, paths]), [
+    ['out-of-scope', 2, ['Tool/Program.cs', 'lib/report.rb']],
+  ]);
   deepStrictEqual(report.effects.map((section) => [section.group, section.files.map((file) => file.summary)]), [['file-level', ['Listed at file level', 'Listed at file level']]]);
   const summary = await overview(kindMerges.otherLanguages);
   strictEqual(summary.coverage.state, 'file-level');

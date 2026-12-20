@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
+import { buildImpactReport, type ImpactReport } from '../src/server/analysis/impact/report.ts';
 import { openStore } from '../src/server/store/store.ts';
 
 /** A throwaway repository at `<root>/acme/app.git` with two commits. */
@@ -35,7 +35,7 @@ function createMerge(context: TestContext, first: Record<string, string>, second
   const app = createApp({ gitRoot: root, catalog, graph: store.graph });
   context.after(() => app.close());
   const impact = async (query = '') => (await app.inject(`/api/repositories/acme/app/merges/7/impact${query}`)).json() as ImpactReport;
-  return { before, landed, impact, app };
+  return { before, landed, impact, app, root, repository: catalog[0] };
 }
 
 const util = 'export function helper() {\n  return 1;\n}\n\nexport function other() {\n  return 2;\n}\n';
@@ -71,10 +71,12 @@ test('reports changed symbols, dependents with hop counts and evidenced paths', 
 
   const guide = report.findings.find((finding) => finding.changed.path === 'docs/guide.md')!;
   strictEqual(guide, undefined, 'documentation is not a finding without symbols');
-  deepStrictEqual(report.coverage.limits, [{ kind: 'dependents-checked', detail: 'Checked 3 files that import the changed code', count: 3, paths: [] }]);
+  deepStrictEqual(report.coverage.limits.map(({ kind, paths }) => ({ kind, paths })), [
+    { kind: 'dependents-checked', paths: [] }, { kind: 'out-of-scope', paths: ['docs/guide.md'] },
+  ]);
   const docs = report.effects.find((section) => section.group === 'docs')!;
   strictEqual(docs.files[0].path, 'docs/guide.md');
-  strictEqual(docs.files[0].summary, 'Documentation only; no runtime effect');
+  strictEqual(docs.files[0].summary, 'Documentation changed');
 });
 
 test('expands one finding to five hops and rejects invalid depths', async (context) => {
@@ -111,7 +113,7 @@ test('changed lines outside any symbol become a file-level finding with its impo
   deepStrictEqual(file.dependents.map((item) => `${item.node.path}:${item.hops}:${item.path[0].kind}`), ['ui/Card.tsx:1:imports', 'ui/Page.tsx:2:imports']);
 });
 
-test('a Kotlin-only merge is listed at file level without a coverage limit', async (context) => {
+test('a Kotlin-only merge lists the change but reports why dependencies were not assessed', async (context) => {
   const merge = createMerge(
     context,
     { 'cmd/Main.kt': 'fun main() {}\n', 'README.md': '# App\n' },
@@ -120,7 +122,10 @@ test('a Kotlin-only merge is listed at file level without a coverage limit', asy
   const report = await merge.impact();
   strictEqual(report.state, 'available');
   deepStrictEqual(report.findings, []);
-  deepStrictEqual(report.coverage.limits, []);
+  deepStrictEqual(report.coverage.limits.map(({ kind, count, paths }) => [kind, count, paths]), [
+    ['out-of-scope', 1, ['cmd/Main.kt']],
+  ]);
+  ok(report.coverage.limits[0].detail.includes('does not support the language'));
   deepStrictEqual(
     report.effects.map((section) => [section.group, section.files.map((file) => [file.path, file.summary])]),
     [['file-level', [['cmd/Main.kt', 'Listed at file level']]]],
@@ -190,4 +195,31 @@ test('a reader can verify both sides of the edit and every dependency edge again
   deepStrictEqual(await Promise.all(path.map((edge) => read(edge.revision, edge.path, edge.span.startLine))), [
     'return <Card />;', 'return helper();',
   ]);
+});
+
+test('zero resolved dependents with an indexed endpoint differs from an unavailable index', async (context) => {
+  const merge = createMerge(context, { 'lib/util.ts': util }, { 'lib/util.ts': util.replace('return 1;', 'return 11;') });
+  const indexed = await merge.impact();
+  strictEqual(indexed.summary.dependents, 0);
+  ok(indexed.findings.length && indexed.findings.every((item) => item.traversal === 'indexed'));
+  deepStrictEqual(indexed.coverage.limits.map((limit) => limit.kind), ['dependents-checked']);
+
+  const noIndex = await buildImpactReport(merge.repository, merge.repository.merges[0], { gitRoot: merge.root });
+  strictEqual(noIndex.state, 'available');
+  if (noIndex.state !== 'available') throw Error('Expected a file-level comparison');
+  strictEqual(noIndex.summary.changedFiles, 1);
+  ok(noIndex.findings.length && noIndex.findings.every((item) => item.traversal === 'unavailable'));
+  deepStrictEqual(noIndex.coverage.limits.map((limit) => [limit.kind, limit.paths]), [['out-of-scope', ['lib/util.ts']]]);
+});
+
+test('separates computed imports from missing static imports and counts a file once per reason', async (context) => {
+  const merge = createMerge(context, { 'lib/util.ts': util }, {
+    'lib/util.ts': "import 'some-external-package';\nimport './missing-a';\nimport './missing-b';\nexport function load(name: string) { return import(name); }\n",
+  });
+  const report = await merge.impact();
+  const limits = report.coverage.limits.filter((item) => item.kind === 'unresolved-reference');
+  deepStrictEqual(limits.map(({ count, paths }) => [count, paths]), [[1, ['lib/util.ts']], [1, ['lib/util.ts']]]);
+  ok(report.coverage.limits.some((limit) => limit.kind === 'out-of-scope' && limit.detail.includes('external package')));
+  ok(limits.some((limit) => limit.detail.includes('dynamic import')));
+  ok(limits.some((limit) => limit.detail.includes('could not be located')));
 });

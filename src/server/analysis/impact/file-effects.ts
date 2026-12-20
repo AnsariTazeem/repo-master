@@ -530,7 +530,7 @@ function docsEffect({ before, after, hunks }: EffectInput): Pick<FileEffect, 'su
   const sides = { added: headingsOf(after), removed: headingsOf(before) };
   const headings = unique(changedLines(hunks).flatMap((entry) => sides[entry.side].get(entry.line) ?? [])).sort(compare);
   return {
-    summary: 'Documentation only; no runtime effect',
+    summary: 'Documentation changed',
     lines: headings.length ? [{ text: `Changed headings: ${names(headings)}` }] : [],
   };
 }
