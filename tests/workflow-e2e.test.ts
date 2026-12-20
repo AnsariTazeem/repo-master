@@ -302,7 +302,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await dock.getByText(/Coverage:/).waitFor();
     await check('overview');
     await dock.getByRole('tab', { name: 'Impact' }).click();
-    await dock.getByText(/possible effects/).waitFor();
+    await dock.getByRole('tabpanel', { name: 'Impact' }).getByText(/possible dependents? found in the indexed source\./).waitFor();
     await banner.getByText(/changed symbols? ·/).waitFor();
     ok(/\d+ impacted files?/.test(await banner.innerText()), 'the banner counts impacted files');
     await check('impact');

@@ -64,7 +64,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     const dock = page.getByRole('region', { name: 'Report dock' });
     await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
     await dock.locator('[data-indexing]').waitFor();
-    strictEqual(await dock.getByText(/0 possible effects/i).count(), 0);
+    strictEqual(await dock.locator('.impact-summary').count(), 0, 'pending impact is not presented as a completed report');
     await dock.getByRole('tab', { name: 'Diff' }).click();
     await dock.getByRole('button', { name: /validate\.ts/ }).first().click();
     await dock.getByText('return name.length > 0;', { exact: false }).first().waitFor();
