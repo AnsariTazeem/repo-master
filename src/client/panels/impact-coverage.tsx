@@ -9,7 +9,7 @@ export function ImpactCoverage({ report, coverage, onOpenChangedFiles }: {
   coverage: Coverage;
   onOpenChangedFiles: () => void;
 }) {
-  const { affected, limits } = coverage;
+  const { affected, counts, limits } = coverage;
   // Keep individual paths inside the disclosure, not on the first line of the report.
   const lead = limits[0]?.detail.split('. First: ')[0];
   return (
@@ -25,12 +25,18 @@ export function ImpactCoverage({ report, coverage, onOpenChangedFiles }: {
       </section>
       <section className="impact-report-row" data-report-row="affected">
         <h3>May be affected</h3>
-        <div className="impact-report-value">{affected}</div>
+        <div className="impact-report-value">
+          {affected ?? <dl className="impact-counts">
+            <div><dt>Direct symbols (1 hop)</dt><dd data-count="direct-symbols">{counts.directSymbols}</dd></div>
+            <div><dt>Indirect symbols (2+ hops)</dt><dd data-count="indirect-symbols">{counts.indirectSymbols}</dd></div>
+            <div><dt>Files with file-level references</dt><dd data-count="file-references">{counts.fileReferenceFiles}</dd></div>
+          </dl>}
+        </div>
       </section>
       <section className="impact-report-row" data-report-row="unassessed">
         <h3>Not assessed</h3>
         <div className="impact-report-value">
-          {lead ?? 'Runtime behavior. This report traces source dependencies, not what ran.'}
+          {lead ?? 'No additional limits reported for this search.'}
           {limits.length > 0 && <details className="impact-report-limits">
             <summary>View coverage details</summary>
             <ul aria-label="Coverage limits">
@@ -42,10 +48,10 @@ export function ImpactCoverage({ report, coverage, onOpenChangedFiles }: {
                 </div>}
               </li>)}
             </ul>
-            <p className="impact-note">Runtime behavior isn't checked by this report.</p>
           </details>}
         </div>
       </section>
+      <p className="impact-runtime-note">Runtime behavior not tested.</p>
     </div>
   );
 }
