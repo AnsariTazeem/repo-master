@@ -3487,6 +3487,35 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.impact-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .125rem 1rem;
+  margin: 0;
+}
+
+.impact-counts > div {
+  display: flex;
+  align-items: baseline;
+  gap: .35rem;
+}
+
+.impact-counts > div:last-child {
+  flex-basis: 100%;
+}
+
+.impact-counts dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.impact-runtime-note {
+  margin: 0;
+  padding-bottom: .5rem;
+  color: var(--muted-foreground);
+}
+
 .impact-report-value p {
   margin: 0;
 }

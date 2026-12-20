@@ -302,7 +302,10 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await dock.getByText(/Coverage:/).waitFor();
     await check('overview');
     await dock.getByRole('tab', { name: 'Impact' }).click();
-    await dock.getByRole('tabpanel', { name: 'Impact' }).getByText(/possible dependents? found in the indexed source\./).waitFor();
+    const breakdown = dock.getByRole('tabpanel', { name: 'Impact' }).locator('[data-report-row=affected]');
+    await breakdown.getByRole('heading', { name: 'May be affected', exact: true }).waitFor();
+    const directSymbols = breakdown.locator('[data-count=direct-symbols]');
+    ok(Number(await directSymbols.innerText()) > 0, 'the indexed fixture has direct symbol-level dependents');
     await banner.getByText(/changed symbols? ·/).waitFor();
     ok(/\d+ impacted files?/.test(await banner.innerText()), 'the banner counts impacted files');
     await check('impact');
