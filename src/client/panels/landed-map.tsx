@@ -69,7 +69,7 @@ export function LandedMap({
 
   let body;
   if (!repository) body = null;
-  else if (impact) body = <ImpactPathMap selection={impact} onSelectEdge={onSelectEdge} />;
+  else if (impact) body = <ImpactPathMap selection={impact} comparison={impactReport?.comparison} onSelectEdge={onSelectEdge} />;
   else if (revision && packageMap) {
     body = (
       <PackageMapView

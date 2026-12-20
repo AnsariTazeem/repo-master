@@ -16,7 +16,7 @@ export const viewCacheMigration = `
 `;
 
 /** Bumped when the analysis behind a view changes; older rows are then never read and age out. */
-export const analysisVersion = 3;
+export const analysisVersion = 4;
 /** Most bytes of cached views one repository may hold before its least recently used views are dropped. */
 export const defaultViewCacheBytes = 16 * 1024 * 1024;
 

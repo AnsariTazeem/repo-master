@@ -73,7 +73,7 @@ test('data files list changed top-level keys and docs list changed headings', ()
   deepStrictEqual(lines('d.yml', 'a: 1\nb:\n  x: 1\n', 'a: 1\nb:\n  x: 2\n'), ['Top-level keys changed: b']);
   const patch = '@@ -1,4 +1,4 @@\n # Title\n ## Setup\n-old\n+new\n';
   const docs = describeFileEffect(input('docs/a.md', '# Title\n## Setup\nold\n', '# Title\n## Setup\nnew\n', { hunks: parseHunks(patch) }))!;
-  strictEqual(docs.summary, 'Documentation only; no runtime effect');
+  strictEqual(docs.summary, 'Documentation changed');
   deepStrictEqual(docs.lines.map((line) => line.text), ['Changed headings: Setup']);
 });
 

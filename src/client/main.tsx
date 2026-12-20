@@ -228,6 +228,8 @@ function Workspace() {
                     content: mergeNotice ?? (
                       <ImpactPanel
                         basis={merge?.basis}
+                        changedFiles={inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : undefined}
+                        onOpenChangedFiles={() => { actions.setReportTab('diff'); document.getElementById('report-diff-tab')?.focus(); }}
                         repository={repository!}
                         impact={repository && merge ? impact : undefined}
                         selection={impactSelection}

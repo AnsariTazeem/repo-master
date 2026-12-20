@@ -1365,7 +1365,8 @@ textarea:hover {
 }
 
 .impact-limits h3,
-.edge-source h3 {
+.edge-source h3,
+.impact-evidence-detail .edge-source h5 {
   margin: 0 0 0.25rem;
   font-size: 0.9375rem;
   overflow-wrap: anywhere;
@@ -3455,6 +3456,99 @@ textarea:disabled {
 .impact-source-actions a, .impact-source-link { color: inherit; text-underline-offset: .15em; }
 .impact-source-link { font: normal .75rem var(--font-sans, sans-serif); white-space: nowrap; }
 .impact-evidence-detail .edge-source { overflow-x: auto; }
+
+.impact-report-summary {
+  container-type: inline-size;
+  margin-bottom: .85rem;
+  border-block: 1px solid var(--border);
+}
+
+.impact-report-row {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: .125rem .75rem;
+  padding-block: .5rem;
+}
+
+.impact-report-row + .impact-report-row {
+  border-top: 1px solid var(--border);
+}
+
+.impact-report-row h3 {
+  margin: 0;
+  font-size: .8125rem;
+  font-weight: 650;
+}
+
+.impact-report-value {
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.impact-report-value p {
+  margin: 0;
+}
+
+.impact-report-link {
+  padding: 0 .125rem;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
+
+.impact-report-limits > summary,
+.impact-report-context > summary {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  padding-block: .1875rem;
+  font-size: .8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.impact-report-limits[open] > summary,
+.impact-report-context[open] > summary {
+  margin-bottom: .375rem;
+}
+
+.impact-report-limits ul {
+  margin: .25rem 0 .5rem;
+  padding-inline-start: 1.2rem;
+}
+
+.impact-report-limits li + li {
+  margin-top: .375rem;
+}
+
+.impact-report-context {
+  margin-block: .75rem;
+}
+
+@container (max-width: 22rem) {
+  .impact-report-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+.impact-item > :is(.impact-endpoint, .impact-dependent-button) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.impact-proof-label {
+  color: var(--foreground);
+  font: 600 .8125rem/1.45 var(--font-sans);
+}
+
+.impact-next-check {
+  margin-top: .625rem;
+  padding-top: .625rem;
+  border-top: 1px solid var(--border);
+}
 
 .impact-focus {
   padding: 0.125rem 0.5rem;
