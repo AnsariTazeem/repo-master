@@ -5,7 +5,7 @@ import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type
 import { type MergeRecord, type RepositoryRecord, repositoryId } from '../../repositories/index.ts';
 import { collectFileEffects } from './collect-effects.ts';
 import type { EffectSection } from './file-effects.ts';
-import { mapHunksToSymbols, type HunkRef } from './changed-symbols.ts';
+import { mapHunksToSymbols, type ChangedLines, type HunkRef } from './changed-symbols.ts';
 import {
   impactDefaults,
   normalizeBudgets,
@@ -55,6 +55,8 @@ export interface ImpactFinding {
     /** Which revision the endpoint was found in. */
     side: 'after' | 'before';
     hunks: HunkRef[];
+    /** First mapped change on each side, when a textual patch was available. */
+    lines?: ChangedLines;
   };
   traversal: 'indexed' | 'unavailable';
   /** Why no dependents were searched, when traversal is unavailable. */
@@ -254,13 +256,13 @@ export async function buildImpactReport(
     const patch = await readFilePatch(repositoryPath, merge.before, merge.landed, file.path);
     const hunks = patch.state === 'available' ? patch.hunks : [];
     const mapped = mapHunksToSymbols(hunks, { after, before });
-    const seeds: Array<{ node: GraphNode; side: 'after' | 'before'; scope: 'symbol' | 'file'; hunks: HunkRef[] }> = mapped.symbols.map((entry) => ({
-      node: entry.node, side: entry.side, scope: 'symbol', hunks: entry.hunks,
+    const seeds: Array<{ node: GraphNode; side: 'after' | 'before'; scope: 'symbol' | 'file'; hunks: HunkRef[]; lines: ChangedLines }> = mapped.symbols.map((entry) => ({
+      node: entry.node, side: entry.side, scope: 'symbol', hunks: entry.hunks, lines: entry.lines,
     }));
     if (patch.state !== 'available' || mapped.unassigned.length || !seeds.length) {
       const side = file.status === 'D' ? 'before' : 'after';
       const node = (side === 'after' ? after : before).find((candidate) => candidate.kind === 'file');
-      if (node) seeds.push({ node, side, scope: 'file', hunks: mapped.unassigned });
+      if (node) seeds.push({ node, side, scope: 'file', hunks: mapped.unassigned, lines: mapped.unassignedLines });
     }
 
     for (const seed of seeds) {
@@ -270,7 +272,7 @@ export async function buildImpactReport(
       const { dependents, hidden } = reach(graph, key, seed.node.id, budgets);
       findings.push({
         id: `finding:${seed.node.id}`,
-        changed: { ...nodeRef, effect: 'direct', scope: seed.scope, status: file.status, side: seed.side, hunks: seed.hunks },
+        changed: { ...nodeRef, effect: 'direct', scope: seed.scope, status: file.status, side: seed.side, hunks: seed.hunks, lines: seed.lines },
         traversal: 'indexed',
         depth: budgets.depth,
         budgets,

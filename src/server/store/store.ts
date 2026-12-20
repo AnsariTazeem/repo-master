@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { AppError } from '../errors.ts';
 import { defaultDatabasePath } from '../config/index.ts';
 import { type GraphStore, type PublishInput, blobParseMigration, createGraphStore, graphMigration, indexerVersion } from '../indexing/index.ts';
 import { type EmbeddingStore, createEmbeddingStore, embeddingMigration } from '../embeddings/index.ts';
@@ -129,6 +130,8 @@ export const migrations = [
   blobParseMigration,
   `ALTER TABLE graph_snapshots ADD COLUMN scope TEXT;`,
   `ALTER TABLE import_jobs ADD COLUMN index_version TEXT;`,
+  // Direct links can add a PR outside the imported branch history window.
+  `ALTER TABLE merges ADD COLUMN history_listed INTEGER NOT NULL DEFAULT 1;`,
 ];
 
 export const defaultMergeLimit = 30;
@@ -154,6 +157,8 @@ export interface ImportRequest {
   limit?: number;
   maxAttempts?: number;
   mode?: ImportMode;
+  /** A single verified GitHub merge, independent of the normal history cursor. */
+  target?: MergeRecord;
   /** Visitor who asked for the import; jobs are shared fairly between visitors. */
   visitorId?: string;
   /** Earliest time the job may start; defaults to the enqueue time. */
@@ -229,6 +234,7 @@ export interface ImportJob {
   branch: string;
   limit: number;
   mode: ImportMode;
+  targetNumber?: number;
   attempt: number;
   maxAttempts: number;
   token: string;
@@ -394,7 +400,7 @@ export interface Store extends CatalogSource, VisitorCollections {
   addEmbedTokens(tokens: number, now?: number): void;
   jobState(jobId: number): JobState | undefined;
   setRepositoryStatus(repositoryId: number, status: ImportStatus, reason?: string): void;
-  mergeStatuses(repositoryId: number): Map<number, ImportStatus>;
+  mergeStatuses(repositoryId: number, historyOnly?: boolean): Map<number, ImportStatus>;
   importCursor(repositoryId: number, branch: string): ImportCursor | undefined;
   saveImportCursor(repositoryId: number, branch: string, cursor: ImportCursor): void;
   /** Earliest merge time among merges that are not yet imported, if any. */
@@ -420,7 +426,10 @@ export interface Store extends CatalogSource, VisitorCollections {
   /** Repositories whose Git data size has never been recorded. */
   unmeasuredRepositories(): { id: number; owner: string; name: string }[];
   /** Inserts a merge; an existing ready or partial merge is never changed. */
-  saveMerge(repositoryId: number, merge: MergeRecord): void;
+  saveMerge(repositoryId: number, merge: MergeRecord, historyListed?: boolean): void;
+  includeInHistory(repositoryId: number, numbers: number[]): void;
+  importTarget(repositoryId: number, number: number): { number: number; mergedAt: string; title?: string; author?: string } | undefined;
+  setTargetImportState(repositoryId: number, number: number, status: 'queued' | 'failed', reason: string): void;
 }
 
 export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = []): Store {
@@ -490,6 +499,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     branch: String(row.branch),
     limit: Number(row.merge_limit),
     mode: row.mode === 'older' ? 'older' : 'refresh',
+    ...(row.merge_number != null ? { targetNumber: Number(row.merge_number) } : {}),
     attempt: Number(row.attempts) + 1,
     maxAttempts: Number(row.max_attempts),
     token,
@@ -526,12 +536,12 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   const nextFair = (kind: 'import' | 'index', now: number, { perVisitor = 0, perRepository = 0 }: ClaimOptions): number | undefined => {
     const join = kind === 'index' ? 'JOIN merges m ON m.repository_id = j.repository_id AND m.number = j.merge_number' : '';
     const atCapacity = new Set(
-      kind === 'index' && perRepository > 0
+      perRepository > 0
         ? db.prepare(
             `SELECT repository_id FROM import_jobs
-             WHERE kind = 'index' AND status = 'running' AND lease_expires_at > ?
+             WHERE kind = ? AND status = 'running' AND lease_expires_at > ?
              GROUP BY repository_id HAVING COUNT(*) >= ?`,
-          ).all(now, perRepository).map((row) => Number(row.repository_id))
+          ).all(kind, now, perRepository).map((row) => Number(row.repository_id))
         : [],
     );
     const expired = db
@@ -676,6 +686,10 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     embeddings,
     summaries,
     viewCache,
+    hasRequestedImport: (owner, name, number) => Boolean(db.prepare(
+      `SELECT 1 FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
+       WHERE r.owner = ? AND r.name = ? AND j.kind = 'import' AND j.merge_number = ? AND j.status IN ('queued','running') LIMIT 1`,
+    ).get(owner, name, number)),
     repositories: () => {
       const olderRepositories = new Set(
         db
@@ -766,6 +780,10 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     enqueueImport: (request, now) =>
       transaction(() => {
         const branch = request.branch ?? request.defaultBranch;
+        const previous = request.target ? db.prepare('SELECT branch, default_branch FROM repositories WHERE owner = ? AND name = ?').get(request.owner, request.name) : undefined;
+        if (previous && (previous.branch || previous.default_branch) && (previous.branch || previous.default_branch) !== branch) {
+          throw new AppError('conflict', 'The tracked branch changed while opening this PR. Try its link again.');
+        }
         db.prepare(
           `INSERT INTO repositories (owner, name, default_branch, branch, status) VALUES (?, ?, ?, ?, 'queued')
            ON CONFLICT (owner, name) DO UPDATE SET default_branch = excluded.default_branch, branch = excluded.branch`,
@@ -775,16 +793,20 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ?').get(request.owner, request.name)?.id,
         );
         const pending = db
-          .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'import' AND status IN ('queued', 'running') ORDER BY id LIMIT 1")
-          .get(repositoryId);
+          .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'import' AND merge_number IS ? AND status IN ('queued', 'running') ORDER BY id LIMIT 1")
+          .get(repositoryId, request.target?.number ?? null);
         if (pending) return { repositoryId, jobId: Number(pending.id), created: false };
-        db.prepare("UPDATE repositories SET status = 'queued', failure_reason = ? WHERE id = ?").run(request.reason ?? null, repositoryId);
+        if (request.target) {
+          const count = Number(db.prepare("SELECT count(*) AS n FROM import_jobs WHERE repository_id = ? AND kind = 'import' AND merge_number IS NOT NULL AND status IN ('queued', 'running')").get(repositoryId)?.n);
+          if (count >= 8) throw new AppError('rate-limited', 'Several requested PRs are still being imported. Try again when one finishes.');
+          store.saveMerge(repositoryId, request.target, false);
+        } else db.prepare("UPDATE repositories SET status = 'queued', failure_reason = ? WHERE id = ?").run(request.reason ?? null, repositoryId);
         const inserted = db
           .prepare(
-            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, mode, visitor_id)
-             VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)`,
+            `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, mode, visitor_id, merge_number)
+             VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
           )
-          .run(repositoryId, branch, request.limit ?? defaultMergeLimit, request.maxAttempts ?? defaultMaxAttempts, request.runAfter ?? now, request.mode ?? 'refresh', request.visitorId ?? null);
+          .run(repositoryId, branch, request.limit ?? defaultMergeLimit, request.maxAttempts ?? defaultMaxAttempts, request.runAfter ?? now, request.mode ?? 'refresh', request.visitorId ?? null, request.target?.number ?? null);
         return { repositoryId, jobId: Number(inserted.lastInsertRowid), created: true };
       }),
 
@@ -792,22 +814,24 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       transaction(() => {
         const exhausted = db
           .prepare(
-            "SELECT id, repository_id FROM import_jobs WHERE kind = 'import' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts",
+            "SELECT id, repository_id, merge_number FROM import_jobs WHERE kind = 'import' AND status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts",
           )
           .all(now);
         for (const row of exhausted) {
           const reason = 'The import stopped responding too many times.';
           db.prepare("UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL WHERE id = ?").run(reason, row.id as number);
-          db.prepare("UPDATE repositories SET status = 'failed', failure_reason = ? WHERE id = ?").run(reason, row.repository_id as number);
+          if (row.merge_number == null) db.prepare("UPDATE repositories SET status = 'failed', failure_reason = ? WHERE id = ?").run(reason, row.repository_id as number);
+          else db.prepare("UPDATE merges SET status = 'failed', reason = ? WHERE repository_id = ? AND number = ? AND status IN ('queued','importing')").run(reason, row.repository_id as number, row.merge_number as number);
         }
-        const next = nextFair('import', now, options);
+        // Never run a targeted import and a history import into the same bare Git repository concurrently.
+        const next = nextFair('import', now, { ...options, perRepository: 1 });
         if (next === undefined) return undefined;
         const row = db.prepare('SELECT j.*, r.owner, r.name FROM import_jobs j JOIN repositories r ON r.id = j.repository_id WHERE j.id = ?').get(next)!;
         const token = randomUUID();
         db.prepare(
           "UPDATE import_jobs SET status = 'running', attempts = attempts + 1, attempt_token = ?, lease_expires_at = ?, claimed_at = ? WHERE id = ?",
         ).run(token, now + leaseMs, now, row.id as number);
-        db.prepare("UPDATE repositories SET status = CASE WHEN head_revision IS NULL THEN 'importing' ELSE 'browsable' END WHERE id = ?").run(
+        if (row.merge_number == null) db.prepare("UPDATE repositories SET status = CASE WHEN head_revision IS NULL THEN 'importing' ELSE 'browsable' END WHERE id = ?").run(
           row.repository_id as number,
         );
         return toJob(row, token);
@@ -853,9 +877,9 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       transaction(() => {
         const released = db.prepare(
           `UPDATE import_jobs SET status = 'queued', run_after = ?, attempts = attempts - 1,
-           attempt_token = NULL, lease_expires_at = NULL WHERE ${owned} RETURNING kind, repository_id`,
+           attempt_token = NULL, lease_expires_at = NULL WHERE ${owned} RETURNING kind, repository_id, merge_number`,
         ).get(runAfter, job.id, job.token);
-        if (released?.kind === 'import') store.setRepositoryStatus(Number(released.repository_id), 'queued');
+        if (released?.kind === 'import' && released.merge_number == null) store.setRepositoryStatus(Number(released.repository_id), 'queued');
         return Boolean(released);
       }),
 
@@ -1253,10 +1277,10 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       db.prepare('UPDATE repositories SET status = ?, failure_reason = ? WHERE id = ?').run(status, reason ?? null, repositoryId);
     },
 
-    mergeStatuses: (repositoryId) =>
+    mergeStatuses: (repositoryId, historyOnly = false) =>
       new Map(
         db
-          .prepare('SELECT number, status FROM merges WHERE repository_id = ?')
+          .prepare(`SELECT number, status FROM merges WHERE repository_id = ?${historyOnly ? ' AND history_listed = 1' : ''}`)
           .all(repositoryId)
           .map((row) => [Number(row.number), row.status as ImportStatus]),
       ),
@@ -1292,7 +1316,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     earliestUnfinished: (repositoryId) => {
       const row = db
         .prepare(
-          "SELECT MIN(merged_at) AS at FROM merges WHERE repository_id = ? AND merged_at IS NOT NULL AND status NOT IN ('ready', 'partial')",
+          "SELECT MIN(merged_at) AS at FROM merges WHERE repository_id = ? AND history_listed = 1 AND merged_at IS NOT NULL AND status NOT IN ('ready', 'partial')",
         )
         .get(repositoryId);
       return row?.at ? String(row.at) : undefined;
@@ -1319,10 +1343,21 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         .all()
         .map((row) => ({ id: Number(row.id), owner: String(row.owner), name: String(row.name) })),
 
-    saveMerge: (repositoryId, merge) => {
+    importTarget: (repositoryId, number) => {
+      const row = db.prepare('SELECT merged_at, title, author FROM merges WHERE repository_id = ? AND number = ?').get(repositoryId, number);
+      return row && row.merged_at ? { number, mergedAt: String(row.merged_at), ...(row.title ? { title: String(row.title) } : {}), ...(row.author ? { author: String(row.author) } : {}) } : undefined;
+    },
+    setTargetImportState: (repositoryId, number, status, reason) => {
+      db.prepare("UPDATE merges SET status = ?, reason = ? WHERE repository_id = ? AND number = ? AND status NOT IN ('ready','partial')").run(status, reason, repositoryId, number);
+    },
+
+    includeInHistory: (repositoryId, numbers) => {
+      if (numbers.length) db.prepare("UPDATE merges SET history_listed = 1 WHERE repository_id = ? AND history_listed = 0 AND number IN (SELECT value FROM json_each(?))").run(repositoryId, JSON.stringify(numbers));
+    },
+    saveMerge: (repositoryId, merge, historyListed = true) => {
       db.prepare(
-        `INSERT INTO merges (repository_id, number, url, before, landed, basis, merged_at, status, reason, label, title, author)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO merges (repository_id, number, url, before, landed, basis, merged_at, status, reason, label, title, author, history_listed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (repository_id, number) DO UPDATE SET
            url = excluded.url, before = excluded.before, landed = excluded.landed, basis = excluded.basis,
            merged_at = excluded.merged_at, status = excluded.status, reason = excluded.reason, label = excluded.label,
@@ -1341,6 +1376,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         merge.label ?? null,
         merge.title ?? null,
         merge.author ?? null,
+        historyListed ? 1 : 0,
       );
     },
   };

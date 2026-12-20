@@ -9,17 +9,25 @@ export interface HunkRef {
   newLines: number;
 }
 
+/** First actual edited line on each side, not a hunk header or a context line. */
+export interface ChangedLines {
+  before?: number;
+  after?: number;
+}
+
 export interface ChangedSymbol {
   node: GraphNode;
   /** `after` symbols exist in the landed revision; `before` symbols were removed by the merge. */
   side: 'after' | 'before';
   hunks: HunkRef[];
+  lines: ChangedLines;
 }
 
 export interface MappedHunks {
   symbols: ChangedSymbol[];
   /** Hunks with changed lines that no indexed symbol spans, such as top-level statements. */
   unassigned: HunkRef[];
+  unassignedLines: ChangedLines;
 }
 
 const hunkRef = ({ oldStart, oldLines, newStart, newLines }: PatchHunk): HunkRef => ({ oldStart, oldLines, newStart, newLines });
@@ -44,10 +52,17 @@ export function mapHunksToSymbols(
   const found = new Map<string, ChangedSymbol>();
   const unassigned: HunkRef[] = [];
 
-  const record = (node: GraphNode, side: ChangedSymbol['side'], ref: HunkRef) => {
-    const existing = found.get(node.id);
-    if (!existing) found.set(node.id, { node, side, hunks: [ref] });
-    else if (!existing.hunks.some((known) => known.oldStart === ref.oldStart && known.newStart === ref.newStart)) existing.hunks.push(ref);
+  const unassignedLines: ChangedLines = {};
+
+  const record = (node: GraphNode, side: ChangedSymbol['side'], ref: HunkRef, lineSide: 'before' | 'after', number: number) => {
+    let entry = found.get(node.id);
+    if (!entry) {
+      entry = { node, side, hunks: [], lines: {} };
+      found.set(node.id, entry);
+    }
+    // A surviving symbol can have only deleted lines. Pin those to their original revision.
+    entry.lines[lineSide] ??= number;
+    if (!entry.hunks.some((known) => known.oldStart === ref.oldStart && known.newStart === ref.newStart)) entry.hunks.push(ref);
   };
 
   for (const hunk of hunks) {
@@ -62,8 +77,13 @@ export function mapHunksToSymbols(
               const current = landed.get(node.id);
               return current ? { node: current, side: 'after' as const } : { node, side: 'before' as const };
             });
-      if (!hits.length) covered = false;
-      for (const hit of hits) record(hit.node, hit.side, ref);
+      const lineSide = line.kind === 'add' ? 'after' : 'before';
+      const number = line.kind === 'add' ? line.newLine! : line.oldLine!;
+      if (!hits.length) {
+        covered = false;
+        unassignedLines[lineSide] ??= number;
+      }
+      for (const hit of hits) record(hit.node, hit.side, ref, lineSide, number);
     }
     if (!covered) unassigned.push(ref);
   }
@@ -71,5 +91,5 @@ export function mapHunksToSymbols(
   const symbols = [...found.values()].sort((left, right) =>
     left.node.id < right.node.id ? -1 : left.node.id > right.node.id ? 1 : 0,
   );
-  return { symbols, unassigned };
+  return { symbols, unassigned, unassignedLines };
 }

@@ -27,11 +27,11 @@ test('leaves out distances without items', () => {
   deepStrictEqual(groupByDistance([finding([])]).map((group) => group.id), ['direct']);
 });
 
-test('names the reason: calls, imports or tests', () => {
+test('names the relationship even in test files without claiming executed tests', () => {
   strictEqual(reasonFor('src/b.ts', [step('calls', 'run')]), 'Calls run');
   strictEqual(reasonFor('src/b.ts', [step('imports', 'run')]), 'Imports run');
-  strictEqual(reasonFor('src/b.test.ts', [step('calls', 'run')]), 'Tests run');
-  strictEqual(reasonFor('tests/b.py', [step('imports', 'run')]), 'Tests run');
+  strictEqual(reasonFor('src/b.test.ts', [step('calls', 'run')]), 'Calls run (test file)');
+  strictEqual(reasonFor('tests/b.py', [step('imports', 'run')]), 'Imports run (test file)');
 });
 
 test('rates risk from the number and spread of dependents and lists its drivers', () => {

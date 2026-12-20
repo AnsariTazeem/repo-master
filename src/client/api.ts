@@ -72,9 +72,24 @@ export const listMergePage = (
   return getJson<MergePage>(`${repositoryPath(repository)}/merges?${params}`, signal);
 };
 
-/** The recorded merge with exactly this PR number, if any. */
-export const findMerge = (repository: RepositorySummary, number: number, signal: AbortSignal) =>
-  listMergePage(repository, signal, { q: `#${number}`, limit: 1 }).then((page) => page.merges.find((merge) => merge.number === number));
+/** Read one exact merge. History navigation keeps working with a backend that predates direct PR links. */
+export async function findMerge(
+  repository: RepositorySummary,
+  number: number,
+  signal: AbortSignal,
+  { direct = false } = {},
+): Promise<MergeRecord | undefined> {
+  if (!direct) {
+    const page = await listMergePage(repository, signal, { q: `#${number}`, limit: 1 });
+    return page.merges.find((merge) => merge.number === number);
+  }
+  const response = await fetch(`${repositoryPath(repository)}/merges/${number}`, { signal });
+  if (response.status === 404) return undefined;
+  if (!response.ok) throw new Error(`Request failed with ${response.status}`);
+  const { merge } = (await response.json()) as { merge: MergeRecord };
+  if (merge?.number !== number) throw new Error('The requested pull request could not be verified.');
+  return merge;
+}
 
 /** The branch head the import fetched, or for older imports the landed commit of the newest recorded merge. */
 export const readHeadRevision = (repository: RepositorySummary, signal: AbortSignal) =>
@@ -102,11 +117,11 @@ export async function regenerateSummary(repository: RepositorySummary, merge: nu
   return response.json() as Promise<SummaryResult>;
 }
 
-export async function addRepository(url: string, branch: string): Promise<RepositorySummary> {
+export async function addRepository(url: string, branch: string, pullNumber?: number): Promise<RepositorySummary> {
   const response = await fetch('/api/repositories', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ url, ...(branch ? { branch } : {}) }),
+    body: JSON.stringify({ url, ...(pullNumber !== undefined ? { pullNumber } : branch ? { branch } : {}) }),
   });
   const body = (await response.json().catch(() => ({}))) as { error?: string; repository?: RepositorySummary };
   if (!response.ok || !body.repository) {

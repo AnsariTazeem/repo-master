@@ -151,3 +151,47 @@ test('a cited file is tracked for the map and can be cleared', () => {
   store.getState().setCitedPath(undefined);
   strictEqual(store.getState().citedPath, undefined);
 });
+
+test('opening a PR URL selects one exact merge and its Impact report in a single navigation', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'other/repo', merge: 12, path: 'old.ts' } });
+  store.getState().setCompactPane('chat');
+  store.getState().closeDock();
+  store.getState().startAdding();
+  let navigations = 0;
+  store.subscribe(() => ++navigations);
+  store.getState().openFromStart('acme/app', 7);
+  const opened = store.getState();
+  strictEqual(navigations, 1);
+  strictEqual(opened.leftTab, 'merges');
+  strictEqual(opened.reportTab, 'impact');
+  strictEqual(opened.dockOpen && !opened.dockClosed, true);
+  strictEqual(opened.compactPane, 'map');
+  strictEqual(opened.path, undefined);
+  strictEqual(opened.adding, false);
+  const impact = readSelection(selectionSearch(opened));
+  deepStrictEqual(impact, { repository: 'acme/app', merge: 7, report: 'impact', path: undefined });
+  strictEqual(createWorkspaceStore({ selection: impact }).getState().reportTab, 'impact');
+  store.getState().openFile('src/order.ts');
+  const diff = readSelection(selectionSearch(store.getState()));
+  strictEqual(diff.report, 'diff');
+  strictEqual(diff.path, 'src/order.ts');
+  store.getState().applySelection(impact);
+  strictEqual(store.getState().reportTab, 'impact');
+  store.getState().applySelection(diff);
+  strictEqual(store.getState().reportTab, 'diff');
+  strictEqual(store.getState().merge, 7);
+  store.getState().selectMerge(1);
+  strictEqual(store.getState().reportTab, 'overview');
+  strictEqual(store.getState().report, undefined);
+  store.getState().openFromStart('acme/app');
+  strictEqual(store.getState().leftTab, 'explorer');
+  strictEqual(store.getState().merge, undefined);
+  strictEqual(store.getState().report, undefined);
+});
+
+test('direct addresses drop unsafe numbers and unrecognized reports', () => {
+  const invalid = readSelection('?repository=a/b&merge=9007199254740992&report=impact');
+  strictEqual(invalid.merge, undefined);
+  strictEqual(invalid.report, undefined);
+  strictEqual(readSelection('?repository=a/b&merge=8&report=something').report, undefined);
+});

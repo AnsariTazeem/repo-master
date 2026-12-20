@@ -12,7 +12,7 @@ let browser: any;
 const hostedKey = process.env.SIE_API_KEY;
 before(async () => {
   delete process.env.SIE_API_KEY;
-  const client = buildClient();
+  const client = await buildClient();
   removeClient = client.remove;
   app = await startWorkflowApp(client.directory, fixtureGitRoot);
   browser = await chromium.launch();

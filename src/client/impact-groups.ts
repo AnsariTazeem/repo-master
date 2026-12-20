@@ -49,12 +49,11 @@ const verbs: Record<ImpactStep['kind'], string> = {
   'html-links': 'Links to',
 };
 
-/** The reason a dependent is affected: tests exercise, otherwise the first relationship on its evidenced path. */
+/** Name the observed relationship; a test-file reference does not establish execution or coverage. */
 export function reasonFor(path: string, steps: readonly Pick<ImpactStep, 'kind' | 'to'>[]): string {
   const first = steps[0];
   if (!first) return 'Depends on the change';
-  if (isTestPath(path)) return `Tests ${first.to.name}`;
-  return `${verbs[first.kind]} ${first.to.name}`;
+  return `${verbs[first.kind]} ${first.to.name}${isTestPath(path) ? ' (test file)' : ''}`;
 }
 
 /** Changed endpoints first, then dependents by distance from the change. Empty groups are left out. */

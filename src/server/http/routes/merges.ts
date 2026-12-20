@@ -10,6 +10,13 @@ import type { MergeParams, RouteContext } from '../context.ts';
 const unknownMerge = () => new AppError('not-found', 'Unknown merged pull request');
 
 export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph, patchLimit, awaitingIndex, limiter, semantic, queue, summaries, views }: RouteContext) {
+  // Direct links read one exact merge, even when it is outside the displayed history page.
+  app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number', (request) => {
+    const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
+    if (resolved.state === 'not-found') throw unknownMerge();
+    return { merge: { ...resolved.merge, status: resolved.merge.status ?? 'ready' } };
+  });
+
   app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number/inventory', async (request) => {
     const resolved = resolveMerge((owner, name) => find(request, owner, name), request.params);
     if (resolved.state === 'not-found') throw unknownMerge();

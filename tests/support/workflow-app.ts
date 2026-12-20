@@ -1,9 +1,9 @@
 import { fixtureCatalog } from './repository-fixtures.ts';
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { build } from 'vite';
 import { createApp } from '../../src/server/app.ts';
 import { createImportService } from '../../src/server/jobs/import-service.ts';
 import type { Importer } from '../../src/server/jobs/importer.ts';
@@ -16,12 +16,18 @@ export interface WorkflowApp {
   close(): Promise<void>;
 }
 
-/** Builds the browser bundle into a private folder so the check does not depend on a previous build. */
-export function buildClient(): { directory: string; remove(): void } {
+/** Builds a fresh browser bundle and cache per suite without the Vite CLI's project-wide lock. */
+export async function buildClient(): Promise<{ directory: string; remove(): void }> {
   const parent = mkdtempSync(join(tmpdir(), 'repo-master-client-'));
   const directory = join(parent, 'client');
-  execFileSync(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'build', '--outDir', directory, '--emptyOutDir', '--logLevel', 'error'], { stdio: 'pipe' });
-  return { directory, remove: () => rmSync(parent, { recursive: true, force: true }) };
+  const remove = () => rmSync(parent, { recursive: true, force: true });
+  try {
+    await build({ cacheDir: join(parent, 'vite-cache'), build: { outDir: directory, emptyOutDir: true }, logLevel: 'error' });
+    return { directory, remove };
+  } catch (error) {
+    remove();
+    throw error;
+  }
 }
 
 /** The real application over the pinned Rocket.Chat fixture, with a stand-in for GitHub and per-visitor collections. */

@@ -1300,13 +1300,6 @@ textarea:hover {
   font-size: 0.8125rem;
 }
 
-.impact-layout {
-  display: grid;
-  grid-template-columns: minmax(14rem, 1fr) minmax(16rem, 1.4fr);
-  gap: 1rem;
-  align-items: start;
-}
-
 .impact-findings,
 .impact-findings ul,
 .impact-path {
@@ -1343,8 +1336,8 @@ textarea:hover {
   background: var(--muted);
 }
 
-.impact-endpoint[aria-pressed='true'],
-.impact-dependent-button[aria-pressed='true'],
+.impact-endpoint[aria-expanded='true'],
+.impact-dependent-button[aria-expanded='true'],
 .impact-path button[aria-pressed='true'] {
   border-color: var(--ring);
   background: var(--muted);
@@ -1371,7 +1364,6 @@ textarea:hover {
   font-size: 0.75rem;
 }
 
-.impact-detail h3,
 .impact-limits h3,
 .edge-source h3 {
   margin: 0 0 0.25rem;
@@ -1392,12 +1384,6 @@ textarea:hover {
 
 .edge-source {
   margin-top: 0.75rem;
-}
-
-@media (max-width: 900px) {
-  .impact-layout {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* Maps */
@@ -3438,6 +3424,37 @@ textarea:disabled {
   align-items: center;
   gap: 0.25rem 0.5rem;
 }
+
+.impact-scope-note {
+  margin: 0 0 .5rem;
+  padding-inline-start: .65rem;
+  border-inline-start: 2px solid var(--border-strong);
+  font-size: .8125rem;
+}
+
+.impact-disclosure {
+  margin-inline-start: .5rem;
+  font-size: .75rem;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+.impact-evidence-detail {
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: .6rem .8rem;
+  border-inline-start: 2px solid var(--border);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+
+.impact-evidence-detail h4 { margin: .6rem 0 .25rem; }
+.impact-evidence-detail h4:first-child { margin-top: 0; }
+.impact-evidence-detail p { margin: .25rem 0; }
+.impact-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .75rem; }
+.impact-source-actions a, .impact-source-link { color: inherit; text-underline-offset: .15em; }
+.impact-source-link { font: normal .75rem var(--font-sans, sans-serif); white-space: nowrap; }
+.impact-evidence-detail .edge-source { overflow-x: auto; }
 
 .impact-focus {
   padding: 0.125rem 0.5rem;

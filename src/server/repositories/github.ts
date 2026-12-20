@@ -43,6 +43,9 @@ export interface MergedPullWindow {
 }
 
 export interface PullDetail {
+  baseBranch?: string;
+  title?: string;
+  author?: string;
   number: number;
   url: string;
   mergedAt: string;
@@ -212,11 +215,17 @@ export function createGithubClient({
 
     async pull(owner, name, number, signal) {
       const body = object(await get(`${repo(owner, name)}/pulls/${number}`, signal));
-      if (typeof body.merged_at !== 'string') throw bad();
+      if (body.merged_at === null) throw new GithubError(`PR #${number} has not been merged. Open this link after it merges.`, 422, false);
+      if (typeof body.merged_at !== 'string' || !body.merged_at || (body.number !== undefined && body.number !== number)) throw bad();
+      const base = object(body.base);
+      const author = body.user && object(body.user).login;
       return {
         number,
         url: text(body.html_url),
         mergedAt: body.merged_at,
+        ...(typeof base.ref === 'string' ? { baseBranch: base.ref } : {}),
+        ...(typeof body.title === 'string' ? { title: body.title } : {}),
+        ...(typeof author === 'string' ? { author } : {}),
         commits: Number.isSafeInteger(body.commits) ? (body.commits as number) : 0,
         mergeCommit: typeof body.merge_commit_sha === 'string' && sha.test(body.merge_commit_sha) ? body.merge_commit_sha : undefined,
         baseSha: commitId(object(body.base).sha),

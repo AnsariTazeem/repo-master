@@ -57,6 +57,7 @@ test('reports changed symbols, dependents with hop counts and evidenced paths', 
   deepStrictEqual(symbols.map((finding) => finding.changed.id), ['symbol:lib/util.ts#helper']);
   const [helper] = symbols;
   strictEqual(helper.changed.effect, 'direct');
+  deepStrictEqual(helper.changed.lines, { before: 2, after: 2 });
   deepStrictEqual(helper.dependents.map((item) => `${item.node.name}:${item.hops}:${item.effect}`), ['Card:1:possible', 'Page:2:possible']);
   strictEqual(helper.hidden.depth, 1);
   ok(helper.hidden.reason[0].includes('beyond 2 hops'));
@@ -96,6 +97,7 @@ test('a removed symbol is found on the before revision with its callers', async 
   const report = await merge.impact();
   const removed = report.findings.find((finding) => finding.changed.id === 'symbol:lib/util.ts#helper')!;
   strictEqual(removed.changed.side, 'before');
+  deepStrictEqual(removed.changed.lines, { before: 1 });
   deepStrictEqual(removed.dependents.map((item) => item.node.name), ['Card', 'Page']);
   strictEqual(removed.dependents[0].path[0].revision, merge.before);
 });
@@ -170,4 +172,22 @@ test('reports unavailable when no local Git data exists', async (context) => {
   const response = await app.inject('/api/repositories/cli/cli/merges/15238/impact');
   strictEqual(response.json().state, 'unavailable');
   strictEqual((await app.inject('/api/repositories/cli/cli/merges/1/impact')).statusCode, 404);
+});
+
+test('a reader can verify both sides of the edit and every dependency edge against pinned Git source', async (context) => {
+  const merge = createMerge(context, files, { ...files, 'lib/util.ts': util.replace('return 1;', 'return 11;') });
+  const report = await merge.impact();
+  const finding = report.findings.find((entry) => entry.changed.name === 'helper')!;
+  const read = async (revision: string, path: string, line: number) => {
+    const url = '/api/repositories/acme/app/source?' + new URLSearchParams({ revision, path, start: String(line), end: String(line) });
+    const response = await merge.app.inject(url);
+    strictEqual(response.statusCode, 200);
+    return response.json().lines[0].text.trim();
+  };
+  strictEqual(await read(report.comparison.before, finding.changed.path, finding.changed.lines!.before!), 'return 1;');
+  strictEqual(await read(report.comparison.landed, finding.changed.path, finding.changed.lines!.after!), 'return 11;');
+  const path = finding.dependents.find((entry) => entry.node.name === 'Page')!.path;
+  deepStrictEqual(await Promise.all(path.map((edge) => read(edge.revision, edge.path, edge.span.startLine))), [
+    'return <Card />;', 'return helper();',
+  ]);
 });
