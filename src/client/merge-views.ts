@@ -25,7 +25,9 @@ async function fetchView(url: string, key: string, fresh: boolean): Promise<Merg
   const response = await fetch(url, fresh ? { cache: 'reload' } : undefined);
   if (!response.ok) throw new Error(`Request failed with ${response.status}`);
   const view = (await response.json()) as MergeViewBody;
-  if (isFinished(view)) finished.set(key, view);
+  // A prefetch can race a newly queued import. A retry after its revisions land must not
+  // reuse the earlier "unavailable" response for the rest of the browser session.
+  if (view.state !== 'unavailable' && isFinished(view)) finished.set(key, view);
   else finished.delete(key);
   return view;
 }

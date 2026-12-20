@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { defaultDailyInputTokens, defaultDailyOutputTokens, loadConfig } from '../../config/index.ts';
 import { AppError } from '../../errors.ts';
 import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
-import { type RepositoryRecord, listRepositories, repositoryId } from '../../repositories/index.ts';
+import { type RepositoryRecord, listRepositories, parseRepositoryUrl, repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
 
 const describe = (repository: RepositoryRecord) => ({
@@ -66,7 +66,22 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
     return { removed: `${owner}/${name}` };
   });
 
-  app.post<{ Body: { url?: unknown; branch?: unknown } | null }>('/api/repositories', { preHandler: limiter.guard('import') }, async (request, reply) => {
+  type Intake = { url?: unknown; branch?: unknown; pullNumber?: unknown } | null;
+  app.post<{ Body: Intake }>('/api/repositories', { preHandler: async (request, reply) => {
+    const body = request.body;
+    if (visitors && request.visitorId && body && typeof body === 'object' && body.branch === undefined
+        && typeof body.pullNumber === 'number' && Number.isSafeInteger(body.pullNumber) && body.pullNumber > 0) {
+      const { owner, name } = parseRepositoryUrl(body.url);
+      const repository = find(request, owner, name);
+      const target = repository?.merges.find((m) => m.number === body.pullNumber);
+      const usable = target && (!target.status || target.status === 'ready' || target.status === 'partial');
+      if (repository && target && (usable || source.hasRequestedImport?.(owner, name, target.number))) {
+        // Reopening a visitor's own recorded PR is a read, not a new GitHub request or import.
+        return reply.code(202).send({ repository: { ...summarize(repository), branch: repository.branch ?? repository.defaultBranch } });
+      }
+    }
+    return limiter.guard('import')(request, reply);
+  } }, async (request, reply) => {
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled.');
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     return reply.code(202).send({ repository: await imports.submit(body, request.visitorId) });

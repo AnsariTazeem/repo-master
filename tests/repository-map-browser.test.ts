@@ -8,10 +8,10 @@ import { buildClient } from './support/workflow-app.ts';
 let app: ReturnType<typeof createApp>;
 let origin: string;
 let browser: Browser;
-let client: ReturnType<typeof buildClient>;
+let client: Awaited<ReturnType<typeof buildClient>>;
 
 before(async () => {
-  client = buildClient();
+  client = await buildClient();
   app = createApp({ catalog: [], clientRoot: client.directory, gitRoot: client.directory });
   await app.listen({ host: '127.0.0.1', port: 0 });
   origin = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;

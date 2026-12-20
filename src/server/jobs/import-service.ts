@@ -8,7 +8,7 @@ import type { Importer } from './importer.ts';
 
 export interface ImportService {
   /** Validates the request, resolves the repository on GitHub, queues the import and returns promptly. */
-  submit(input: { url?: unknown; branch?: unknown }, visitorId?: string): Promise<ImportSummary>;
+  submit(input: { url?: unknown; branch?: unknown; pullNumber?: unknown }, visitorId?: string): Promise<ImportSummary>;
   /** Queues the next page of older merged pull requests for a repository that was imported before. */
   loadOlder(owner: string, name: string): ImportSummary;
 }
@@ -150,13 +150,19 @@ export function createImportService({
       return summarize(findRepository(store, owner, name)!);
     },
 
-    async submit({ url, branch: requested }, visitorId) {
+    async submit({ url, branch: requested, pullNumber }, visitorId) {
       const ref = parseRepositoryUrl(url);
       const branch = parseBranch(requested);
+      if (pullNumber !== undefined && (typeof pullNumber !== 'number' || !Number.isSafeInteger(pullNumber) || pullNumber <= 0 || branch)) {
+        throw new RequestError('Enter a positive PR number without a separate branch.');
+      }
       checkOwner(ref.owner);
       const identity = await github.repository(ref.owner, ref.name).catch((error: unknown) => {
         // When the shared GitHub API budget is spent, the import waits in the queue instead of failing.
-        if (error instanceof GithubError && error.status === 429) return undefined;
+        if (error instanceof GithubError && error.status === 429) {
+          if (pullNumber !== undefined) throw new RequestError(error.message, 'rate-limited');
+          return undefined;
+        }
         return unavailable(error);
       });
       if (!identity) return queueUntilReset(ref, branch, visitorId);
@@ -178,6 +184,34 @@ export function createImportService({
       }
       // A repository another visitor already imported is reused instead of imported again.
       const existing = findRepository(store, identity.owner, identity.name);
+      if (typeof pullNumber === 'number') {
+        const stored = existing?.merges.find((pr) => pr.number === pullNumber);
+        if (!stored || (stored.status && !['ready', 'partial'].includes(stored.status))) {
+          const detail = await github.pull(identity.owner, identity.name, pullNumber).catch((error: unknown): never => {
+            if (error instanceof GithubError) {
+              if (error.status === 404) throw new RequestError(`PR #${pullNumber} was not found in this public repository.`, 'not-found');
+              if (error.status === 422) throw new RequestError(error.message, 'unprocessable');
+              if (error.status === 429) throw new RequestError(error.message, 'rate-limited');
+            }
+            return unavailable(error);
+          });
+          const tracked = existing?.branch || existing?.defaultBranch || identity.defaultBranch;
+          if (detail.baseBranch && detail.baseBranch !== tracked) {
+            throw new RequestError(`PR #${pullNumber} was merged into ${detail.baseBranch}, not the tracked branch ${tracked}.`, 'unprocessable');
+          }
+          await makeRoom(identity);
+          // A targeted job handles just this PR and does not advance the paged history cursor.
+          store.enqueueImport({ ...identity, branch: tracked, visitorId, target: {
+            number: pullNumber, url: `https://github.com/${identity.owner}/${identity.name}/pull/${pullNumber}`,
+            before: '', landed: '', mergedAt: detail.mergedAt, title: detail.title, author: detail.author, status: 'queued',
+          } }, now());
+          // A fresh collection still gets the ordinary branch map and paginated history in the background.
+          if (!existing) store.enqueueImport({ ...identity, branch: tracked, visitorId }, now());
+        }
+        if (visitorId) store.add(visitorId, identity.owner, identity.name);
+        importer.kick();
+        return summarize(findRepository(store, identity.owner, identity.name)!);
+      }
       const reusable =
         visitorId && existing && existing.status !== 'failed' && (!branch || branch === (existing.branch ?? existing.defaultBranch));
       // A repository whose last import stopped at its time limit continues where it stopped.

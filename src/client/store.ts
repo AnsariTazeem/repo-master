@@ -15,6 +15,8 @@ export interface Selection {
   repository?: string;
   merge?: number;
   path?: string;
+  /** An explicit report in a direct PR address; legacy workspace links need not specify one. */
+  report?: ReportTab;
 }
 
 export interface ImpactExpansion {
@@ -53,6 +55,8 @@ export interface WorkspaceState extends Selection {
 
 export interface WorkspaceActions {
   selectRepository(id: string | undefined): void;
+  /** Opens a repository or an exact PR from the home input in one history entry. */
+  openFromStart(id: string, pullNumber?: number): void;
   selectMerge(number: number | undefined): void;
   /** Leaves the selected merged PR: clears the PR, its file and its report state, so the default branch head is shown. */
   backToRepository(): void;
@@ -139,9 +143,10 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       repository: selection.repository,
       merge: selection.merge,
       path: selection.merge ? selection.path : undefined,
+      report: selection.merge ? selection.report : undefined,
       branch: '',
-      leftTab: 'explorer',
-      reportTab: 'overview',
+      leftTab: selection.merge && selection.report ? 'merges' : 'explorer',
+      reportTab: selection.merge && selection.report ? selection.report : 'overview',
       dockOpen: true,
       dockClosed: false,
       dockHeight: dockLimits.defaultHeight,
@@ -157,39 +162,49 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
 
       selectRepository: (id) => {
         if (id === get().repository) return set({ adding: false });
-        set({ repository: id, merge: undefined, ...clearedForMerge, reportTab: 'overview', adding: false });
+        set({ repository: id, merge: undefined, ...clearedForMerge, report: undefined, reportTab: 'overview', adding: false });
       },
+      openFromStart: (id, pullNumber) => set({
+        repository: id, merge: pullNumber, ...clearedForMerge,
+        leftTab: pullNumber ? 'merges' : 'explorer', report: pullNumber ? 'impact' : undefined,
+        reportTab: pullNumber ? 'impact' : 'overview', dockOpen: true, dockClosed: false,
+        compactPane: 'map', mapView: 'changes', adding: false,
+      }),
       selectMerge: (number) => {
         if (number === get().merge) return;
         set({
-          merge: number,
+          merge: number, report: undefined,
           ...clearedForMerge,
           ...(number ? { reportTab: 'overview', dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
         });
       },
       backToRepository: () => {
         if (get().merge === undefined) return;
-        set({ merge: undefined, ...clearedForMerge, reportTab: 'overview', explorerQuery: '' });
+        set({ merge: undefined, ...clearedForMerge, report: undefined, reportTab: 'overview', explorerQuery: '' });
       },
       selectPath: (path) => set({ path }),
-      openFile: (path) => set({ path, reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }),
+      openFile: (path) => set({ path, report: get().report ? 'diff' : undefined, reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }),
       applySelection: (next) => {
         const current = get();
         const mergeChanged = next.merge !== current.merge;
         set({
           repository: next.repository,
           merge: next.merge,
+          report: next.merge ? next.report : undefined,
           path: next.merge ? next.path : undefined,
           ...(next.repository !== current.repository || mergeChanged
             ? { impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined }
             : {}),
+          ...(next.merge && next.report
+            ? { leftTab: 'merges', reportTab: next.report, dockOpen: true, dockClosed: false, compactPane: 'map' }
+            : current.report ? { leftTab: next.merge ? 'merges' : 'explorer', reportTab: 'overview' } : {}),
           ...(next.merge && mergeChanged ? { dockClosed: false } : {}),
           adding: false,
         });
       },
       setBranch: (branch) => set({ branch }),
       setLeftTab: (leftTab) => set({ leftTab }),
-      setReportTab: (reportTab) => set({ reportTab, dockOpen: true, dockClosed: false }),
+      setReportTab: (reportTab) => set({ reportTab, report: get().report ? reportTab : undefined, dockOpen: true, dockClosed: false }),
       toggleDock: () => set({ dockOpen: !get().dockOpen }),
       closeDock: () => set({ dockClosed: true }),
       openDock: () => set({ dockClosed: false, dockOpen: true }),

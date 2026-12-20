@@ -51,7 +51,7 @@ let browser: any;
 const hostedKey = process.env.SIE_API_KEY;
 before(async () => {
   delete process.env.SIE_API_KEY;
-  const client = buildClient();
+  const client = await buildClient();
   removeClient = client.remove;
   app = await startWorkflowApp(client.directory, gitRoot);
   browser = await chromium.launch();
@@ -302,7 +302,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await dock.getByText(/Coverage:/).waitFor();
     await check('overview');
     await dock.getByRole('tab', { name: 'Impact' }).click();
-    await dock.getByText(/possible effects/).waitFor();
+    await dock.getByRole('tabpanel', { name: 'Impact' }).getByText(/possible dependents? found in the indexed source\./).waitFor();
     await banner.getByText(/changed symbols? ·/).waitFor();
     ok(/\d+ impacted files?/.test(await banner.innerText()), 'the banner counts impacted files');
     await check('impact');

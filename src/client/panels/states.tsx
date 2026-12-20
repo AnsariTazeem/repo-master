@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { mergeView } from '../state-view.ts';
 import type { MergeRecord } from '../api.ts';
+import type { MergeSelectionStatus } from '../use-selected-merge.ts';
 
 /** Placeholder bars that hold the layout while content loads. The message is announced to assistive technology. */
 export function Skeleton({ label, rows = 3 }: { label: string; rows?: number }) {
@@ -65,4 +66,16 @@ export function MergeBanner({ merge }: { merge: Pick<MergeRecord, 'number' | 'st
   if (view.kind === 'unavailable') return <Notice title={`PR #${merge.number} is unavailable`}>{view.reason}</Notice>;
   if (view.kind === 'partial') return <Notice title="Partial coverage">Missing: {view.missing}</Notice>;
   return null;
+}
+
+/** Status shared by the report tabs while resolving a selected PR. */
+export function MergeSelectionNotice({ status, onRetry }: { status: MergeSelectionStatus; onRetry: () => void }) {
+  const { kind, number } = status;
+  if (kind === 'request-failed') {
+    return <div className="unavailable" role="alert">Couldn’t load PR #{number}. <button type="button" onClick={onRetry}>Try again</button></div>;
+  }
+  if (kind === 'opening') return <p role="status">Opening PR #{number}…</p>;
+  if (kind === 'not-recorded') return <p role="status">PR #{number} is not a recorded merge for this repository.</p>;
+  if (kind === 'preparing') return <p role="status">Preparing the comparison for PR #{number}. This report updates automatically.</p>;
+  return <p role="status">The comparison for PR #{number} is unavailable. {status.kind === 'unavailable' && status.reason}</p>;
 }

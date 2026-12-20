@@ -16,7 +16,7 @@ export function repositoryStatusLabel(repository: Pick<RepositorySummary, 'statu
   return 'Import failed';
 }
 
-type Attempt = { phase: 'sending' } | { phase: 'error'; error?: string };
+type Attempt = { phase: 'sending' } | { phase: 'error'; error?: string; pullNumber?: number };
 
 const valuePoints = [
   { Icon: Network, title: 'See the structure', text: 'Browse the whole repository as a map of folders and files.' },
@@ -56,8 +56,8 @@ export function StartPage({
   repositories: RepositorySummary[];
   loaded?: 'loading' | 'error' | 'ready';
   /** Called after a repository was submitted or removed, so the list can be reloaded. */
-  onAdded: () => void;
-  onOpen: (id: string) => void;
+  onAdded: (added?: RepositorySummary) => void;
+  onOpen: (id: string, pullNumber?: number) => void;
 }) {
   const inputId = useId();
   const branchId = useId();
@@ -71,32 +71,33 @@ export function StartPage({
   const theme = useWorkspace((state) => state.theme);
   const input = useRef<HTMLInputElement>(null);
   const parsed = value.trim() ? parseRepositoryInput(value) : undefined;
+  const pullNumber = parsed?.ok ? parsed.pullNumber : undefined;
   const known = parsed?.ok ? repositories.find((candidate) => candidate.id.toLowerCase() === parsed.id.toLowerCase()) : undefined;
   const invalid = touched ? (parsed ? (parsed.ok ? undefined : parsed.message) : 'Enter a repository as owner/name or a GitHub URL.') : parsed && !parsed.ok && value.trim().length > 3 ? parsed.message : undefined;
   const busy = attempt?.phase === 'sending';
 
   /** Plays the exit animation, then hands over to the workspace. */
-  const open = (id: string) => {
+  const open = (id: string, target?: number) => {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return onOpen(id);
+    if (reduced) return onOpen(id, target);
     setLeaving(true);
-    window.setTimeout(() => onOpen(id), 180);
+    window.setTimeout(() => onOpen(id, target), 180);
   };
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy) return;
+    if (busy || leaving) return;
     setTouched(true);
     const result = parseRepositoryInput(value);
     if (!result.ok) return input.current?.focus();
-    if (known) return open(known.id);
+    if (known && result.pullNumber === undefined) return open(known.id);
     setAttempt({ phase: 'sending' });
     try {
-      const added = await addRepository(result.url, branch.trim());
-      onAdded();
-      open(added.id);
+      const added = await addRepository(result.url, result.pullNumber === undefined ? branch.trim() : '', result.pullNumber);
+      onAdded(added);
+      open(added.id, result.pullNumber);
     } catch (error) {
-      setAttempt({ phase: 'error', error: error instanceof Error ? error.message : undefined });
+      setAttempt({ phase: 'error', error: error instanceof Error ? error.message : undefined, pullNumber: result.pullNumber });
     }
   };
 
@@ -113,7 +114,7 @@ export function StartPage({
     }
   };
 
-  const failure = attempt?.phase === 'error' ? classifyStartFailure(attempt.error) : undefined;
+  const failure = attempt?.phase === 'error' ? classifyStartFailure(attempt.error, attempt.pullNumber) : undefined;
   return (
     <div className={`start-shell${leaving ? ' is-leaving' : ''}`}>
       <header className="start-header">
@@ -129,7 +130,7 @@ export function StartPage({
           <p className="start-lead">Explore its structure, see what merged, and follow answers back to source.</p>
           <div className="start-card">
             <form onSubmit={submit} noValidate>
-              <label htmlFor={inputId}>Public GitHub URL</label>
+              <label htmlFor={inputId}>Public GitHub URL: repository or merged pull request</label>
               <input
                 ref={input}
                 id={inputId}
@@ -137,6 +138,7 @@ export function StartPage({
                 type="text"
                 inputMode="url"
                 autoComplete="off"
+                disabled={busy || leaving}
                 autoCapitalize="off"
                 spellCheck={false}
                 placeholder="https://github.com/owner/repo"
@@ -153,33 +155,35 @@ export function StartPage({
                   {invalid}
                 </p>
               )}
-              <details className="start-branch" open={!!branch || undefined}>
-                <summary>
-                  <GitBranch size={14} aria-hidden="true" /> Use a specific branch
-                </summary>
-                <label htmlFor={branchId}>Branch</label>
-                {known ? (
-                  <input id={branchId} className="start-input" type="text" readOnly value={known.defaultBranch} />
-                ) : (
-                  <input
-                    id={branchId}
-                    className="start-input"
-                    type="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="Repository default branch"
-                    value={branch}
-                    onChange={(event) => workspaceStore().getState().setBranch(event.target.value)}
-                  />
-                )}
-              </details>
-              <button type="submit" className="start-primary" disabled={busy} aria-busy={busy}>
+              {pullNumber === undefined && (
+                <details className="start-branch" open={!!branch || undefined}>
+                  <summary>
+                    <GitBranch size={14} aria-hidden="true" /> Use a specific branch
+                  </summary>
+                  <label htmlFor={branchId}>Branch</label>
+                  {known ? (
+                    <input id={branchId} className="start-input" type="text" readOnly value={known.defaultBranch} />
+                  ) : (
+                    <input
+                      id={branchId}
+                      className="start-input"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="Repository default branch"
+                      value={branch}
+                      onChange={(event) => workspaceStore().getState().setBranch(event.target.value)}
+                    />
+                  )}
+                </details>
+              )}
+              <button type="submit" className="start-primary" disabled={busy || leaving} aria-busy={busy}>
                 {busy ? (
                   <>
                     <LoaderCircle size={14} className="spin" aria-hidden="true" /> Opening…
                   </>
                 ) : (
-                  'Open repository'
+                  pullNumber === undefined ? 'Open repository' : `Open PR #${pullNumber}`
                 )}
               </button>
             </form>
@@ -187,7 +191,7 @@ export function StartPage({
               <div className={`start-failure failure-${failure.kind}`} role="alert">
                 <strong>{failure.title}</strong>
                 <p>{failure.detail}</p>
-                <button type="button" onClick={() => void submit()}>
+                <button type="button" disabled={busy || leaving} onClick={() => void submit()}>
                   Try again
                 </button>
               </div>
@@ -209,7 +213,7 @@ export function StartPage({
             <div className="start-failure" role="alert">
               <strong>The repository list could not be loaded</strong>
               <p>Check your connection, then try again.</p>
-              <button type="button" onClick={onAdded}>
+              <button type="button" disabled={busy || leaving} onClick={() => onAdded()}>
                 Try again
               </button>
             </div>
@@ -230,7 +234,7 @@ export function StartPage({
             <ul>
               {repositories.map((repository) => (
                 <li key={repository.id}>
-                  <button type="button" className="repository-card" onClick={() => open(repository.id)}>
+                  <button type="button" className="repository-card" disabled={busy || leaving} onClick={() => open(repository.id)}>
                     <span className="repository-card-name" title={repository.id}>
                       {repository.id}
                     </span>
@@ -243,7 +247,7 @@ export function StartPage({
                     type="button"
                     className="repository-remove"
                     aria-label={`Remove ${repository.id}`}
-                    disabled={removing === repository.id}
+                    disabled={busy || leaving || removing === repository.id}
                     onClick={() => remove(repository)}
                   >
                     <Trash2 size={14} aria-hidden="true" />

@@ -48,12 +48,15 @@ async function reloadRows(repository: RepositorySummary, q: string, count: numbe
 export function MergedPrs({
   repository,
   selected,
+  selectedRecord,
   onSelect,
   onLoadOlder,
   fileCount,
 }: {
   repository?: RepositorySummary;
   selected?: number;
+  /** Exact selection is polled independently of the history page (including older PRs). */
+  selectedRecord?: MergeRecord;
   onSelect: (merge: number) => void;
   /** Asks the server to import the next page of older merges. */
   onLoadOlder: () => Promise<void>;
@@ -157,7 +160,10 @@ export function MergedPrs({
     );
   }
 
-  const { rows, nextCursor, olderAvailable } = current;
+  const { nextCursor, olderAvailable } = current;
+  const exact = selectedRecord?.number === selected ? selectedRecord : undefined;
+  const rows = exact ? current.rows.map((row) => row.number === exact.number ? exact : row) : current.rows;
+  const outsidePage = exact && !rows.some((row) => row.number === exact.number);
   const canLoadOlder = !nextCursor && olderAvailable && !term && !pending;
   const canLoadMore = !!nextCursor || canLoadOlder;
 
@@ -227,6 +233,12 @@ export function MergedPrs({
       {pending && waitingForGithub(repository.failureReason) && (
         <p role="status" className="merge-waiting">
           {waitingForGithub(repository.failureReason)}. Merged PRs resume importing automatically.
+        </p>
+      )}
+      {outsidePage && (
+        <p className="merge-loading" role="status">
+          <strong>Viewing #{exact.number}</strong>{exact.title ? ` · ${exact.title}` : ''}
+          {exact.status && unready(exact) ? ` · ${mergeNotes[exact.status]}` : ''}
         </p>
       )}
       <label className="filter" htmlFor={filterId}>

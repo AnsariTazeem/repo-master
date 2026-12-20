@@ -1,15 +1,15 @@
 # Repo Master
 
-Repo Master is for developers who need to catch up on a fast-moving codebase. It imports a public GitHub repository, lets you pick a merged pull request, and shows what changed and what the change affects. You can then ask questions about the code and get answers that cite files and lines.
+Repo Master is for developers who need to catch up on a fast-moving codebase. It imports a public GitHub repository, lets you pick a merged pull request, and shows what changed and which code may be affected. You can then ask questions about the code and get answers that cite files and lines.
 
 ## What you can do
 
 - Add any public GitHub repository by URL, with an optional branch.
 - Browse its files and its package map in 2D and 3D.
-- Pick a merged pull request from the repository history.
+- Pick a merged pull request from the repository history, or paste its GitHub link to open that PR directly in **Impact**.
 - Read **Changed files**, the files the merge touched.
 - Read **Overview**, a computed summary of the merge and a written summary.
-- Read **Impact**, the code that depends on the change, with the chain of imports and calls that links each dependent to it.
+- In **Impact**, select **Show evidence** on a dependency to inspect its chain of imports or calls and the source lines recorded for that revision. This shows a code relationship, not a runtime failure.
 - Read **Diff**, the patch for each changed file.
 - Ask questions in chat. Answers cite files and lines.
 
@@ -54,7 +54,7 @@ npm run build
 npm start
 ```
 
-Open http://127.0.0.1:3001, choose Add repository, and enter a GitHub URL. Pick a merged pull request and open its tabs.
+Open http://127.0.0.1:3001 and enter a public GitHub repository URL to explore its map and history. If you already have a merged PR link, paste it into the same field.
 
 Check the checkout with `npm run verify`. It runs the type check, all tests and the build.
 

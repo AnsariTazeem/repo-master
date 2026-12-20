@@ -140,7 +140,7 @@ export function createImporter({
     for (const repository of store.unmeasuredRepositories()) await measure(repository.id, localRepositoryPath(gitRoot, repository));
   }
 
-  async function importJob(claimed: ImportJob): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
+  async function importJob(claimed: ImportJob): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor?: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
     let job = claimed;
     const { owner, name, repositoryId } = job;
     const startedAt = performance.now();
@@ -155,7 +155,7 @@ export function createImporter({
     await prepareRepository(gitPath, remote);
 
     // Phase 1: the branch tip alone makes the repository browsable; merged pull requests follow.
-    if (job.mode === 'refresh') {
+    if (job.mode === 'refresh' && !job.targetNumber) {
       try {
         const head = await fetchBranchHead(gitPath, remote, job.branch);
         await measure(repositoryId, gitPath);
@@ -187,6 +187,7 @@ export function createImporter({
       const known = store.mergeStatuses(repositoryId);
       const pending = pulls.filter((pull) => !done(known.get(pull.number) ?? 'queued'));
       if (!store.writeImport(job, () => {
+        if (job.targetNumber === undefined) store.includeInHistory(repositoryId, pulls.map((pull) => pull.number));
         for (const pull of pending) {
           store.saveMerge(repositoryId, {
             number: pull.number,
@@ -350,6 +351,16 @@ export function createImporter({
       return undefined;
     };
 
+    if (job.targetNumber !== undefined) {
+      // Do not list GitHub history or move its cursor for a single requested merge.
+      const target = store.importTarget(repositoryId, job.targetNumber);
+      if (!target) throw new ImportFailure('The requested PR is no longer queued.', false);
+      const stop = await resolve([target]);
+      if (stop && stop !== 'stopped') return stop;
+      await measure(repositoryId, gitPath);
+      return retryable && job.attempt < job.maxAttempts ? 'retry' : { outcome: 'finished' };
+    }
+
     // A small first page lets the first merges appear quickly; the full listing follows.
     let pulls: Awaited<ReturnType<GithubClient['mergedPulls']>> | undefined;
     if (listLimit > firstPageSize) {
@@ -373,7 +384,7 @@ export function createImporter({
 
   /** Summarises the stored merges once the job has ended. */
   function finish(job: ImportJob, error?: string, stopped?: string) {
-    const merges = [...store.mergeStatuses(job.repositoryId).values()];
+    const merges = [...store.mergeStatuses(job.repositoryId, true).values()];
     if (stopped && !error) {
       const usable = merges.filter((status) => done(status)).length;
       store.setRepositoryStatus(job.repositoryId, usable ? 'partial' : 'failed', stopped);
@@ -397,7 +408,9 @@ export function createImporter({
   const retry = (job: ImportJob, reason: string, at: number, repositoryReason?: string) => {
     store.writeImport(job, () => {
       store.retryJob(job, reason, at);
-      store.setRepositoryStatus(job.repositoryId, store.hasHead(job.repositoryId) ? 'browsable' : 'queued', repositoryReason);
+      if (job.targetNumber !== undefined) {
+        store.setTargetImportState(job.repositoryId, job.targetNumber, 'queued', reason);
+      } else store.setRepositoryStatus(job.repositoryId, store.hasHead(job.repositoryId) ? 'browsable' : 'queued', repositoryReason);
     });
   };
 
@@ -410,9 +423,9 @@ export function createImporter({
         retry(job, 'Some commits could not be fetched.', backoffAt(job));
       } else if (typeof outcome === 'object') {
         store.writeImport(job, () => {
-          store.saveImportCursor(job.repositoryId, job.branch, outcome.cursor);
+          if (outcome.cursor) store.saveImportCursor(job.repositoryId, job.branch, outcome.cursor);
           store.completeJob(job);
-          finish(job, undefined, outcome.stopped);
+          if (job.targetNumber === undefined) finish(job, undefined, outcome.stopped);
         });
       }
     } catch (error) {
@@ -430,7 +443,8 @@ export function createImporter({
       } else {
         store.writeImport(job, () => {
           store.failJob(job, failure.reason);
-          finish(job, failure.reason);
+          if (job.targetNumber !== undefined) store.setTargetImportState(job.repositoryId, job.targetNumber, 'failed', failure.reason);
+          else finish(job, failure.reason);
         });
       }
     }
