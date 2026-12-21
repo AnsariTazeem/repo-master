@@ -1,11 +1,61 @@
 import { deepStrictEqual, rejects, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { addRepository, findMerge, type MergeRecord, type RepositorySummary } from '../src/client/api.ts';
+import { addRepository, findMerge, listRepositories, type MergeRecord, type RepositorySummary } from '../src/client/api.ts';
 import { cachedView, clearViews, loadView } from '../src/client/merge-views.ts';
 import { mergeSelectionStatus } from '../src/client/use-selected-merge.ts';
 
 const repo: RepositorySummary = { id: 'acme/app', owner: 'acme', name: 'app', defaultBranch: 'main', status: 'ready' };
 const signal = new AbortController().signal;
+
+test('a cancelled, stalled, or failed startup read releases the next collection request', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const methods: string[] = [];
+  let readCount = 0;
+  let notifyFirst!: () => void;
+  const firstStarted = new Promise<void>(resolve => { notifyFirst = resolve; });
+  let notifySecond!: () => void;
+  const secondStarted = new Promise<void>(resolve => { notifySecond = resolve; });
+  let notifyThird!: () => void;
+  const thirdStarted = new Promise<void>(resolve => { notifyThird = resolve; });
+  let release!: (response: Response) => void;
+  const failedRead = new Promise<Response>(resolve => { release = resolve; });
+  t.mock.method(globalThis, 'fetch', (_path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    methods.push(method);
+    if (method === 'POST') return Promise.resolve(Response.json({ repository: repo }));
+    if (++readCount === 3) {
+      notifyThird();
+      return failedRead;
+    }
+    const requestSignal = init!.signal!;
+    const stalled = new Promise<Response>((_resolve, reject) => {
+      requestSignal.addEventListener('abort', () => reject(requestSignal.reason), { once: true });
+    });
+    if (readCount === 1) notifyFirst();
+    else notifySecond();
+    return stalled;
+  });
+  const controller = new AbortController();
+  const cancelled = listRepositories(controller.signal);
+  await firstStarted;
+  controller.abort();
+  await rejects(cancelled, { name: 'AbortError' });
+
+  const stalled = listRepositories(signal);
+  await secondStarted;
+  t.mock.timers.tick(10_000);
+  await rejects(stalled, { name: 'AbortError' });
+  strictEqual(signal.aborted, false, 'a timeout must not cancel the caller signal');
+
+  const listing = listRepositories(signal);
+  await thirdStarted;
+  const submission = addRepository('https://github.com/acme/app', '', 27);
+  deepStrictEqual(methods, ['GET', 'GET', 'GET'], 'a write must not race the initial read');
+  release(new Response(null, { status: 503 }));
+  await rejects(listing, /503/);
+  deepStrictEqual(await submission, repo);
+  deepStrictEqual(methods, ['GET', 'GET', 'GET', 'POST']);
+});
 
 test('a direct link sends just the canonical repository and PR number; exact lookup never falls back', async (t) => {
   const requests: Array<[string, RequestInit | undefined]> = [];

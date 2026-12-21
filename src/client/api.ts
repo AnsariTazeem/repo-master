@@ -51,8 +51,48 @@ async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
 const repositoryPath = (repository: RepositorySummary) =>
   `/api/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
 
+// On a new browser session the first collection response establishes its cookie.
+// Concurrent initial reads/writes must not establish competing sessions. Once one
+// succeeds, all later requests run normally. An error releases the next caller.
+let collectionReady = false;
+let firstCollectionRequest: Promise<void> | undefined;
+
+const collectionPath = '/api/repositories';
+
+function boundedCollectionRead(parent: AbortSignal) {
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort(parent.reason);
+  if (parent.aborted) forwardAbort();
+  else parent.addEventListener('abort', forwardAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  return {
+    signal: controller.signal,
+    dispose() {
+      clearTimeout(timer);
+      parent.removeEventListener('abort', forwardAbort);
+    },
+  };
+}
+
+async function requestCollection<T>(init: RequestInit, parse: (response: Response) => Promise<T>): Promise<T> {
+  while (!collectionReady && firstCollectionRequest) await firstCollectionRequest;
+  const read = (options: RequestInit) => fetch(collectionPath, options).then(parse);
+  if (collectionReady) return read(init);
+  // A stalled startup read must not hold a submitted PR indefinitely.
+  const bounded = !init.method && init.signal ? boundedCollectionRead(init.signal) : undefined;
+  const request = read({ ...init, signal: bounded?.signal ?? init.signal });
+  firstCollectionRequest = request.then(() => { collectionReady = true; }, () => {}).finally(() => {
+    bounded?.dispose();
+    firstCollectionRequest = undefined;
+  });
+  return request;
+}
+
 export const listRepositories = (signal: AbortSignal) =>
-  getJson<{ repositories: RepositorySummary[] }>('/api/repositories', signal).then((body) => body.repositories);
+  requestCollection({ signal }, async (response) => {
+    if (!response.ok) throw new Error(`Request failed with ${response.status}`);
+    return (await response.json() as { repositories: RepositorySummary[] }).repositories;
+  });
 
 export interface MergePage {
   merges: MergeRecord[];
@@ -118,18 +158,19 @@ export async function regenerateSummary(repository: RepositorySummary, merge: nu
 }
 
 export async function addRepository(url: string, branch: string, pullNumber?: number): Promise<RepositorySummary> {
-  const response = await fetch('/api/repositories', {
+  return requestCollection({
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ url, ...(pullNumber !== undefined ? { pullNumber } : branch ? { branch } : {}) }),
+  }, async (response) => {
+    const body = (await response.json().catch(() => ({}))) as { error?: string; repository?: RepositorySummary };
+    if (!response.ok || !body.repository) {
+      throw new Error(
+        failureMessage(response.status, response.headers.get('retry-after'), body.error, `The repository could not be added (${response.status}).`),
+      );
+    }
+    return body.repository;
   });
-  const body = (await response.json().catch(() => ({}))) as { error?: string; repository?: RepositorySummary };
-  if (!response.ok || !body.repository) {
-    throw new Error(
-      failureMessage(response.status, response.headers.get('retry-after'), body.error, `The repository could not be added (${response.status}).`),
-    );
-  }
-  return body.repository;
 }
 
 /** Removes a repository from this visitor's collection; the imported data stays on the server. */
