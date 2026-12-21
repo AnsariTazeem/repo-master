@@ -88,30 +88,40 @@ test('upgrades a database created before indexing jobs were added', async (conte
 
 test('removes legacy seeded collections while preserving explicitly imported repositories', (context) => {
   const path = tempDatabase(context);
-  const original = openStore(path, fixtureCatalog);
-  const [seeded, imported] = fixtureCatalog;
-  original.add('visitor', seeded.owner, seeded.name);
-  const { jobId } = original.enqueueImport(imported, 0);
-  original.add('visitor', imported.owner, imported.name);
-  original.close();
-  // Return the database to the schema it had before the cleanup migration ran.
+  mkdirSync(dirname(path), { recursive: true });
+  // Build the actual historical schema so later migrations need no manual reversal.
   const cleanup = migrations.findIndex((migration) => migration.includes('DELETE FROM repositories WHERE id IN'));
   const previous = new DatabaseSync(path);
-  previous.exec('ALTER TABLE import_jobs DROP COLUMN visitor_id; ALTER TABLE import_jobs DROP COLUMN claimed_at; ALTER TABLE import_jobs DROP COLUMN priority; DROP TABLE embed_usage; DROP TABLE sie_budget; DROP TABLE sie_cache;');
-  previous.exec('ALTER TABLE repositories DROP COLUMN git_bytes; ALTER TABLE repositories DROP COLUMN head_revision;');
-  previous.exec('ALTER TABLE sie_usage DROP COLUMN input_tokens; ALTER TABLE sie_usage DROP COLUMN output_tokens; DROP TABLE overview_summaries; DROP TABLE merge_views;');
-  previous.exec('DROP TABLE graph_blob_parses; ALTER TABLE graph_snapshots DROP COLUMN scope; ALTER TABLE import_jobs DROP COLUMN index_version;');
-  previous.exec(`PRAGMA user_version = ${cleanup}`);
-  previous.close();
+  try {
+    previous.exec('PRAGMA foreign_keys = ON');
+    for (const sql of migrations.slice(0, cleanup)) previous.exec(sql);
+    previous.exec(`PRAGMA user_version = ${cleanup};
+      INSERT INTO repositories (id, owner, name, default_branch, branch, status) VALUES
+        (1, 'acme', 'seeded', 'main', NULL, 'active'),
+        (2, 'acme', 'imported', 'main', 'main', 'queued');
+      INSERT INTO visitors (id, created_at) VALUES ('visitor', 0);
+      INSERT INTO collection_entries (visitor_id, repository_id, added_at) VALUES
+        ('visitor', 1, 0), ('visitor', 2, 0);
+      INSERT INTO import_jobs (id, repository_id, branch, merge_limit, status, max_attempts, run_after)
+        VALUES (1, 2, 'main', 30, 'queued', 3, 0);`);
+    const insertMerge = previous.prepare(
+      "INSERT INTO merges (repository_id, number, url, before, landed, basis) VALUES (?, 1, ?, ?, ?, 'squash')",
+    );
+    insertMerge.run(1, 'https://github.com/acme/seeded/pull/1', 'a'.repeat(40), 'b'.repeat(40));
+    insertMerge.run(2, 'https://github.com/acme/imported/pull/1', 'c'.repeat(40), 'd'.repeat(40));
+  } finally {
+    previous.close();
+  }
 
   const upgraded = openStore(path);
   context.after(() => upgraded.close());
-  const remaining = `${imported.owner}/${imported.name}`;
-  deepStrictEqual([...upgraded.members('visitor')], [remaining]);
-  deepStrictEqual(upgraded.repositories().map(({ owner, name }) => `${owner}/${name}`), [remaining]);
-  strictEqual(upgraded.jobState(jobId)?.status, 'queued');
-  strictEqual(upgraded.enqueueImport(seeded, 1).created, true);
-  deepStrictEqual(listMerges(upgraded, seeded.owner, seeded.name), []);
+  strictEqual(schemaVersion(path), migrations.length);
+  deepStrictEqual([...upgraded.members('visitor')], ['acme/imported']);
+  deepStrictEqual(upgraded.repositories().map(({ owner, name }) => `${owner}/${name}`), ['acme/imported']);
+  strictEqual(upgraded.jobState(1)?.status, 'queued');
+  strictEqual(findMerge(upgraded, 'acme', 'imported', 1)?.basis, 'squash');
+  strictEqual(upgraded.enqueueImport({ owner: 'acme', name: 'seeded', defaultBranch: 'main' }, 1).created, true);
+  deepStrictEqual(listMerges(upgraded, 'acme', 'seeded'), []);
 });
 
 test('a database created before the chat tables upgrades and gains them', (context) => {
