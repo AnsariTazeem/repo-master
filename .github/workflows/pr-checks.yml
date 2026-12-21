@@ -46,6 +46,10 @@ jobs:
 
       - name: Test
         run: |
+          # Give temporary Git repositories a fallback identity without using runner defaults.
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/repo-master-test.gitconfig"
+          git config --file "$GIT_CONFIG_GLOBAL" user.name 'Repo Master fixture'
+          git config --file "$GIT_CONFIG_GLOBAL" user.email fixture@example.invalid
           # Keep browser and indexing work bounded, regardless of runner CPU count.
           node --test --test-concurrency=2 --test-reporter=tap tests/*.test.ts | tee "$RUNNER_TEMP/tests.tap"
           # Missing fixtures can skip tests locally; require the complete suite here.
