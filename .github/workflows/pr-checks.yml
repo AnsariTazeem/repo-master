@@ -1,0 +1,57 @@
+name: Pull request checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out the proposed merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Install Chromium and system dependencies
+        run: ./node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+
+      - name: Fetch pinned test fixtures
+        run: npm run fixture:fetch
+
+      - name: Test
+        run: |
+          # Keep browser and indexing work bounded, regardless of runner CPU count.
+          node --test --test-concurrency=2 --test-reporter=tap tests/*.test.ts | tee "$RUNNER_TEMP/tests.tap"
+          # Missing fixtures can skip tests locally; require the complete suite here.
+          grep -Eq '^# tests [1-9][0-9]*$' "$RUNNER_TEMP/tests.tap"
+          grep -Fxq '# skipped 0' "$RUNNER_TEMP/tests.tap"
+          grep -Fxq '# todo 0' "$RUNNER_TEMP/tests.tap"
+
+      - name: Build
+        run: npm run build
