@@ -13,6 +13,8 @@ Repo Master is for developers who need to catch up on a fast-moving codebase. It
 - Read **Diff**, the patch for each changed file.
 - Ask questions in chat. Answers cite files and lines.
 
+Copy the address bar to share a repository, a PR tab, or the selected file. For example, `/r/owner/repo/pull/42` opens Overview, and `/r/owner/repo/pull/42/impact` opens Impact. A reader who hasn’t opened that public repository confirms before it is added to their own workspace. Older query-string links still work.
+
 ## What it analyzes
 
 Symbols and dependencies are read for TypeScript, JavaScript, Python, Go, Java and Rust. Files in other languages are listed at file level: Repo Master shows that they changed and which files reference them, but not their symbols.

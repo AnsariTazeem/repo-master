@@ -1,6 +1,8 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { GitBranch, GitMerge, LoaderCircle, MessageSquareQuote, Network, Trash2 } from 'lucide-react';
 import { addRepository, removeRepository, type RepositorySummary } from '../api.ts';
+import { linkedRepositoryUrl } from '../linked-repository.ts';
+import type { Selection } from '../store.ts';
 import { parseRepositoryInput } from '../repository-input.ts';
 import { classifyStartFailure } from '../start-failure.ts';
 import { importView, waitingForGithub } from '../state-view.ts';
@@ -46,14 +48,65 @@ function MapPreview() {
   );
 }
 
+/** Cancel stale completions when navigation replaces this entry point. */
+function useOpenRequest() {
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => request.current?.abort(), []);
+  return request;
+}
+
+/** An owned repository can still be missing the specific merge the visitor was sent. */
+export function OpenMissingMerge({ repository, number, onOpened }: {
+  repository: RepositorySummary;
+  number: number;
+  onOpened(): void;
+}) {
+  const request = useOpenRequest();
+  const [attempt, setAttempt] = useState<Attempt | { phase: 'accepted' }>();
+  const open = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setAttempt({ phase: 'sending' });
+    try {
+      await addRepository(`https://github.com/${repository.id}`, '', number, controller.signal);
+      if (!controller.signal.aborted) {
+        setAttempt({ phase: 'accepted' });
+        onOpened();
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setAttempt({ phase: 'error', error: error instanceof Error ? error.message : undefined });
+    } finally {
+      request.current = undefined;
+    }
+  };
+  const busy = attempt?.phase === 'sending';
+  const failure = attempt?.phase === 'error' ? classifyStartFailure(attempt.error, number) : undefined;
+  return (
+    <div className="unavailable">
+      <p role="status">{attempt?.phase === 'accepted' ? `Checking the comparison for PR #${number}…` : `PR #${number} is not a recorded merge for this repository.`}</p>
+      {attempt?.phase === 'accepted' ? (
+        <button type="button" onClick={onOpened}>Check again</button>
+      ) : (
+        <button type="button" disabled={busy} aria-busy={busy} onClick={() => void open()}>
+          {busy ? `Opening PR #${number}…` : `Open PR #${number}`}
+        </button>
+      )}
+      {failure && <p role="alert">{failure.title}. {failure.detail}</p>}
+    </div>
+  );
+}
+
 /** Full-page start screen: opens an added repository or imports a new one. */
 export function StartPage({
   repositories,
+  linked,
   loaded,
   onAdded,
   onOpen,
 }: {
   repositories: RepositorySummary[];
+  linked?: Selection;
   loaded?: 'loading' | 'error' | 'ready';
   /** Called after a repository was submitted or removed, so the list can be reloaded. */
   onAdded: (added?: RepositorySummary) => void;
@@ -61,7 +114,11 @@ export function StartPage({
 }) {
   const inputId = useId();
   const branchId = useId();
-  const [value, setValue] = useState('');
+  const linkedUrl = linkedRepositoryUrl(linked);
+  const [value, setValue] = useState(linkedUrl ?? '');
+  const request = useOpenRequest();
+  const exitTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(exitTimer.current), []);
   const [touched, setTouched] = useState(false);
   const [attempt, setAttempt] = useState<Attempt>();
   const [removing, setRemoving] = useState<string>();
@@ -77,27 +134,34 @@ export function StartPage({
   const busy = attempt?.phase === 'sending';
 
   /** Plays the exit animation, then hands over to the workspace. */
-  const open = (id: string, target?: number) => {
+  const open = (id: string, target?: number, added?: RepositorySummary) => {
+    const finish = () => {
+      if (added) onAdded(added);
+      onOpen(id, target);
+    };
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return onOpen(id, target);
+    if (reduced) return finish();
     setLeaving(true);
-    window.setTimeout(() => onOpen(id, target), 180);
+    exitTimer.current = window.setTimeout(finish, 180);
   };
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy || leaving) return;
+    if (request.current || busy || leaving) return;
     setTouched(true);
     const result = parseRepositoryInput(value);
     if (!result.ok) return input.current?.focus();
     if (known && result.pullNumber === undefined) return open(known.id);
+    const controller = new AbortController();
+    request.current = controller;
     setAttempt({ phase: 'sending' });
     try {
-      const added = await addRepository(result.url, result.pullNumber === undefined ? branch.trim() : '', result.pullNumber);
-      onAdded(added);
-      open(added.id, result.pullNumber);
+      const added = await addRepository(result.url, result.pullNumber === undefined ? branch.trim() : '', result.pullNumber, controller.signal);
+      if (!controller.signal.aborted) open(added.id, result.pullNumber, added);
     } catch (error) {
-      setAttempt({ phase: 'error', error: error instanceof Error ? error.message : undefined, pullNumber: result.pullNumber });
+      if (!controller.signal.aborted) setAttempt({ phase: 'error', error: error instanceof Error ? error.message : undefined, pullNumber: result.pullNumber });
+    } finally {
+      request.current = undefined;
     }
   };
 
@@ -127,7 +191,7 @@ export function StartPage({
         <MapPreview />
         <section className="start-hero">
           <h1 id="start-heading">Open a repository</h1>
-          <p className="start-lead">Explore its structure, see what merged, and follow answers back to source.</p>
+          <p className="start-lead">{linkedUrl && linkedUrl === value ? 'Open this public GitHub link to add it to your workspace.' : 'Explore its structure, see what merged, and follow answers back to source.'}</p>
           <div className="start-card">
             <form onSubmit={submit} noValidate>
               <label htmlFor={inputId}>Public GitHub URL: repository or merged pull request</label>

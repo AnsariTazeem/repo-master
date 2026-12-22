@@ -6,3 +6,4 @@ export type { GithubClient } from './github.ts';
 export type { PinRequest } from './landing.ts';
 export { ImportFailure, pinBatch, resolveLanding } from './landing.ts';
 export { RequestError, parseBranch, parseRepositoryUrl } from './repository-url.ts';
+export { parseWorkspacePath } from './workspace-route.ts';

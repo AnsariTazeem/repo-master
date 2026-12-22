@@ -1,4 +1,3 @@
-import fastifyStatic from '@fastify/static';
 import fastify from 'fastify';
 import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
@@ -13,7 +12,7 @@ import type { SummaryService } from './summary/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
 import type { QueueHooks } from './jobs/index.ts';
 import { type ViewCache, createMemoryViewCache, createViewService } from './views/index.ts';
-import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, applyTiming, createRouteMetrics, registerErrorHandler, registerRoutes, registerVisitors } from './http/index.ts';
+import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, applyTiming, createRouteMetrics, registerErrorHandler, registerClientPages, registerRoutes, registerVisitors } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
   originSecret?: string;
@@ -137,7 +136,7 @@ export function createApp({
     awaitingIndex,
   });
 
-  if (clientRoot) app.register(fastifyStatic, { root: clientRoot });
+  if (clientRoot) registerClientPages(app, clientRoot);
 
   return app;
 }

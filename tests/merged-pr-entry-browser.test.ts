@@ -39,9 +39,10 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     { 'validate.ts': validator.replace('>= 0', '> 0'), 'theme.css': 'body { color: green; }\n', 'engine.kt': 'fun tick() = 1\n' },
     { 'engine.kt': 'fun tick() = 2\n' },
     { 'standalone.ts': 'export function standalone() { return 2; }\n' },
+    { 'src/measure + 50%.ts': 'export const percent = 50;\n' },
   );
   const [before, landed] = repo.commits;
-  const catalog = repo.repository([[7, 0, 1], [17, 1, 2], [18, 2, 3]]);
+  const catalog = repo.repository([[7, 0, 1], [17, 1, 2], [18, 2, 3], [19, 3, 4]]);
   const store = openStore(':memory:', [catalog]);
   const mocked = mockGithubFetch({
     '/repos/acme/app': { name: 'app', default_branch: 'main', owner: { login: 'acme' } },
@@ -73,7 +74,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     });
     await page.goto(origin);
     await submit(page, `${ownerUrl}/pull/7`);
-    await page.waitForURL((url) => url.searchParams.get('merge') === '7');
+    await page.waitForURL(`${origin}/r/acme/app/pull/7/impact`);
     await page.getByRole('tab', { name: 'Merged PRs', selected: true }).waitFor();
     const dock = page.getByRole('region', { name: 'Report dock' });
     await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
@@ -176,7 +177,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     strictEqual(page.url(), target);
     await page.goForward();
     await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
-    strictEqual(new URL(page.url()).searchParams.get('merge'), '7');
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/diff');
     deepStrictEqual(errors, []);
   });
 
@@ -269,7 +270,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     const error = page.getByRole('alert');
     await error.waitFor();
     match(await error.innerText(), /not (?:been )?merged|unmerged|only merged|hasn.t (?:been )?merged/i);
-    strictEqual(new URL(page.url()).searchParams.get('merge'), null);
+    strictEqual(page.url(), `${origin}/`);
     strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
   });
 
@@ -331,12 +332,13 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await page.goto(origin);
     await submit(page, ownerUrl);
     await page.getByRole('tab', { name: 'Explorer', selected: true }).waitFor();
-    strictEqual(new URL(page.url()).searchParams.get('merge'), null);
+    strictEqual(page.url(), `${origin}/r/acme/app`);
     const dock = page.getByRole('region', { name: 'Report dock' });
     strictEqual(await dock.count(), 0);
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
     await page.getByRole('list', { name: 'Merged PRs' }).getByRole('button', { name: /#7\b/ }).click();
     await dock.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    strictEqual(page.url(), `${origin}/r/acme/app/pull/7`);
     const map = page.getByRole('region', { name: 'Map', exact: true });
     await map.waitFor();
     const box = await dock.boundingBox();
@@ -356,12 +358,115 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await page.mouse.up();
     ok(((await dock.boundingBox())?.height ?? Infinity) < 320, 'dragging down shrinks the dock');
     await dock.getByRole('tab', { name: 'Impact' }).click();
+    strictEqual(page.url(), `${origin}/r/acme/app/pull/7/impact`);
     await dock.getByRole('tab', { name: 'Diff' }).click();
+    strictEqual(page.url(), `${origin}/r/acme/app/pull/7/diff`);
+    await dock.getByRole('button', { name: 'validate.ts', exact: true }).click();
+    const target = `${origin}/r/acme/app/pull/7/diff?file=validate.ts`;
+    await page.waitForURL(target);
+    await page.reload();
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await dock.getByText('return name.length > 0;', { exact: false }).first().waitFor();
+    await page.goBack();
+    await page.waitForURL(`${origin}/r/acme/app/pull/7/diff`);
+    await page.goBack();
+    await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
+    await page.goForward();
+    await page.goForward();
+    await page.waitForURL(target);
     await map.waitFor();
     await dock.getByRole('button', { name: 'Close report' }).click();
     await dock.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Show report' }).click();
     await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
-    strictEqual(new URL(page.url()).searchParams.get('merge'), '7');
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/diff');
+  });
+
+  await ctx.test('a new visitor explicitly opens a shared file without losing its exact PR or path', async (sub) => {
+    // A new browser context has no membership, even though another visitor has already opened this repository.
+    const page = await browser.newPage();
+    sub.after(() => page.close());
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);
+    });
+    const file = 'src/measure + 50%.ts';
+    const query = new URLSearchParams({ file });
+    const target = `${origin}/r/acme/app/pull/19/diff?${query}`;
+    const list = page.waitForResponse(r => new URL(r.url()).pathname === '/api/repositories');
+    await page.goto(target);
+    deepStrictEqual((await (await list).json()).repositories, []);
+    const open = page.getByRole('button', { name: 'Open PR #19', exact: true });
+    await open.waitFor();
+    strictEqual(await page.getByLabel(/Public GitHub URL/).inputValue(), `${ownerUrl}/pull/19`);
+    strictEqual(page.url(), target);
+    deepStrictEqual(writes, []);
+    await open.click();
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await dock.getByText('export const percent = 50;', { exact: false }).first().waitFor();
+    strictEqual(page.url(), target);
+    deepStrictEqual(writes, ['/api/repositories']);
+
+    const previous = new URLSearchParams({ repository: 'acme/app', merge: '19', report: 'diff', path: file });
+    await page.goto(`${origin}/?${previous}`);
+    await page.waitForURL(target);
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await dock.getByText('export const percent = 50;', { exact: false }).first().waitFor();
+    deepStrictEqual(writes, ['/api/repositories'], 'a legacy bookmark never reimports or regenerates');
+
+    // Case variations in copied GitHub names must match this visitor's existing membership.
+    await page.goto(`${origin}/r/ACME/App/pull/19/diff?${query}`);
+    await dock.getByText('export const percent = 50;', { exact: false }).first().waitFor();
+    deepStrictEqual(writes, ['/api/repositories']);
+
+    // Simulate a comparison not yet in this workspace; after an explicit import the exact read succeeds.
+    const ownedWrites = writes.length;
+    const recordRoute = '**/api/repositories/acme/app/merges/19';
+    await page.route(recordRoute, route => writes.length === ownedWrites
+      ? route.fulfill({ status: 404, json: { error: 'not found' } })
+      : route.continue());
+    await page.goto(target);
+    const openRecord = dock.getByRole('button', { name: 'Open PR #19', exact: true });
+    await openRecord.waitFor();
+    strictEqual(writes.length, ownedWrites);
+    await openRecord.click();
+    await dock.getByText('export const percent = 50;', { exact: false }).first().waitFor();
+    strictEqual(page.url(), target);
+    deepStrictEqual(writes, ['/api/repositories', '/api/repositories']);
+    await page.unroute(recordRoute);
+
+    // Owning the repository is not permission to fetch a missing PR just by visiting a link.
+    await page.goto(`${origin}/r/acme/app/pull/8/impact`);
+    const missing = dock.getByRole('button', { name: 'Open PR #8', exact: true });
+    await missing.waitFor();
+    deepStrictEqual(writes, ['/api/repositories', '/api/repositories']);
+    await missing.click();
+    await dock.getByRole('alert').waitFor();
+    match(await dock.getByRole('alert').innerText(), /not.*merged|only merged/i);
+    strictEqual(writes.length, 3);
+  });
+
+  await ctx.test('editing a shared target opens the typed PR, and malformed links never import', async (sub) => {
+    const page = await browser.newPage();
+    sub.after(() => page.close());
+    const writes: number[] = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/repositories') {
+        writes.push(request.postDataJSON().pullNumber);
+      }
+    });
+    await page.goto(`${origin}/?repository=acme%2Fapp&merge=garbage`);
+    await page.getByText('Workspace link not found', { exact: true }).waitFor();
+    const notFound = await page.goto(`${origin}/r/acme/app/pull/0/impact`);
+    strictEqual(notFound?.status(), 404);
+    deepStrictEqual(writes, []);
+
+    await page.goto(`${origin}/r/acme/app/pull/19/diff?file=unselected.ts`);
+    await page.getByRole('button', { name: 'Open PR #19' }).waitFor();
+    await submit(page, `${ownerUrl}/pull/7`);
+    await page.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
+    strictEqual(page.url(), `${origin}/r/acme/app/pull/7/impact`);
+    deepStrictEqual(writes, [7], 'the original shared PR was never submitted');
   });
 });

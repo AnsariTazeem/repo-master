@@ -93,6 +93,7 @@ test('opening a merged PR shows its files without waiting for the map or summary
 
   const report = page.getByRole('region', { name: 'Report dock' });
   await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+  strictEqual(new URL(page.url()).pathname, '/r/RocketChat/Rocket.Chat/pull/40991', 'the history entry opens a shareable PR Overview');
   ok(mapReads > 0, 'the PR map starts loading alongside the report');
   releaseMap();
   await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();

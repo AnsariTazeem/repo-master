@@ -10,12 +10,12 @@ import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection } from './impact-graph.ts';
 import { useLoad, usePolled } from './hooks.ts';
 import { useSelectedMerge } from './use-selected-merge.ts';
-import { readSelection } from './selection-url.ts';
-import { syncAddress } from './address-sync.ts';
+import { selectionAddress } from './selection-url.ts';
+import { mountWorkspace, WorkspaceLoading } from './workspace-entry.tsx';
+import { isLinkedTarget } from './linked-repository.ts';
 import { useWorkspace, workspaceStore, type LeftTab, type ReportTab } from './store.ts';
 import { isPending } from './format.ts';
 import { isIndexingState } from './indexing.ts';
-import { createRoot } from 'react-dom/client';
 import { checkHealth } from './panels/repository.tsx';
 import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
 import { visiblePane } from './workspace-layout.ts';
@@ -27,7 +27,7 @@ import { LandedMap } from './panels/landed-map.tsx';
 import { OverviewPanel } from './panels/overview.tsx';
 import { citationImpact } from './chat-view.ts';
 import { ChatPanel, type ChatHandle } from './panels/chat.tsx';
-import { StartPage } from './panels/start.tsx';
+import { StartPage, OpenMissingMerge } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
 import { ImportLine } from './panels/import-line.tsx';
 import { MergeSelectionNotice } from './panels/states.tsx';
@@ -50,12 +50,13 @@ function Workspace() {
   if (anyPending !== pendingList) setPendingList(anyPending);
   // Use the accepted POST response while the visitor's repository list refreshes.
   const [accepted, setAccepted] = useState<RepositorySummary>();
-  const repository = repositoryList.find((candidate) => candidate.id === selection.repository)
-    ?? (accepted?.id === selection.repository ? accepted : undefined);
+  const selectedId = selection.repository?.toLowerCase();
+  const repository = repositoryList.find((candidate) => candidate.id.toLowerCase() === selectedId)
+    ?? (accepted?.id.toLowerCase() === selectedId ? accepted : undefined);
   const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
   const { merge, status, retry, viewPaused, retryView, inventory, overview, impact: viewImpact, summary } =
-    useSelectedMerge(repository, selection.merge, !!selection.report);
+    useSelectedMerge(repository, selection.merge, selection.mergeLookup === 'exact');
 
   const scope = fileSelectionScope(repository?.id, merge?.number);
   const selectedPath = resolveSelectedPath(
@@ -97,7 +98,9 @@ function Workspace() {
     repository ? (signal) => readHeadRevision(repository, signal) : undefined,
     `head:${repository?.id}:${repository?.status}:${headAttempt}`,
   );
-  const mergeNotice = status && <MergeSelectionNotice status={status} onRetry={retry} />;
+  const mergeNotice = status && (status.kind === 'not-recorded' && repository && selection.mergeLookup === 'exact'
+    ? <OpenMissingMerge key={`${repository.id}:${status.number}`} repository={repository} number={status.number} onOpened={retry} />
+    : <MergeSelectionNotice status={status} onRetry={retry} />);
   const report = mergeNotice ?? (merge && inventory
     ? <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} onSelectPath={selectPath} />
     : <p>Select a merged PR to see its landed files.</p>);
@@ -108,8 +111,12 @@ function Workspace() {
     leftOpen={leftOpen} rightOpen={rightOpen} onToggleLeft={actions.toggleLeft} onToggleRight={actions.toggleRight}
   />;
   if (showStart) {
-    return <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={(added) => { setAccepted(added); reloadRepositories(); }} onOpen={actions.openFromStart} />;
+    const linked = !selection.adding && selection.repository ? { repository: selection.repository, merge: selection.merge, report: selection.report, path: selection.path } : undefined;
+    return <StartPage key={selectionAddress(linked ?? {})} linked={linked} repositories={repositoryList} loaded={repositories?.state}
+      onAdded={(added) => { setAccepted(added); reloadRepositories(); }}
+      onOpen={(id, number) => isLinkedTarget(linked, id, number) ? actions.applySelection({ ...linked, repository: id }) : actions.openFromStart(id, number)} />;
   }
+  if (!repository && selection.repository) return <WorkspaceLoading repository={selection.repository} />;
   return (
     <div className="workspace-enter">
       {header}
@@ -284,8 +291,4 @@ function Workspace() {
   );
 }
 
-const root = document.getElementById('root');
-if (!root) throw new Error('Workspace root is missing');
-const store = workspaceStore(readSelection(window.location.search));
-syncAddress(store);
-createRoot(root).render(<Workspace />);
+mountWorkspace(Workspace);

@@ -14,7 +14,8 @@ const submitRepository = async (page: Page) => {
   await page.getByLabel('Public GitHub URL').fill('https://github.com/RocketChat/Rocket.Chat');
   await page.getByRole('button', { name: 'Open repository', exact: true }).click();
 };
-const repositoryUrl = '/?repository=RocketChat%2FRocket.Chat';
+const repositoryUrl = '/r/RocketChat/Rocket.Chat';
+const pullRequestUrl = `${repositoryUrl}/pull/40991`;
 const hash = /\b[0-9a-f]{8,40}\b/;
 const placeholders = /lorem|undefined|\bnull\b|NaN|\[object|TODO|placeholder/i;
 
@@ -247,7 +248,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     strictEqual(Number(await map.getAttribute('data-visible-nodes')), shown);
     await page.keyboard.press('Escape');
     await filter.waitFor({ state: 'detached' });
-    strictEqual(new URL(page.url()).searchParams.get('merge'), '40991', 'closing the filter keeps the merge');
+    strictEqual(new URL(page.url()).pathname, pullRequestUrl, 'closing the filter keeps the PR Overview');
 
     // Wide windows always show the legend; narrow ones put it behind an info button.
     ok(!(await page.getByRole('button', { name: 'Colour legend' }).isVisible()), 'the legend needs no toggle on a wide window');
@@ -281,7 +282,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.getByRole('button', { name: 'Back to repository' }).first().click();
     await navigation.getByRole('heading', { name: /^develop @ [0-9a-f]{7}$/ }).waitFor();
     await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
-    strictEqual(new URL(page.url()).searchParams.get('merge'), null);
+    strictEqual(new URL(page.url()).pathname, repositoryUrl);
     strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
     strictEqual(await page.getByRole('button', { name: 'Back to repository' }).count(), 0);
     strictEqual(await map.getAttribute('data-nodes'), nodes, 'the map shows the whole repository again');
@@ -383,7 +384,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     ok(cited, 'the source chip names its file');
     await changedCitation.click();
     await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
-    await page.waitForFunction((path: string | undefined) => new URL(location.href).searchParams.get('path') === path, cited);
+    await page.waitForURL((url: URL) => url.pathname === pullRequestUrl + '/diff' && url.searchParams.get('file') === cited);
     await check('citation opened');
 
     const retryAnswer = answer.getByRole('button', { name: 'Retry answer' });
@@ -397,7 +398,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.keyboard.press('Escape');
     await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
     await banner.waitFor({ state: 'detached' });
-    strictEqual(new URL(page.url()).searchParams.get('merge'), null);
+    strictEqual(new URL(page.url()).pathname, repositoryUrl);
     await check('back to the repository view');
 
     const picker = page.getByRole('combobox', { name: 'Repository' });
@@ -433,7 +434,7 @@ test('each visitor sees only their own repositories', async () => {
     deepStrictEqual(await listed(first.page), ['RocketChat/Rocket.Chat']);
     deepStrictEqual(await listed(second.page), []);
 
-    await second.page.goto(app.url + repositoryUrl + '&merge=40991');
+    await second.page.goto(app.url + pullRequestUrl);
     await second.page.getByRole('heading', { name: 'Open a repository' }).waitFor();
     strictEqual(await second.page.locator('.chat-answer').count(), 0, 'chat history is not shared');
     await first.check('first visitor keeps the repository');
@@ -456,7 +457,7 @@ for (const viewport of [
       await submitRepository(page);
       await page.getByRole('combobox', { name: 'Repository' }).waitFor();
       await check('repository');
-      await page.goto(app.url + repositoryUrl + '&merge=40991');
+      await page.goto(app.url + pullRequestUrl);
       await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
       const dock = page.getByRole('region', { name: 'Report dock' });
       await dock.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
