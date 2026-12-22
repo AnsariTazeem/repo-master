@@ -4,10 +4,11 @@ import { plural } from '../format.ts';
 
 type Coverage = ReturnType<typeof describeImpactCoverage>;
 
-export function ImpactCoverage({ report, coverage, onOpenChangedFiles }: {
+export function ImpactCoverage({ report, coverage, onOpenChangedFiles, onViewEvidence }: {
   report: ImpactReport;
   coverage: Coverage;
   onOpenChangedFiles: () => void;
+  onViewEvidence?: () => void;
 }) {
   const { affected, counts, limits } = coverage;
   // Keep individual paths inside the disclosure, not on the first line of the report.
@@ -31,6 +32,7 @@ export function ImpactCoverage({ report, coverage, onOpenChangedFiles }: {
             <div><dt>Indirect symbols (2+ hops)</dt><dd data-count="indirect-symbols">{counts.indirectSymbols}</dd></div>
             <div><dt>Files with file-level references</dt><dd data-count="file-references">{counts.fileReferenceFiles}</dd></div>
           </dl>}
+          {onViewEvidence && <button type="button" className="impact-report-link" onClick={onViewEvidence}>View evidence paths</button>}
         </div>
       </section>
       <section className="impact-report-row" data-report-row="unassessed">

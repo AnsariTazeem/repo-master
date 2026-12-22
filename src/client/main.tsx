@@ -1,4 +1,5 @@
-import { useRef, useState, type CSSProperties } from 'react';
+import { ArrowLeft, Map as MapIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
 import {
   requestOlderMerges,
   listRepositories,
@@ -17,7 +18,7 @@ import { isPending } from './format.ts';
 import { isIndexingState } from './indexing.ts';
 import { createRoot } from 'react-dom/client';
 import { checkHealth } from './panels/repository.tsx';
-import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
+import { MapBar, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
 import { visiblePane } from './workspace-layout.ts';
 import { DiffInventory, FileHunks } from './panels/diff.tsx';
 import { Explorer } from './panels/navigation.tsx';
@@ -36,11 +37,12 @@ import './style.css';
 function Workspace() {
   const actions = workspaceStore().getState();
   const selection = useWorkspace((state) => state);
-  const { leftTab, reportTab, dockOpen, dockClosed, dockHeight, leftOpen, rightOpen, compactPane, theme, impactSelection, impactExpansion: expanded } = selection;
+  const { leftTab, reportTab, reviewSurface, leftOpen, rightOpen, compactPane, theme, impactSelection, impactExpansion: expanded } = selection;
   useThemeEffect();
   usePaneShortcuts();
   const width = useViewportWidth();
-  const center = useRef<HTMLElement>(null);
+  const mapToggle = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const health = useLoad(checkHealth, 'health');
   const [pendingList, setPendingList] = useState(false);
   const [repositories, reloadRepositories] = usePolled(listRepositories, 'repositories', pendingList);
@@ -84,7 +86,22 @@ function Workspace() {
       ? inventory.value.files.find((file) => file.path === selectedPath)?.status
       : undefined;
 
-  const showDock = !!selection.merge && !dockClosed;
+  const reviewing = !!selection.merge && reviewSurface === 'report';
+  const exploreMap = (path?: string) => {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (path) actions.focusOnMap(path);
+    else actions.setReviewSurface('map');
+    requestAnimationFrame(() => mapToggle.current?.focus());
+  };
+  const backToReport = () => {
+    actions.setReviewSurface('report');
+    requestAnimationFrame(() => {
+      const previous = returnFocus.current;
+      if (previous?.isConnected && previous.offsetWidth) previous.focus();
+      else document.getElementById(`report-${reportTab}-tab`)?.focus();
+      returnFocus.current = null;
+    });
+  };
   const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
     repository ? (signal) => readHeadRevision(repository, signal) : undefined,
@@ -125,6 +142,7 @@ function Workspace() {
       <ImportLine repository={repository} onChooseAnother={actions.startAdding} />
       <div
         className="workspace"
+        data-review={reviewing ? 'report' : 'map'}
         data-pane={visiblePane(compactPane, width)}
         data-left={leftOpen ? 'open' : 'closed'}
         data-right={rightOpen ? 'open' : 'closed'}
@@ -175,8 +193,22 @@ function Workspace() {
             ]}
           />
         </aside>
-        <main className={`center${dockOpen && showDock ? ' dock-open' : ''}`} ref={center} style={{ '--dock-height': `${dockHeight}px` } as CSSProperties}>
-          <MapBar repository={repository} merge={merge} reportClosed={dockClosed} onShowReport={actions.openDock} />
+        <main className="center">
+          {selection.merge ? (
+            <div className="review-header">
+              <div className="review-identity">
+                <span className="review-kicker">Merged PR #{selection.merge}</span>
+                <h1>{merge?.title || 'Pull request report'}</h1>
+              </div>
+              <div className="review-actions">
+                <button type="button" className="review-action" ref={mapToggle} onClick={() => reviewing ? exploreMap() : backToReport()}>
+                  {reviewing ? <MapIcon size={15} aria-hidden="true" /> : <ArrowLeft size={15} aria-hidden="true" />}
+                  {reviewing ? 'Explore map' : 'Back to report'}
+                </button>
+              </div>
+            </div>
+          ) : <MapBar repository={repository} />}
+          {!reviewing && (
           <LandedMap
             repository={repository}
             merge={merge}
@@ -196,12 +228,10 @@ function Workspace() {
             }}
             onSelectEdge={(edge) => impactSelection && actions.setImpactSelection({ ...impactSelection, edge })}
           />
-          {showDock && (
-          <section className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
-            <DockResizer height={dockHeight} container={center} onChange={(height) => actions.setDockHeight(height, center.current?.clientHeight ?? 0)} />
-            <DockToggle open={dockOpen} controls={`report-${reportTab}-panel`} onToggle={actions.toggleDock} />
-            <DockClose onClose={actions.closeDock} />
-            <div className="dock-tabs">
+          )}
+          {selection.merge && (
+          <section key={`${repository?.id}:${selection.merge}`} className="panel report review-report" aria-label="Pull request report" hidden={!reviewing}>
+            <div className="report-tabs">
               <Tabs
                 label="Report"
                 idPrefix="report"
@@ -236,7 +266,7 @@ function Workspace() {
                         resolved={resolvedImpact}
                         onSelect={actions.setImpactSelection}
                         onExpand={(endpoint) => actions.setImpactExpansion({ endpoint, depth: 5 })}
-                        onFocus={actions.focusOnMap}
+                        onFocus={exploreMap}
                         onOpenDiff={actions.openFile}
                       />
                     ),
@@ -278,7 +308,7 @@ function Workspace() {
           />
         </aside>
       </div>
-      <PaneSelector active={compactPane} onChange={actions.setCompactPane} />
+      <PaneSelector reviewing={reviewing} active={compactPane} onChange={actions.setCompactPane} />
     </div>
   );
 }

@@ -1,12 +1,9 @@
-import { useEffect, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { ChevronDown, ChevronUp, FileText, MessageSquare, Moon, Network, PanelLeft, PanelRight, Sun, X } from 'lucide-react';
-import type { MergeRecord, RepositorySummary } from '../api.ts';
+import { useEffect, useState } from 'react';
+import { FileText, MessageSquare, Moon, Network, PanelLeft, PanelRight, Sun } from 'lucide-react';
+import type { RepositorySummary } from '../api.ts';
 import { waitingForGithub } from '../state-view.ts';
 import { useWorkspace, workspaceStore } from '../store.ts';
 import {
-  clampDockHeight,
-  dockHeightForKey,
-  dockLimits,
   panes,
   toggleTheme,
   type Pane,
@@ -93,90 +90,20 @@ const paneIcons = { explorer: FileText, map: Network, chat: MessageSquare } as c
 const paneLabels: Record<Pane, string> = { explorer: 'Explorer', map: 'Map', chat: 'Chat' };
 
 /** Bottom selector that shows one pane at a time on narrow screens. */
-export function PaneSelector({ active, onChange }: { active: Pane; onChange: (pane: Pane) => void }) {
+export function PaneSelector({ active, reviewing, onChange }: { active: Pane; reviewing: boolean; onChange: (pane: Pane) => void }) {
   return (
     <nav className="pane-selector" aria-label="Workspace panes">
       {panes.map((pane) => {
-        const Icon = paneIcons[pane];
+        const isReport = pane === 'map' && reviewing;
+        const Icon = isReport ? FileText : paneIcons[pane];
         return (
           <button key={pane} type="button" aria-pressed={active === pane} onClick={() => onChange(pane)}>
             <Icon size={16} aria-hidden="true" />
-            {paneLabels[pane]}
+            {isReport ? 'Report' : paneLabels[pane]}
           </button>
         );
       })}
     </nav>
-  );
-}
-
-/** Drag handle and keyboard separator that sets the dock height. */
-export function DockResizer({
-  height,
-  container,
-  onChange,
-}: {
-  height: number;
-  container: RefObject<HTMLElement | null>;
-  onChange: (height: number) => void;
-}) {
-  const room = () => container.current?.clientHeight ?? 0;
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    const bottom = container.current?.getBoundingClientRect().bottom ?? 0;
-    const move = (moved: PointerEvent) => onChange(clampDockHeight(bottom - moved.clientY, room()));
-    const stop = () => {
-      target.removeEventListener('pointermove', move);
-      target.removeEventListener('pointerup', stop);
-      target.removeEventListener('pointercancel', stop);
-    };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', stop);
-    target.addEventListener('pointercancel', stop);
-  };
-  const onKeyDown = (event: KeyboardEvent) => {
-    const next = dockHeightForKey(event.key, height, room());
-    if (next === undefined) return;
-    event.preventDefault();
-    onChange(next);
-  };
-  return (
-    <div
-      className="dock-handle"
-      role="separator"
-      aria-orientation="horizontal"
-      aria-label="Resize report"
-      aria-valuemin={dockLimits.min}
-      aria-valuenow={height}
-      tabIndex={0}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
-    />
-  );
-}
-
-export function DockClose({ onClose }: { onClose: () => void }) {
-  return (
-    <button type="button" className="dock-close icon-button" aria-label="Close report" onClick={onClose}>
-      <X size={16} aria-hidden="true" />
-    </button>
-  );
-}
-
-export function DockToggle({ open, controls, onToggle }: { open: boolean; controls: string; onToggle: () => void }) {
-  const Icon = open ? ChevronDown : ChevronUp;
-  return (
-    <button
-      type="button"
-      className="dock-toggle icon-button"
-      aria-expanded={open}
-      aria-controls={controls}
-      aria-label={open ? 'Collapse report' : 'Expand report'}
-      onClick={onToggle}
-    >
-      <Icon size={16} aria-hidden="true" />
-    </button>
   );
 }
 
@@ -243,38 +170,7 @@ export function WorkspaceHeader({
   );
 }
 
-/** Strip above the map naming the repository and the selected PR. */
-export function MapBar({
-  repository,
-  merge,
-  reportClosed,
-  onShowReport,
-}: {
-  repository?: RepositorySummary;
-  merge?: MergeRecord;
-  reportClosed: boolean;
-  onShowReport: () => void;
-}) {
-  return (
-    <div className="map-bar">
-      {repository ? (
-        <>
-          <span className="map-bar-repo">{repository.id}</span>
-          {merge && (
-            <>
-              <span className="map-bar-pr">#{merge.number}</span>
-              {merge.title && <span className="map-bar-title">{merge.title}</span>}
-              {reportClosed && (
-                <button type="button" className="show-report" onClick={onShowReport}>
-                  Show report
-                </button>
-              )}
-            </>
-          )}
-        </>
-      ) : (
-        <span className="map-bar-repo">No repository</span>
-      )}
-    </div>
-  );
+/** Repository context above the exploration map. */
+export function MapBar({ repository }: { repository?: RepositorySummary }) {
+  return <div className="map-bar"><span className="map-bar-repo">{repository?.id ?? 'No repository'}</span></div>;
 }

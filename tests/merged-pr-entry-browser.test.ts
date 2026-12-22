@@ -75,9 +75,10 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await submit(page, `${ownerUrl}/pull/7`);
     await page.waitForURL((url) => url.searchParams.get('merge') === '7');
     await page.getByRole('tab', { name: 'Merged PRs', selected: true }).waitFor();
-    const dock = page.getByRole('region', { name: 'Report dock' });
+    const dock = page.getByRole('region', { name: 'Pull request report' });
     await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
     await dock.locator('[data-indexing]').waitFor();
+    strictEqual(await page.locator('.map-area').count(), 0, 'map is optional in PR review');
     const pending = dock.locator('[data-indexing]');
     match(await pending.innerText(), /checking what depends/i);
     doesNotMatch(await dock.innerText(), /no (?:possible )?dependents found|0 (?:possible )?dependents/i, 'an unfinished search cannot report a result');
@@ -105,6 +106,8 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
       await dock.getByText('Runtime behavior not tested.', { exact: true }).waitFor();
     });
     await page.setViewportSize({ width: 1366, height: 768 });
+    await row('affected').getByRole('button', { name: 'View evidence paths' }).click();
+    strictEqual(await page.evaluate(() => document.activeElement?.textContent), 'Evidence paths');
     await row('unassessed').getByRole('heading', { name: 'Not assessed', exact: true }).waitFor();
     match(await row('unassessed').innerText(), /language|unsupported|not support/i, 'the excluded Kotlin file has an actual coverage reason');
     await row('unassessed').getByText('View coverage details', { exact: true }).click();
@@ -147,6 +150,12 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     strictEqual(await file.getByRole('link', { name: 'Open source on GitHub' }).getAttribute('href'), `${ownerUrl}/blob/${landed}/preview.ts#L1`);
     doesNotMatch(await file.innerText(), /Call in source|symbol call|runtime failure confirmed/i);
     ok(await row('changed').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'summary fits the narrow report dock');
+    await page.getByRole('button', { name: 'Explore map', exact: true }).click();
+    await page.getByRole('region', { name: 'Map', exact: true }).waitFor();
+    strictEqual(await dock.count(), 0);
+    await page.getByRole('button', { name: 'Back to report', exact: true }).click();
+    await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
+    await file.getByRole('link', { name: 'Open source on GitHub' }).waitFor();
     strictEqual(readViews.includes('/api/repositories/acme/app/merges/17/view'), false, 'no fallback to the newer PR');
     const target = page.url();
     await page.reload();
@@ -166,7 +175,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     sub.after(() => page.close());
     await page.goto(origin);
     await submit(page, `${ownerUrl}/pull/17`);
-    const dock = page.getByRole('region', { name: 'Report dock' });
+    const dock = page.getByRole('region', { name: 'Pull request report' });
     const result = dock.locator('[data-report-row=affected]');
     await result.waitFor();
     await verifySummaryWidths(page, dock.getByRole('region', { name: 'Impact summary' }), async () => {
@@ -182,7 +191,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     sub.after(() => page.close());
     await page.goto(origin);
     await submit(page, `${ownerUrl}/pull/18`);
-    const result = page.getByRole('region', { name: 'Report dock' }).locator('[data-report-row=affected]');
+    const result = page.getByRole('region', { name: 'Pull request report' }).locator('[data-report-row=affected]');
     await result.waitFor();
     await verifySummaryWidths(page, page.getByRole('region', { name: 'Impact summary' }), async () => {
       match(await result.innerText(), /No dependents found in the code checked/i);
@@ -199,7 +208,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await error.waitFor();
     match(await error.innerText(), /not (?:been )?merged|unmerged|only merged|hasn.t (?:been )?merged/i);
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
-    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
+    strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
   });
 
   await ctx.test('a regular repository URL still opens Explorer with no PR selected', async (sub) => {
@@ -209,6 +218,6 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await submit(page, ownerUrl);
     await page.getByRole('tab', { name: 'Explorer', selected: true }).waitFor();
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
-    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
+    strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
   });
 });
