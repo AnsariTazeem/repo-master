@@ -234,7 +234,12 @@ function Workspace() {
             impactReport={reportTab === 'impact' && impact?.state === 'ready' && impact.value.state === 'available' ? impact.value : undefined}
             onOpenDiff={actions.openFile}
             onAskInChat={focusChat}
-            onSelectEdge={(edge) => impactSelection && actions.setImpactSelection({ ...impactSelection, edge })}
+            onSelectEdge={(edge) => {
+              if (!impactSelection) return;
+              actions.setImpactSelection({ ...impactSelection, edge });
+              actions.setReviewSurface('report');
+              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.impact-evidence-detail .impact-path [aria-pressed="true"]')?.focus());
+            }}
           />
           )}
           {selection.merge && (
