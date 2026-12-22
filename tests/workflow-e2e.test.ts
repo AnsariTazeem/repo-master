@@ -14,6 +14,7 @@ const submitRepository = async (page: Page) => {
   await page.getByLabel('Public GitHub URL').fill('https://github.com/RocketChat/Rocket.Chat');
   await page.getByRole('button', { name: 'Open repository', exact: true }).click();
 };
+const entryHeading = 'Understand a GitHub repository or the impact of a merged pull request.';
 const repositoryUrl = '/r/RocketChat/Rocket.Chat';
 const pullRequestUrl = `${repositoryUrl}/pull/40991`;
 const hash = /\b[0-9a-f]{8,40}\b/;
@@ -103,7 +104,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
   const { context, page, check } = await visitor();
   try {
     await page.goto(app.url);
-    await page.getByRole('heading', { name: 'Open a repository' }).waitFor();
+    await page.getByRole('heading', { name: entryHeading, level: 1, exact: true }).waitFor();
     await check('start page');
 
     await page.getByLabel('Public GitHub URL').fill('not a url');
@@ -404,8 +405,8 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     const picker = page.getByRole('combobox', { name: 'Repository' });
     strictEqual(await picker.inputValue(), 'RocketChat/Rocket.Chat');
     await picker.selectOption({ label: 'Add repository…' });
-    await page.getByRole('heading', { name: 'Open a repository' }).waitFor();
-    await page.getByRole('heading', { name: 'Your repositories' }).waitFor();
+    await page.getByRole('heading', { name: entryHeading, level: 1, exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Previously opened', exact: true }).waitFor();
     await check('start page again');
   } finally {
     await context.close();
@@ -424,7 +425,7 @@ test('each visitor sees only their own repositories', async () => {
     await first.page.locator('.chat-answer').first().waitFor();
 
     await second.page.goto(app.url + repositoryUrl);
-    await second.page.getByRole('heading', { name: 'Open a repository' }).waitFor();
+    await second.page.getByRole('heading', { name: entryHeading, level: 1, exact: true }).waitFor();
     await second.page.getByText('Repositories you open appear here.').waitFor();
     strictEqual(await second.page.getByRole('combobox').count(), 0);
     await second.check('second visitor start page');
@@ -435,7 +436,7 @@ test('each visitor sees only their own repositories', async () => {
     deepStrictEqual(await listed(second.page), []);
 
     await second.page.goto(app.url + pullRequestUrl);
-    await second.page.getByRole('heading', { name: 'Open a repository' }).waitFor();
+    await second.page.getByRole('heading', { name: entryHeading, level: 1, exact: true }).waitFor();
     strictEqual(await second.page.locator('.chat-answer').count(), 0, 'chat history is not shared');
     await first.check('first visitor keeps the repository');
   } finally {
@@ -501,6 +502,68 @@ test('dark theme and reduced motion keep the start page readable', async () => {
     await submitRepository(page);
     await page.getByRole('combobox', { name: 'Repository' }).waitFor();
     await check('repository');
+  } finally {
+    await context.close();
+  }
+});
+
+test('the entry page retains the chosen theme and opens the requested repository or PR by keyboard', async () => {
+  const { context, page, check } = await visitor({ width: 375, height: 812 }, { reducedMotion: 'reduce', colorScheme: 'dark' });
+  const posts: unknown[] = [];
+  page.on('request', (request: import('playwright-core').Request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/repositories') posts.push(request.postDataJSON());
+  });
+  try {
+    await page.goto(app.url);
+    const heading = page.getByRole('heading', { name: entryHeading, level: 1, exact: true });
+    const input = page.getByRole('textbox', { name: /Public GitHub URL/ });
+    const recent = page.getByRole('region', { name: 'Previously opened' });
+    await heading.waitFor();
+    await recent.getByText('Repositories you open appear here.').waitFor();
+    const header = page.getByRole('banner');
+    strictEqual(await header.getByRole('link', { name: /star.*github/i }).getAttribute('href'), 'https://github.com/AnsariTazeem/repo-master');
+    strictEqual(await page.getByRole('link', { name: /superlinked/i }).getAttribute('href'), 'https://superlinked.com/');
+    await check('dark entry');
+
+    await input.fill('RocketChat/Rocket.Chat');
+    await header.getByRole('button', { name: 'Switch to light theme' }).click();
+    await page.locator('html[data-theme=light]').waitFor();
+    strictEqual(await input.inputValue(), 'RocketChat/Rocket.Chat', 'switching themes keeps the typed repository');
+    await page.reload();
+    await header.getByRole('button', { name: 'Switch to dark theme' }).waitFor();
+    strictEqual(await page.locator('html').getAttribute('data-theme'), 'light', 'explicit preference survives reload');
+    await check('light entry');
+    deepStrictEqual(posts, [], 'viewing the launcher and changing its theme must not import anything');
+
+    await input.fill('not a url');
+    await input.press('Enter');
+    await page.getByRole('alert').filter({ hasText: 'Enter a repository' }).waitFor();
+    strictEqual(await input.getAttribute('aria-invalid'), 'true');
+    deepStrictEqual(posts, [], 'invalid input cannot submit a repository');
+
+    const target = 'https://github.com/RocketChat/Rocket.Chat';
+    await input.fill('RocketChat/Rocket.Chat');
+    await page.getByRole('button', { name: 'Open repository', exact: true }).waitFor();
+    await input.press('Enter');
+    await page.waitForURL(app.url + repositoryUrl);
+    deepStrictEqual(posts, [{ url: target }]);
+
+    await page.goBack();
+    await heading.waitFor();
+    const known = recent.getByRole('button', { name: /^RocketChat\/Rocket\.Chat\b/ });
+    await known.click();
+    await page.waitForURL(app.url + repositoryUrl);
+    deepStrictEqual(posts, [{ url: target }], 'reopening a recent repository reuses it');
+
+    await page.goBack();
+    await heading.waitFor();
+    await input.fill(target + '/pull/40991');
+    await page.getByRole('button', { name: 'Open PR #40991', exact: true }).waitFor();
+    strictEqual(await page.getByText('Specify branch', { exact: true }).isVisible(), false);
+    await input.press('Enter');
+    await page.waitForURL(app.url + pullRequestUrl + '/impact');
+    await page.getByRole('region', { name: 'Report dock' }).getByRole('tab', { name: 'Impact', selected: true }).waitFor();
+    deepStrictEqual(posts, [{ url: target }, { url: target, pullNumber: 40991 }]);
   } finally {
     await context.close();
   }

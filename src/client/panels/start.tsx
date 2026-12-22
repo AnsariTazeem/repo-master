@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { GitBranch, GitMerge, LoaderCircle, MessageSquareQuote, Network, Trash2 } from 'lucide-react';
+import { ArrowRight, ChevronRight, GitBranch, LoaderCircle, Trash2 } from 'lucide-react';
 import { addRepository, removeRepository, type RepositorySummary } from '../api.ts';
 import { linkedRepositoryUrl } from '../linked-repository.ts';
 import type { Selection } from '../store.ts';
@@ -7,6 +7,9 @@ import { parseRepositoryInput } from '../repository-input.ts';
 import { classifyStartFailure } from '../start-failure.ts';
 import { importView, waitingForGithub } from '../state-view.ts';
 import { useWorkspace, workspaceStore } from '../store.ts';
+import superlinkedMark from '../assets/entry/superlinked.svg';
+import githubMark from '../assets/entry/github-mark.svg';
+import '../entry.css';
 import { ThemeToggle } from './shell.tsx';
 
 /** Short status text for a repository card. */
@@ -20,32 +23,17 @@ export function repositoryStatusLabel(repository: Pick<RepositorySummary, 'statu
 
 type Attempt = { phase: 'sending' } | { phase: 'error'; error?: string; pullNumber?: number };
 
-const valuePoints = [
-  { Icon: Network, title: 'See the structure', text: 'Browse the whole repository as a map of folders and files.' },
-  { Icon: GitMerge, title: 'See what merged', text: 'Follow each merged pull request to the files and symbols it touched.' },
-  { Icon: MessageSquareQuote, title: 'Ask with sources', text: 'Get answers that cite the exact lines they came from.' },
-] as const;
-
-const previewNodes: readonly (readonly [number, number, number])[] = [
-  [90, 60, 7], [210, 40, 5], [320, 90, 8], [450, 50, 5], [560, 110, 7], [150, 150, 6], [270, 190, 9],
-  [400, 170, 6], [510, 220, 5], [100, 250, 5], [220, 290, 7], [350, 280, 5], [470, 310, 8], [590, 280, 5],
-];
-const previewEdges: readonly (readonly [number, number])[] = [
-  [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [2, 6], [6, 7], [7, 8], [4, 8], [5, 9], [6, 10], [10, 11], [7, 11], [11, 12], [8, 12], [12, 13], [9, 10],
-];
-
-/** A decorative, slowly pulsing sketch of a repository map. Motion stops when reduced motion is requested. */
-function MapPreview() {
-  return (
-    <svg className="start-preview" viewBox="0 0 680 340" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
-      {previewEdges.map(([from, to], index) => (
-        <line key={index} x1={previewNodes[from][0]} y1={previewNodes[from][1]} x2={previewNodes[to][0]} y2={previewNodes[to][1]} />
-      ))}
-      {previewNodes.map(([x, y, r], index) => (
-        <circle key={index} cx={x} cy={y} r={r} style={{ animationDelay: `${(index % 7) * 0.6}s` }} className={index % 5 === 2 ? 'is-changed' : undefined} />
-      ))}
-    </svg>
-  );
+function ProviderCredit({ name, logo, href, detail }: { name: string; logo: string; href: string; detail: string }) {
+  const descriptionId = useId();
+  const [dismissed, setDismissed] = useState(false);
+  return <a className="entry-provider" href={href} aria-label={name} aria-describedby={descriptionId}
+    data-dismissed={dismissed || undefined} onPointerEnter={() => setDismissed(false)} onFocus={() => setDismissed(false)}
+    onKeyDown={(event) => {
+      if (event.key === 'Escape') { event.preventDefault(); setDismissed(true); }
+    }} target="_blank" rel="noopener noreferrer">
+    <img src={logo} alt="" width="20" height="20" />{name}
+    <span className="entry-tip" role="tooltip" id={descriptionId}>{detail}</span>
+  </a>;
 }
 
 /** Cancel stale completions when navigation replaces this entry point. */
@@ -100,12 +88,14 @@ export function OpenMissingMerge({ repository, number, onOpened }: {
 /** Full-page start screen: opens an added repository or imports a new one. */
 export function StartPage({
   repositories,
+  compact,
   linked,
   loaded,
   onAdded,
   onOpen,
 }: {
   repositories: RepositorySummary[];
+  compact: boolean;
   linked?: Selection;
   loaded?: 'loading' | 'error' | 'ready';
   /** Called after a repository was submitted or removed, so the list can be reloaded. */
@@ -182,38 +172,50 @@ export function StartPage({
   return (
     <div className={`start-shell${leaving ? ' is-leaving' : ''}`}>
       <header className="start-header">
-        <span className="brand-mark" aria-hidden="true">R</span>
-        <span className="brand">Repo Master</span>
-        <span className="header-spacer" />
+        <span className="entry-brand"><span className="entry-brand-mark" aria-hidden="true"><GitBranch size={17} /></span>Repo Master</span>
         <ThemeToggle theme={theme} onToggle={() => workspaceStore().getState().toggleTheme()} />
+        <a className="entry-star" href="https://github.com/AnsariTazeem/repo-master" aria-label="Star Repo Master on GitHub" target="_blank" rel="noopener noreferrer">
+          <img src={githubMark} alt="" width="15" height="15" />
+          <span><span className="entry-star-verb">Star on </span>GitHub</span>
+        </a>
       </header>
       <main className="start-page" aria-labelledby="start-heading">
-        <MapPreview />
         <section className="start-hero">
-          <h1 id="start-heading">Open a repository</h1>
-          <p className="start-lead">{linkedUrl && linkedUrl === value ? 'Open this public GitHub link to add it to your workspace.' : 'Explore its structure, see what merged, and follow answers back to source.'}</p>
+          <h1 id="start-heading">Understand a GitHub repository or the impact of a merged pull request.</h1>
+          {linkedUrl && linkedUrl === value && <p className="start-lead">Open this public GitHub link to add it to your workspace.
+            {linked?.report === 'diff' && linked.path && <> You’ll return to the diff for <code>{linked.path}</code>.</>}
+          </p>}
           <div className="start-card">
             <form onSubmit={submit} noValidate>
-              <label htmlFor={inputId}>Public GitHub URL: repository or merged pull request</label>
-              <input
-                ref={input}
-                id={inputId}
-                className="start-input"
-                type="text"
-                inputMode="url"
-                autoComplete="off"
-                disabled={busy || leaving}
-                autoCapitalize="off"
-                spellCheck={false}
-                placeholder="https://github.com/owner/repo"
-                value={value}
-                aria-invalid={!!invalid}
-                aria-describedby={invalid ? `${inputId}-error` : undefined}
-                onChange={(event) => {
-                  setValue(event.target.value);
-                  if (attempt?.phase === 'error') setAttempt(undefined);
-                }}
-              />
+              <label className="sr-only" htmlFor={inputId}>Public GitHub URL: repository or merged pull request</label>
+              <div className="entry-composer">
+                <img className="entry-github-mark" src={githubMark} alt="" width="20" height="20" />
+                <input
+                  ref={input}
+                  id={inputId}
+                  className="start-input"
+                  type="text"
+                  inputMode="url"
+                  autoComplete="off"
+                  disabled={busy || leaving}
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  placeholder={compact ? 'GitHub link or owner/repo' : 'Paste a GitHub link or owner/repo'}
+                  value={value}
+                  aria-invalid={!!invalid}
+                  aria-describedby={invalid ? `${inputId}-error` : undefined}
+                  onChange={(event) => {
+                    setValue(event.target.value);
+                    if (attempt?.phase === 'error') setAttempt(undefined);
+                  }}
+                />
+                <button type="submit" className="start-primary" disabled={busy || leaving} aria-busy={busy}
+                  aria-label={busy ? 'Opening…' : pullNumber === undefined ? 'Open repository' : `Open PR #${pullNumber}`}>
+                  {busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}
+                  <span>{busy ? 'Opening…' : pullNumber === undefined ? 'Open' : <>Open PR<span className="entry-pr-number"> #{pullNumber}</span></>}</span>
+                  {!busy && <ArrowRight size={14} aria-hidden="true" />}
+                </button>
+              </div>
               {invalid && (
                 <p id={`${inputId}-error`} className="start-error" role="alert">
                   {invalid}
@@ -222,7 +224,7 @@ export function StartPage({
               {pullNumber === undefined && (
                 <details className="start-branch" open={!!branch || undefined}>
                   <summary>
-                    <GitBranch size={14} aria-hidden="true" /> Use a specific branch
+                    <ChevronRight size={14} aria-hidden="true" /> Specify branch
                   </summary>
                   <label htmlFor={branchId}>Branch</label>
                   {known ? (
@@ -241,15 +243,6 @@ export function StartPage({
                   )}
                 </details>
               )}
-              <button type="submit" className="start-primary" disabled={busy || leaving} aria-busy={busy}>
-                {busy ? (
-                  <>
-                    <LoaderCircle size={14} className="spin" aria-hidden="true" /> Opening…
-                  </>
-                ) : (
-                  pullNumber === undefined ? 'Open repository' : `Open PR #${pullNumber}`
-                )}
-              </button>
             </form>
             {failure && (
               <div className={`start-failure failure-${failure.kind}`} role="alert">
@@ -262,17 +255,8 @@ export function StartPage({
             )}
           </div>
         </section>
-        <ul className="start-values" aria-label="What you can do">
-          {valuePoints.map(({ Icon, title, text }) => (
-            <li key={title}>
-              <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-              <strong>{title}</strong>
-              <span>{text}</span>
-            </li>
-          ))}
-        </ul>
         <section className="start-list" aria-labelledby="start-added">
-          <h2 id="start-added">Your repositories</h2>
+          <h2 id="start-added">Previously opened</h2>
           {loaded === 'error' ? (
             <div className="start-failure" role="alert">
               <strong>The repository list could not be loaded</strong>
@@ -326,6 +310,11 @@ export function StartPage({
             </p>
           )}
         </section>
+        <footer className="entry-credit">
+          <span>Inference by</span>
+          <ProviderCredit name="Superlinked" logo={superlinkedMark} href="https://superlinked.com/"
+            detail="Optional inference for written summaries and source-backed answers" />
+        </footer>
       </main>
     </div>
   );
