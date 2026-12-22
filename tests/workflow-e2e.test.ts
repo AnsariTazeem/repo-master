@@ -352,7 +352,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.locator('.hunks .line').first().waitFor();
     await check('returned to selected diff');
 
-    const input = page.locator('.chat textarea');
+    const input = page.getByRole('textbox', { name: 'Ask about PR #40991', exact: true });
     await input.fill('hi');
     await input.press('Enter');
     const reply = page.locator('.chat-answer').first();

@@ -27,7 +27,7 @@ import { ImpactPanel } from './panels/impact.tsx';
 import { LandedMap } from './panels/landed-map.tsx';
 import { OverviewPanel } from './panels/overview.tsx';
 import { citationImpact } from './chat-view.ts';
-import { ChatPanel } from './panels/chat.tsx';
+import { ChatPanel, type ChatHandle } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
 import { ImportLine } from './panels/import-line.tsx';
@@ -43,6 +43,7 @@ function Workspace() {
   const width = useViewportWidth();
   const mapToggle = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const chat = useRef<ChatHandle>(null);
   const health = useLoad(checkHealth, 'health');
   const [pendingList, setPendingList] = useState(false);
   const [repositories, reloadRepositories] = usePolled(listRepositories, 'repositories', pendingList);
@@ -67,6 +68,12 @@ function Workspace() {
 
   const selectPath = (path: string) => {
     if (path !== selection.path) actions.selectPath(path);
+  };
+  const focusChat = (path?: string) => {
+    if (path) selectPath(path);
+    actions.setCompactPane('chat');
+    if (!rightOpen) actions.toggleRight();
+    chat.current?.focusSelection();
   };
   // A deeper look at one endpoint is a separate request; the default impact comes with the view.
   const [expandedImpact] = usePolled(
@@ -220,12 +227,7 @@ function Workspace() {
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
             impactReport={reportTab === 'impact' && impact?.state === 'ready' && impact.value.state === 'available' ? impact.value : undefined}
             onOpenDiff={actions.openFile}
-            onAskInChat={(path) => {
-              selectPath(path);
-              actions.setCompactPane('chat');
-              if (!rightOpen) actions.toggleRight();
-              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat textarea')?.focus());
-            }}
+            onAskInChat={focusChat}
             onSelectEdge={(edge) => impactSelection && actions.setImpactSelection({ ...impactSelection, edge })}
           />
           )}
@@ -295,9 +297,15 @@ function Workspace() {
             <PaneToggle side="right" open={rightOpen} controls="right-pane" onToggle={actions.toggleRight} />
           </h2>
           <ChatPanel
-            key={`${repository?.id}:${merge?.number}`}
+            key={`${repository?.id}:${selection.merge}`}
+            ref={chat}
             repository={repository}
-            merge={merge?.number}
+            merge={selection.merge}
+            mergeNotice={status
+              ? status.kind === 'opening' || status.kind === 'preparing'
+                ? `Waiting for PR #${status.number} before sending.`
+                : `PR #${status.number} is unavailable. Open the report for details or choose Repository.`
+              : undefined}
             path={selectedPath}
             hasDiff={(path) => inventory?.state === 'ready' && inventory.value.state !== 'unavailable' && inventory.value.files.some((file) => file.path === path)}
             onOpenCitation={(citation) => {

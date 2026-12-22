@@ -211,6 +211,58 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
   });
 
+  await ctx.test('chat keeps the requested PR scope while opening and clears file focus for repository questions', async (sub) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    sub.after(() => page.close());
+    let release!: () => void;
+    const holdRecord = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/merges/7', async route => {
+      await holdRecord;
+      await route.continue();
+    });
+    const questions: Record<string, unknown>[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/chat') questions.push(request.postDataJSON());
+    });
+    try {
+      await page.goto(origin);
+      await submit(page, `${ownerUrl}/pull/7`);
+      const scope = page.getByRole('combobox', { name: 'Chat scope' });
+      const draft = page.getByRole('textbox', { name: 'Ask about PR #7', exact: true });
+      await draft.fill('hi');
+      strictEqual(await scope.inputValue(), 'merge');
+      ok(await page.getByRole('button', { name: 'Ask', exact: true }).isDisabled());
+      await draft.press('Enter');
+      strictEqual(questions.length, 0);
+      release();
+
+      // Choosing a changed file narrows a PR question, but not an explicit repository question.
+      const dock = page.getByRole('region', { name: 'Pull request report' });
+      await dock.getByRole('tab', { name: 'Diff' }).click();
+      await dock.getByRole('button', { name: /validate\.ts/ }).first().click();
+      await page.locator('.chat-scope').getByText(/Focus: validate\.ts/).waitFor();
+      strictEqual(await draft.inputValue(), 'hi');
+      await draft.press('Enter');
+      await page.locator('.chat-answer[data-status="done"]').waitFor();
+      strictEqual(questions[0]?.merge, 7);
+      strictEqual(questions[0]?.path, 'validate.ts');
+      await scope.selectOption('repository');
+      strictEqual(await page.locator('.chat-scope').getByText(/Focus:/).count(), 0);
+      strictEqual(await page.locator('.chat-answer').count(), 0);
+      const repoDraft = page.getByRole('textbox', { name: 'Ask about this repository', exact: true });
+      await repoDraft.fill('hello');
+      await repoDraft.press('Enter');
+      await page.locator('.chat-answer[data-status="done"]').waitFor();
+      strictEqual(questions.length, 2);
+      ok(!('merge' in questions[1]!) && !('path' in questions[1]!));
+      await scope.selectOption('merge');
+      await page.getByText('hi', { exact: true }).first().waitFor();
+      strictEqual(questions.length, 2, 'changing scope never asks a question');
+    } finally {
+      release();
+    }
+  });
+
   await ctx.test('a regular repository URL still opens Explorer with no PR selected', async (sub) => {
     const page = await browser.newPage();
     sub.after(() => page.close());
