@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties } from 'react';
+import { useRef, useState } from 'react';
 import {
   requestOlderMerges,
   listRepositories,
@@ -17,7 +17,7 @@ import { isPending } from './format.ts';
 import { isIndexingState } from './indexing.ts';
 import { createRoot } from 'react-dom/client';
 import { checkHealth } from './panels/repository.tsx';
-import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
+import { MapBar, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
 import { visiblePane } from './workspace-layout.ts';
 import { DiffInventory, FileHunks } from './panels/diff.tsx';
 import { Explorer } from './panels/navigation.tsx';
@@ -26,9 +26,10 @@ import { ImpactPanel } from './panels/impact.tsx';
 import { LandedMap } from './panels/landed-map.tsx';
 import { OverviewPanel } from './panels/overview.tsx';
 import { citationImpact } from './chat-view.ts';
-import { ChatPanel } from './panels/chat.tsx';
+import { ChatPanel, type ChatHandle } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
+import { ReviewHeader, useReviewNavigation } from './panels/review-header.tsx';
 import { ImportLine } from './panels/import-line.tsx';
 import { MergeSelectionNotice } from './panels/states.tsx';
 import './style.css';
@@ -36,11 +37,11 @@ import './style.css';
 function Workspace() {
   const actions = workspaceStore().getState();
   const selection = useWorkspace((state) => state);
-  const { leftTab, reportTab, dockOpen, dockClosed, dockHeight, leftOpen, rightOpen, compactPane, theme, impactSelection, impactExpansion: expanded } = selection;
+  const { leftTab, reportTab, reviewSurface, leftOpen, rightOpen, compactPane, theme, impactSelection, impactExpansion: expanded } = selection;
   useThemeEffect();
   usePaneShortcuts();
   const width = useViewportWidth();
-  const center = useRef<HTMLElement>(null);
+  const chat = useRef<ChatHandle>(null);
   const health = useLoad(checkHealth, 'health');
   const [pendingList, setPendingList] = useState(false);
   const [repositories, reloadRepositories] = usePolled(listRepositories, 'repositories', pendingList);
@@ -53,7 +54,7 @@ function Workspace() {
     ?? (accepted?.id === selection.repository ? accepted : undefined);
   const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
-  const { merge, status, retry, inventory, overview, impact: viewImpact, summary } =
+  const { merge, status, retry, viewPaused, retryView, inventory, overview, impact: viewImpact, summary } =
     useSelectedMerge(repository, selection.merge, !!selection.report);
 
   const scope = fileSelectionScope(repository?.id, merge?.number);
@@ -65,6 +66,12 @@ function Workspace() {
 
   const selectPath = (path: string) => {
     if (path !== selection.path) actions.selectPath(path);
+  };
+  const focusChat = (path?: string) => {
+    if (path) selectPath(path);
+    actions.setCompactPane('chat');
+    if (!rightOpen) actions.toggleRight();
+    chat.current?.focusSelection();
   };
   // A deeper look at one endpoint is a separate request; the default impact comes with the view.
   const [expandedImpact] = usePolled(
@@ -84,7 +91,8 @@ function Workspace() {
       ? inventory.value.files.find((file) => file.path === selectedPath)?.status
       : undefined;
 
-  const showDock = !!selection.merge && !dockClosed;
+  const reviewing = !!selection.merge && reviewSurface === 'report';
+  const { mapToggle, exploreMap, backToReport } = useReviewNavigation(actions, reportTab);
   const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
     repository ? (signal) => readHeadRevision(repository, signal) : undefined,
@@ -95,29 +103,13 @@ function Workspace() {
     ? <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} onSelectPath={selectPath} />
     : <p>Select a merged PR to see its landed files.</p>);
 
-  const header = (
-    <WorkspaceHeader
-        repositories={repositoryList}
-        loaded={repositories?.state}
-        repository={repository}
-        health={health?.state}
-        theme={theme}
-        onTheme={actions.toggleTheme}
-        onSelect={actions.selectRepository}
-        adding={showStart}
-        onAdd={actions.startAdding}
-        leftOpen={leftOpen}
-        rightOpen={rightOpen}
-        onToggleLeft={actions.toggleLeft}
-        onToggleRight={actions.toggleRight}
-      />
-  );
+  const header = <WorkspaceHeader
+    repositories={repositoryList} loaded={repositories?.state} repository={repository} health={health?.state}
+    theme={theme} onTheme={actions.toggleTheme} onSelect={actions.selectRepository} adding={showStart} onAdd={actions.startAdding}
+    leftOpen={leftOpen} rightOpen={rightOpen} onToggleLeft={actions.toggleLeft} onToggleRight={actions.toggleRight}
+  />;
   if (showStart) {
-    return (
-      <>
-        <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={(added) => { setAccepted(added); reloadRepositories(); }} onOpen={actions.openFromStart} />
-      </>
-    );
+    return <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={(added) => { setAccepted(added); reloadRepositories(); }} onOpen={actions.openFromStart} />;
   }
   return (
     <div className="workspace-enter">
@@ -125,6 +117,7 @@ function Workspace() {
       <ImportLine repository={repository} onChooseAnother={actions.startAdding} />
       <div
         className="workspace"
+        data-review={reviewing ? 'report' : 'map'}
         data-pane={visiblePane(compactPane, width)}
         data-left={leftOpen ? 'open' : 'closed'}
         data-right={rightOpen ? 'open' : 'closed'}
@@ -175,8 +168,13 @@ function Workspace() {
             ]}
           />
         </aside>
-        <main className={`center${dockOpen && showDock ? ' dock-open' : ''}`} ref={center} style={{ '--dock-height': `${dockHeight}px` } as CSSProperties}>
-          <MapBar repository={repository} merge={merge} reportClosed={dockClosed} onShowReport={actions.openDock} />
+        <main className="center">
+          {selection.merge ? (
+            <ReviewHeader number={selection.merge} title={merge?.title} repositoryId={repository?.id} reviewing={reviewing}
+              mapToggle={mapToggle} onToggle={reviewing ? () => exploreMap() : backToReport} onReturn={actions.backToRepository}
+              onAsk={reviewing && (width < 1100 || !rightOpen) ? () => focusChat() : undefined} />
+          ) : <MapBar repository={repository} />}
+          {!reviewing && (
           <LandedMap
             repository={repository}
             merge={merge}
@@ -188,20 +186,23 @@ function Workspace() {
             impact={reportTab === 'impact' ? resolvedImpact : undefined}
             impactReport={reportTab === 'impact' && impact?.state === 'ready' && impact.value.state === 'available' ? impact.value : undefined}
             onOpenDiff={actions.openFile}
-            onAskInChat={(path) => {
-              selectPath(path);
-              actions.setCompactPane('chat');
-              if (!rightOpen) actions.toggleRight();
-              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.chat textarea')?.focus());
+            onAskInChat={focusChat}
+            onSelectEdge={(edge) => {
+              if (!impactSelection) return;
+              actions.setImpactSelection({ ...impactSelection, edge });
+              actions.setReviewSurface('report');
+              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.impact-evidence-detail .impact-path [aria-pressed="true"]')?.focus());
             }}
-            onSelectEdge={(edge) => impactSelection && actions.setImpactSelection({ ...impactSelection, edge })}
           />
-          {showDock && (
-          <section className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
-            <DockResizer height={dockHeight} container={center} onChange={(height) => actions.setDockHeight(height, center.current?.clientHeight ?? 0)} />
-            <DockToggle open={dockOpen} controls={`report-${reportTab}-panel`} onToggle={actions.toggleDock} />
-            <DockClose onClose={actions.closeDock} />
-            <div className="dock-tabs">
+          )}
+          {selection.merge && (
+          <section key={`${repository?.id}:${selection.merge}`} className="panel report review-report" aria-label="Pull request report" hidden={!reviewing}>
+            {viewPaused && !mergeNotice && (
+              <div className="merge-notice" role="status">
+                Report updates paused. <button type="button" onClick={retryView}>Retry loading</button>
+              </div>
+            )}
+            <div className="report-tabs">
               <Tabs
                 label="Report"
                 idPrefix="report"
@@ -215,6 +216,7 @@ function Workspace() {
                       <OverviewPanel
                         overview={repository && merge ? overview : undefined}
                         summary={summary}
+                        summaryPaused={viewPaused}
                         repository={repository}
                         title={merge?.title}
                         onOpenDiff={() => actions.setReportTab('diff')}
@@ -236,7 +238,7 @@ function Workspace() {
                         resolved={resolvedImpact}
                         onSelect={actions.setImpactSelection}
                         onExpand={(endpoint) => actions.setImpactExpansion({ endpoint, depth: 5 })}
-                        onFocus={actions.focusOnMap}
+                        onFocus={exploreMap}
                         onOpenDiff={actions.openFile}
                       />
                     ),
@@ -265,9 +267,15 @@ function Workspace() {
             <PaneToggle side="right" open={rightOpen} controls="right-pane" onToggle={actions.toggleRight} />
           </h2>
           <ChatPanel
-            key={`${repository?.id}:${merge?.number}`}
+            key={`${repository?.id}:${selection.merge}`}
+            ref={chat}
             repository={repository}
-            merge={merge?.number}
+            merge={selection.merge}
+            mergeNotice={status
+              ? status.kind === 'opening' || status.kind === 'preparing'
+                ? `Waiting for PR #${status.number} before sending.`
+                : `PR #${status.number} is unavailable. Open the report for details or choose Repository.`
+              : undefined}
             path={selectedPath}
             hasDiff={(path) => inventory?.state === 'ready' && inventory.value.state !== 'unavailable' && inventory.value.files.some((file) => file.path === path)}
             onOpenCitation={(citation) => {
@@ -278,7 +286,7 @@ function Workspace() {
           />
         </aside>
       </div>
-      <PaneSelector active={compactPane} onChange={actions.setCompactPane} />
+      <PaneSelector reviewing={reviewing} active={compactPane} onChange={actions.setCompactPane} />
     </div>
   );
 }

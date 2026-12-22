@@ -17,12 +17,14 @@ function OverviewGroups({
   report,
   repository,
   summary,
+  summaryPaused,
   fallbackTitle,
   onOpenDiff,
   onSelectPath,
 }: {
   report: OverviewReport;
   summary?: MergeView['summary'];
+  summaryPaused?: boolean;
   repository?: RepositorySummary;
   fallbackTitle?: string;
   onOpenDiff: () => void;
@@ -43,7 +45,7 @@ function OverviewGroups({
           <code>{report.baseLabel}</code> → <code>{report.mergeLabel}</code>
         </p>
       </header>
-      {repository && <OverviewSummary repository={repository} merge={report.merge} summary={summary} onSelectPath={onSelectPath} />}
+      {repository && !(summaryPaused && summary?.state === 'pending') && <OverviewSummary repository={repository} merge={report.merge} summary={summary} onSelectPath={onSelectPath} />}
       <p className="overview-summary">{overviewSummary(report)}</p>
       <dl className="overview-stats" aria-label="Pull request statistics">
         {overviewStats(report).map((stat) => (
@@ -127,11 +129,13 @@ export function OverviewPanel({
   title,
   repository,
   summary,
+  summaryPaused,
   onOpenDiff,
   onSelectPath,
 }: {
   /** The written summary's state from the merge view. */
   summary?: MergeView['summary'];
+  summaryPaused?: boolean;
   /** Title the merge list already shows, used until the report carries one. */
   title?: string;
   overview?: Loadable<OverviewResult | IndexingState>;
@@ -159,5 +163,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} repository={repository} summary={summary} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} repository={repository} summary={summary} summaryPaused={summaryPaused} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }

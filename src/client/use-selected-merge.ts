@@ -33,7 +33,7 @@ export function useSelectedMerge(repository: RepositorySummary | undefined, numb
   const status = mergeSelectionStatus(number, selected);
   // Direct links may open while the comparison is still being imported. Existing history cards
   // can load the view in parallel with their already-imported record.
-  const view = useMergeView(repository, !direct || (merge && !status) ? number : undefined);
+  const { view, viewPaused, retryView } = useMergeView(repository, !direct || (merge && !status) ? number : undefined);
   const parts = useMemo(() => viewParts(view), [view]);
-  return { merge, status, retry, ...parts };
+  return { merge, status, retry, viewPaused, retryView, ...parts };
 }

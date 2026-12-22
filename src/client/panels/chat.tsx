@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref, type RefObject } from 'react';
 import { FileCode, Plus, SendHorizontal, Sparkles, Square, Wrench } from 'lucide-react';
 import { streamChat, type Citation, type IndexingState, type RepositorySummary } from '../api.ts';
 import { citationLabel, citationSourceUrl, errorMessage, submitsOnKey } from '../chat-view.ts';
@@ -139,21 +139,45 @@ function Assistant({ message, onOpenDiff, onSource, hasDiff, onRetry, busy }: { 
   );
 }
 
+export interface ChatHandle {
+  focusSelection(): void;
+}
+
 interface ChatPanelProps {
   repository?: RepositorySummary;
   merge?: number;
+  mergeNotice?: string;
   path?: string;
   hasDiff: (path: string) => boolean;
   onOpenCitation: (citation: Citation) => void;
 }
 
-export function ChatPanel(props: ChatPanelProps) {
+export function ChatPanel({ ref, ...props }: ChatPanelProps & { ref?: Ref<ChatHandle> }) {
+  const input = useRef<HTMLTextAreaElement>(null);
   const [repoScope, setRepoScope] = useState(false);
   const merge = repoScope ? undefined : props.merge;
-  return <ChatConversation key={`${props.repository?.id}:${merge}`} {...props} merge={merge} openMerge={props.merge} onScopeChange={setRepoScope} />;
+  useImperativeHandle(ref, () => ({
+    focusSelection() {
+      setRepoScope(false);
+      requestAnimationFrame(() => input.current?.focus());
+    },
+  }), []);
+  return (
+    <ChatConversation
+      key={`${props.repository?.id}:${merge}`}
+      {...props}
+      input={input}
+      merge={merge}
+      path={repoScope && props.merge ? undefined : props.path}
+      mergeNotice={merge ? props.mergeNotice : undefined}
+      openMerge={props.merge}
+      onScopeChange={setRepoScope}
+    />
+  );
 }
 
-function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, openMerge, onScopeChange }: ChatPanelProps & {
+function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpenCitation, openMerge, onScopeChange, input }: ChatPanelProps & {
+  input: RefObject<HTMLTextAreaElement | null>;
   openMerge?: number;
   onScopeChange: (repositoryWide: boolean) => void;
 }) {
@@ -164,7 +188,6 @@ function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, op
   const latest = useRef(messages);
   latest.current = messages;
   const running = useRef<AbortController | undefined>(undefined);
-  const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const sending = messages.some((message) => message.status === 'streaming');
@@ -192,7 +215,7 @@ function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, op
   const patch = (id: string, change: (message: ThreadMessage) => ThreadMessage) => commit(latest.current.map((message) => (message.id === id ? change(message) : message)));
 
   const ask = (question: string, replaceFrom?: number) => {
-    if (!repository || !key) return;
+    if (!repository || !key || mergeNotice) return;
     const before = replaceFrom === undefined ? latest.current : latest.current.slice(0, replaceFrom);
     const answer: ThreadMessage = { id: newId(), role: 'assistant', text: '', status: 'streaming' };
     const user: ThreadMessage = { id: newId(), role: 'user', text: question, status: 'done' };
@@ -235,9 +258,10 @@ function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, op
     if (key) saveThread(storage(), key, []);
     input.current?.focus();
   };
+  const readyToSend = canSend(!!repository && !mergeNotice, draft, sending);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!canSend(!!repository, draft, sending)) return;
+    if (!readyToSend) return;
     ask(draft.trim());
     setDraft('');
   };
@@ -279,12 +303,12 @@ function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, op
         {!messages.length && (
           <div className="chat-welcome">
             <Sparkles size={20} aria-hidden="true" />
-            <h3>Ask about this code</h3>
-            <p>Answers come from the source at the pinned revision, with the files they rely on cited.</p>
+            <h3>{merge ? 'Ask about this change' : 'Ask about this repository'}</h3>
+            <p>{merge ? `Questions use PR #${merge} as their context. Follow the citations to check the code.` : 'Ask how the repository works and follow the citations to source.'}</p>
             <ul className="chat-starters">
               {starters.map((text) => (
                 <li key={text}>
-                  <button type="button" disabled={!repository || sending} onClick={() => ask(text)}>
+                  <button type="button" disabled={!repository || !!mergeNotice || sending} onClick={() => ask(text)}>
                     {text}
                   </button>
                 </li>
@@ -307,7 +331,7 @@ function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, op
       </div>
       <form className="chat-composer" onSubmit={submit}>
         <label className="sr-only" htmlFor="chat-input">
-          Ask about {merge ? 'this merge' : 'this repository'}
+          Ask about {merge ? `PR #${merge}` : 'this repository'}
         </label>
         <div className="chat-input-row">
           <textarea
@@ -318,7 +342,7 @@ function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, op
             aria-describedby="chat-hint"
             value={draft}
             maxLength={1000}
-            placeholder="Ask a question about the code"
+            placeholder={merge ? `Ask about PR #${merge}…` : 'Ask a question about the code'}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (submitsOnKey(event.key, event.shiftKey, event.nativeEvent.isComposing)) {
@@ -332,13 +356,13 @@ function ChatConversation({ repository, merge, path, hasDiff, onOpenCitation, op
               <Square size={14} aria-hidden="true" />
             </button>
           ) : (
-            <button type="submit" className="send-button" aria-label="Ask" disabled={!canSend(!!repository, draft, sending)}>
+            <button type="submit" className="send-button" aria-label="Ask" disabled={!readyToSend}>
               <SendHorizontal size={16} aria-hidden="true" />
             </button>
           )}
         </div>
         <p id="chat-hint" className="chat-note">
-          Enter sends. Shift+Enter adds a line.
+          {mergeNotice ?? 'Enter sends. Shift+Enter adds a line.'}
         </p>
       </form>
     </div>

@@ -66,10 +66,10 @@ test("the start page shows while the repository list is loading and nothing is s
   assert.match(main, /!selection\.repository \|\|/);
 });
 
-test("the report dock has a solid surface so the 2D map does not show through", () => {
-  const css = readFileSync(new URL("../src/client/style.css", import.meta.url), "utf8");
-  const rule = css.match(/\.dock\s*\{[^}]*\}/)?.[0] ?? "";
-  assert.match(rule, /background:\s*var\(--card\)/);
+test("the report is a standalone workspace with a scrollable reading area", () => {
+  const css = stylesheet();
+  assert.match(css, /\.center\s*\{[^}]*background:\s*var\(--background\)/);
+  assert.match(css, /\.review-report\s+\.tab-panel\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*auto/);
 });
 
 test("light-theme code token colours reach 4.5:1 on the code block backgrounds", () => {

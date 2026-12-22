@@ -28,7 +28,6 @@
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --dock-height: 320px;
   font-family: var(--font-sans);
   font-size: 15px;
   color: var(--foreground);
@@ -413,23 +412,6 @@ textarea:hover {
   justify-content: space-between;
 }
 
-.show-report {
-  flex: none;
-  padding: 0.125rem 0.5rem;
-  font-size: 0.75rem;
-}
-
-.dock-close {
-  position: absolute;
-  top: 0.5rem;
-  right: 2.5rem;
-  z-index: 1;
-}
-
-.dock:not(.is-open) .dock-close {
-  top: 0.375rem;
-}
-
 .left-panel,
 .chat {
   min-height: 0;
@@ -512,9 +494,6 @@ textarea:hover {
   padding: 0.75rem 0.75rem 3.5rem;
 }
 
-.center.dock-open .map-area {
-  padding-bottom: calc(clamp(120px, var(--dock-height), calc(100% - 96px)) + 1.5rem);
-}
 
 .map-area > h1 {
   position: absolute;
@@ -558,90 +537,52 @@ textarea:hover {
   animation: fade-in 200ms ease-out;
 }
 
-/* Report dock */
-.dock {
-  position: absolute;
-  z-index: 3;
-  right: 0.75rem;
-  bottom: 0.75rem;
-  left: 0.75rem;
+/* A selected change gets the center workspace; the map is an alternate view. */
+.review-header {
+  flex: none;
   display: flex;
-  flex-direction: column;
-  height: clamp(120px, var(--dock-height), calc(100% - 96px));
-  padding: 0 0.75rem 0.75rem;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+  padding: .9rem 1rem;
+  border-bottom: 1px solid var(--border);
 }
-
-.dock:not(.is-open) {
-  height: auto;
-  padding-bottom: 0;
+.review-identity { flex: 1 1 14rem; min-width: 0; }
+.review-kicker { color: var(--muted-foreground); font-size: .75rem; }
+.review-repo { color: inherit; background: transparent; border: 0; padding: 0; font-size: inherit; }
+.review-repo:hover { color: var(--foreground); text-decoration: underline; }
+.review-identity h1 {
+  margin: .18rem 0 0;
+  font-size: clamp(1rem, 1.25vw, 1.28rem);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
-
-.dock:not(.is-open) .tab-panel,
-.dock:not(.is-open) .dock-handle {
-  display: none;
+.review-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.review-action {
+  display: inline-flex; align-items: center; gap: .4rem;
+  padding: .4rem .65rem; border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: .8rem; background: var(--background); color: var(--foreground);
 }
-
-.dock:not(.is-open) [role='tablist'] {
-  margin-bottom: 0.375rem;
+.review-action:hover { background: var(--muted); }
+.review-report:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.review-report .merge-notice {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem;
+  flex: none; padding: .65rem 1rem; border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground); font-size: .85rem;
 }
-
-.dock-tabs {
-  display: contents;
-}
-
-.dock [role='tablist'] {
-  flex: none;
-  width: calc(100% - 4.5rem);
-  margin-top: 0.25rem;
-}
-
-.dock .tab-panel {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding-right: 0.25rem;
-}
-
-.dock-handle {
-  flex: none;
-  position: relative;
-  height: 0.75rem;
-  margin: 0 3.75rem;
-  cursor: ns-resize;
-  touch-action: none;
-}
-
-.dock-handle::after {
-  content: '';
-  position: absolute;
-  top: 0.25rem;
-  left: 50%;
-  width: 2.5rem;
-  height: 4px;
-  transform: translateX(-50%);
-  border-radius: 2px;
-  background: var(--border-strong);
-  transition: background-color 150ms ease-out;
-}
-
-.dock-handle:hover::after,
-.dock-handle:focus-visible::after {
-  background: var(--ring);
-}
-
-.dock-toggle {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.5rem;
-  z-index: 1;
-}
-
-.dock:not(.is-open) .dock-toggle {
-  top: 0.375rem;
+.merge-notice button { color: var(--foreground); text-decoration: underline; }
+.report-tabs { display: contents; }
+.paths-heading { margin: 1rem 0 .5rem; font-size: 1rem; }
+.review-report [role='tablist'] { flex: none; align-self: flex-start; margin: .8rem 1rem .65rem; }
+.review-report .tab-panel { flex: 1; min-height: 0; overflow: auto; padding: .25rem 1rem 1.5rem; }
+@media (min-width: 1100px) {
+  .workspace[data-review='report'] {
+    --left-column: clamp(248px, 23vw, 360px);
+    --right-column: clamp(256px, 22vw, 340px);
+  }
+  .workspace[data-left='closed'][data-review='report'] { --left-column: 0px; }
+  .workspace[data-right='closed'][data-review='report'] { --right-column: 0px; }
 }
 
 /* Compact layout: one pane at a time */

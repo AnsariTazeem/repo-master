@@ -75,9 +75,10 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await submit(page, `${ownerUrl}/pull/7`);
     await page.waitForURL((url) => url.searchParams.get('merge') === '7');
     await page.getByRole('tab', { name: 'Merged PRs', selected: true }).waitFor();
-    const dock = page.getByRole('region', { name: 'Report dock' });
+    const dock = page.getByRole('region', { name: 'Pull request report' });
     await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
     await dock.locator('[data-indexing]').waitFor();
+    strictEqual(await page.locator('.map-area').count(), 0, 'map is optional in PR review');
     const pending = dock.locator('[data-indexing]');
     match(await pending.innerText(), /checking what depends/i);
     doesNotMatch(await dock.innerText(), /no (?:possible )?dependents found|0 (?:possible )?dependents/i, 'an unfinished search cannot report a result');
@@ -105,6 +106,8 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
       await dock.getByText('Runtime behavior not tested.', { exact: true }).waitFor();
     });
     await page.setViewportSize({ width: 1366, height: 768 });
+    await row('affected').getByRole('button', { name: 'View evidence paths' }).click();
+    strictEqual(await page.evaluate(() => document.activeElement?.textContent), 'Evidence paths');
     await row('unassessed').getByRole('heading', { name: 'Not assessed', exact: true }).waitFor();
     match(await row('unassessed').innerText(), /language|unsupported|not support/i, 'the excluded Kotlin file has an actual coverage reason');
     await row('unassessed').getByText('View coverage details', { exact: true }).click();
@@ -147,6 +150,12 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     strictEqual(await file.getByRole('link', { name: 'Open source on GitHub' }).getAttribute('href'), `${ownerUrl}/blob/${landed}/preview.ts#L1`);
     doesNotMatch(await file.innerText(), /Call in source|symbol call|runtime failure confirmed/i);
     ok(await row('changed').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'summary fits the narrow report dock');
+    await page.getByRole('button', { name: 'Explore map', exact: true }).click();
+    await page.getByRole('region', { name: 'Map', exact: true }).waitFor();
+    strictEqual(await dock.count(), 0);
+    await page.getByRole('button', { name: 'Back to report', exact: true }).click();
+    await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
+    await file.getByRole('link', { name: 'Open source on GitHub' }).waitFor();
     strictEqual(readViews.includes('/api/repositories/acme/app/merges/17/view'), false, 'no fallback to the newer PR');
     const target = page.url();
     await page.reload();
@@ -161,12 +170,64 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     deepStrictEqual(errors, []);
   });
 
+  await ctx.test('an interrupted summary read recovers without discarding the report or regenerating', async (sub) => {
+    const { repositoryId } = store.enqueueImport({ owner: 'acme', name: 'app', defaultBranch: 'main' }, 0);
+    store.enqueueIndex(repositoryId, 7, 0);
+    await createIndexWorker({ store, gitRoot: repo.root }).drain();
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    sub.after(() => page.close());
+
+    // Run both paths through the actual PR form and report tabs; only the view responses vary.
+    let reads = 0;
+    let failures = 1;
+    const summaryWrites: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname.includes('summary')) summaryWrites.push(request.url());
+    });
+    await page.route('**/merges/7/view', async (route) => {
+      reads++;
+      if (reads > 1 && reads <= failures + 1) {
+        await route.fulfill({ status: 503, body: 'Temporarily unavailable' });
+        return;
+      }
+      const response = await route.fetch();
+      const body = await response.json();
+      const summary = reads === 1 ? { state: 'pending' } : {
+        state: 'ready', model: 'fixture', cached: true, generatedAt: '2026-01-01T00:00:00Z',
+        summary: { summary: 'The selected change is ready.', facts: [], risk: { level: 'low', reasons: [] }, downstream: [] },
+      };
+      await route.fulfill({ json: { ...body, summary } });
+    });
+    await page.goto(origin);
+    await submit(page, `${ownerUrl}/pull/7`);
+    await page.getByRole('tab', { name: 'Overview' }).click();
+    const heading = page.locator('.overview-title');
+    const written = page.getByText('The selected change is ready.', { exact: true });
+    await written.waitFor({ timeout: 15_000 });
+    strictEqual(reads, 3);
+    strictEqual(await page.getByRole('button', { name: 'Retry loading' }).count(), 0);
+
+    // Three consecutive failed GETs stop polling. The last good report stays usable.
+    reads = 0;
+    failures = 3;
+    await page.reload();
+    const retry = page.getByRole('button', { name: 'Retry loading' });
+    await retry.waitFor({ timeout: 15_000 });
+    strictEqual(await heading.isVisible(), true);
+    strictEqual(await page.locator('.summary-slot').count(), 0, 'do not show a writing spinner when polling is paused');
+    strictEqual(reads, 4);
+    await retry.click();
+    await written.waitFor();
+    strictEqual(reads, 5);
+    deepStrictEqual(summaryWrites, []);
+  });
+
   await ctx.test('an unsupported-only change is not presented as a checked zero', async (sub) => {
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     sub.after(() => page.close());
     await page.goto(origin);
     await submit(page, `${ownerUrl}/pull/17`);
-    const dock = page.getByRole('region', { name: 'Report dock' });
+    const dock = page.getByRole('region', { name: 'Pull request report' });
     const result = dock.locator('[data-report-row=affected]');
     await result.waitFor();
     await verifySummaryWidths(page, dock.getByRole('region', { name: 'Impact summary' }), async () => {
@@ -182,7 +243,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     sub.after(() => page.close());
     await page.goto(origin);
     await submit(page, `${ownerUrl}/pull/18`);
-    const result = page.getByRole('region', { name: 'Report dock' }).locator('[data-report-row=affected]');
+    const result = page.getByRole('region', { name: 'Pull request report' }).locator('[data-report-row=affected]');
     await result.waitFor();
     await verifySummaryWidths(page, page.getByRole('region', { name: 'Impact summary' }), async () => {
       match(await result.innerText(), /No dependents found in the code checked/i);
@@ -199,7 +260,59 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await error.waitFor();
     match(await error.innerText(), /not (?:been )?merged|unmerged|only merged|hasn.t (?:been )?merged/i);
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
-    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
+    strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
+  });
+
+  await ctx.test('chat keeps the requested PR scope while opening and clears file focus for repository questions', async (sub) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    sub.after(() => page.close());
+    let release!: () => void;
+    const holdRecord = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/merges/7', async route => {
+      await holdRecord;
+      await route.continue();
+    });
+    const questions: Record<string, unknown>[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/chat') questions.push(request.postDataJSON());
+    });
+    try {
+      await page.goto(origin);
+      await submit(page, `${ownerUrl}/pull/7`);
+      const scope = page.getByRole('combobox', { name: 'Chat scope' });
+      const draft = page.getByRole('textbox', { name: 'Ask about PR #7', exact: true });
+      await draft.fill('hi');
+      strictEqual(await scope.inputValue(), 'merge');
+      ok(await page.getByRole('button', { name: 'Ask', exact: true }).isDisabled());
+      await draft.press('Enter');
+      strictEqual(questions.length, 0);
+      release();
+
+      // Choosing a changed file narrows a PR question, but not an explicit repository question.
+      const dock = page.getByRole('region', { name: 'Pull request report' });
+      await dock.getByRole('tab', { name: 'Diff' }).click();
+      await dock.getByRole('button', { name: /validate\.ts/ }).first().click();
+      await page.locator('.chat-scope').getByText(/Focus: validate\.ts/).waitFor();
+      strictEqual(await draft.inputValue(), 'hi');
+      await draft.press('Enter');
+      await page.locator('.chat-answer[data-status="done"]').waitFor();
+      strictEqual(questions[0]?.merge, 7);
+      strictEqual(questions[0]?.path, 'validate.ts');
+      await scope.selectOption('repository');
+      strictEqual(await page.locator('.chat-scope').getByText(/Focus:/).count(), 0);
+      strictEqual(await page.locator('.chat-answer').count(), 0);
+      const repoDraft = page.getByRole('textbox', { name: 'Ask about this repository', exact: true });
+      await repoDraft.fill('hello');
+      await repoDraft.press('Enter');
+      await page.locator('.chat-answer[data-status="done"]').waitFor();
+      strictEqual(questions.length, 2);
+      ok(!('merge' in questions[1]!) && !('path' in questions[1]!));
+      await scope.selectOption('merge');
+      await page.getByText('hi', { exact: true }).first().waitFor();
+      strictEqual(questions.length, 2, 'changing scope never asks a question');
+    } finally {
+      release();
+    }
   });
 
   await ctx.test('a regular repository URL still opens Explorer with no PR selected', async (sub) => {
@@ -209,6 +322,6 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await submit(page, ownerUrl);
     await page.getByRole('tab', { name: 'Explorer', selected: true }).waitFor();
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
-    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
+    strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
   });
 });

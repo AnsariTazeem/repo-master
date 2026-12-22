@@ -1,4 +1,4 @@
-// Browser check of the merge view: parallel requests, files before the summary, and no request on reopening.
+// The PR report loads independently from map data and reopens from its revision cache.
 import { fixtureGitRoot } from './support/repository-fixtures.ts';
 import { ok, strictEqual } from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -33,32 +33,11 @@ after(async () => {
 const isView = (url: string) => /\/merges\/\d+\/view$/.test(new URL(url).pathname);
 const isTree = (url: string) => new URL(url).pathname.endsWith('/tree') || new URL(url).pathname.endsWith('/map');
 
-test('opening a merged PR requests the view and the tree together, shows the files before the summary and reopens without a request', async () => {
+test('opening a merged PR shows its files without waiting for the map or summary, and reopens from cache', async () => {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
   page.setDefaultTimeout(viewCeilingMs);
-  const events: string[] = [];
-  page.on('request', (request: any) => {
-    if (isView(request.url())) events.push('view:start');
-    else if (isTree(request.url())) events.push('tree:start');
-  });
-  page.on('requestfinished', (request: any) => {
-    if (isView(request.url())) events.push('view:end');
-    else if (isTree(request.url())) events.push('tree:end');
-  });
   const views: string[] = [];
   page.on('request', (request: any) => isView(request.url()) && views.push(new URL(request.url()).pathname));
-  // Deeper tree levels wait until the first view request starts, so the tree is still loading while the view is in flight.
-  let viewStarted!: () => void;
-  const viewRequested = new Promise<void>((resolve) => (viewStarted = resolve));
-  page.on('request', (request: any) => isView(request.url()) && viewStarted());
-  await page.route(
-    (url: URL) => url.pathname.endsWith('/tree') && url.searchParams.has('path'),
-    async (route: any) => {
-      await viewRequested;
-      await route.continue();
-    },
-  );
-
   // The first answer for each merge reports the summary as still being written; later answers carry it.
   const held = new Set<string>();
   await page.route('**/merges/*/view', async (route: any) => {
@@ -84,7 +63,14 @@ test('opening a merged PR requests the view and the tree together, shows the fil
   await page.getByRole('button', { name: 'Open repository', exact: true }).click();
   await page.getByRole('complementary', { name: 'Repository navigation' }).getByRole('button', { name: 'apps', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Merged PRs' }).click();
-  events.length = 0;
+  // Even on a slow map connection the PR report must remain available. Delay subsequent
+  // map/tree reads until the visitor explicitly explores; the report uses the combined view.
+  let releaseMap!: () => void;
+  const allowMapReads = new Promise<void>((resolve) => { releaseMap = resolve; });
+  await page.route((url: URL) => isTree(url.href), async (route: any) => {
+    await allowMapReads;
+    await route.continue();
+  });
   const open = async (number: number) => {
     await page.getByPlaceholder('PR number, title or author').fill(String(number));
     await page.getByRole('button', { name: new RegExp(`#${number}`) }).click();
@@ -103,14 +89,18 @@ test('opening a merged PR requests the view and the tree together, shows the fil
   await page.getByText('Reworks how rooms open.').waitFor({ timeout: viewCeilingMs });
   strictEqual(await slot.count(), 0);
 
-  const viewStart = events.indexOf('view:start');
-  const viewEnd = events.indexOf('view:end', viewStart);
-  ok(viewStart >= 0 && viewEnd > viewStart, 'the view is requested and answered');
-  const during = events.slice(viewStart, viewEnd);
-  ok(during.some((event) => event.startsWith('tree:')), `a tree request is in flight while the view is: ${events.join(' ')}`);
+  const report = page.getByRole('region', { name: 'Pull request report' });
+  await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+  strictEqual(await page.locator('.map3d').count(), 0, 'no 3D scene is mounted for the report');
+  releaseMap();
+  await page.getByRole('button', { name: 'Explore map', exact: true }).click();
+  await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
+  await page.getByRole('button', { name: 'Back to report', exact: true }).click();
+  await report.getByText('Reworks how rooms open.').waitFor();
 
   // Go back to the repository and open the merge again: the finished view is remembered.
-  await page.getByRole('button', { name: /Back to repository/ }).click();
+  await page.getByRole('tab', { name: 'Explorer', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Repository navigation' }).getByRole('button', { name: 'Back to repository' }).click();
   await page.getByRole('tab', { name: 'Merged PRs' }).click();
   const before = views.length;
   await open(40991);

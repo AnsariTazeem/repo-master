@@ -1,7 +1,7 @@
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import type { ImpactSelection } from './impact-graph.ts';
-import { chooseTheme, clampDockHeight, dockLimits, isPane, themeStorageKey, toggleTheme, type Pane, type Theme } from './workspace-layout.ts';
+import { chooseTheme, isPane, themeStorageKey, toggleTheme, type Pane, type Theme } from './workspace-layout.ts';
 
 export const panesStorageKey = 'repo-master-panes';
 
@@ -29,11 +29,8 @@ export interface WorkspaceState extends Selection {
   branch: string;
   leftTab: LeftTab;
   reportTab: ReportTab;
-  /** The dock shows its report when open and only its tab bar when collapsed. */
-  dockOpen: boolean;
-  /** A closed dock is hidden until a merged PR is selected again or the reader reopens it. */
-  dockClosed: boolean;
-  dockHeight: number;
+  /** The primary surface of a selected pull request. Repository browsing always shows the map. */
+  reviewSurface: 'report' | 'map';
   leftOpen: boolean;
   rightOpen: boolean;
   /** The pane shown on narrow screens, where one pane is visible at a time. */
@@ -68,10 +65,7 @@ export interface WorkspaceActions {
   setBranch(branch: string): void;
   setLeftTab(tab: LeftTab): void;
   setReportTab(tab: ReportTab): void;
-  toggleDock(): void;
-  closeDock(): void;
-  openDock(): void;
-  setDockHeight(height: number, available: number): void;
+  setReviewSurface(surface: 'report' | 'map'): void;
   setLeftOpen(open: boolean): void;
   setRightOpen(open: boolean): void;
   toggleLeft(): void;
@@ -147,9 +141,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       branch: '',
       leftTab: selection.merge && selection.report ? 'merges' : 'explorer',
       reportTab: selection.merge && selection.report ? selection.report : 'overview',
-      dockOpen: true,
-      dockClosed: false,
-      dockHeight: dockLimits.defaultHeight,
+      reviewSurface: 'report',
       leftOpen: panes.left,
       rightOpen: panes.right,
       compactPane: 'map',
@@ -167,7 +159,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       openFromStart: (id, pullNumber) => set({
         repository: id, merge: pullNumber, ...clearedForMerge,
         leftTab: pullNumber ? 'merges' : 'explorer', report: pullNumber ? 'impact' : undefined,
-        reportTab: pullNumber ? 'impact' : 'overview', dockOpen: true, dockClosed: false,
+        reportTab: pullNumber ? 'impact' : 'overview', reviewSurface: 'report',
         compactPane: 'map', mapView: 'changes', adding: false,
       }),
       selectMerge: (number) => {
@@ -175,7 +167,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
         set({
           merge: number, report: undefined,
           ...clearedForMerge,
-          ...(number ? { reportTab: 'overview', dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
+          ...(number ? { reportTab: 'overview', reviewSurface: 'report', compactPane: 'map' } : {}),
         });
       },
       backToRepository: () => {
@@ -183,7 +175,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
         set({ merge: undefined, ...clearedForMerge, report: undefined, reportTab: 'overview', explorerQuery: '' });
       },
       selectPath: (path) => set({ path }),
-      openFile: (path) => set({ path, report: get().report ? 'diff' : undefined, reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }),
+      openFile: (path) => set({ path, report: get().report ? 'diff' : undefined, reportTab: 'diff', reviewSurface: 'report', compactPane: 'map' }),
       applySelection: (next) => {
         const current = get();
         const mergeChanged = next.merge !== current.merge;
@@ -196,19 +188,16 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
             ? { impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined }
             : {}),
           ...(next.merge && next.report
-            ? { leftTab: 'merges', reportTab: next.report, dockOpen: true, dockClosed: false, compactPane: 'map' }
+            ? { leftTab: 'merges', reportTab: next.report, reviewSurface: 'report', compactPane: 'map' }
             : current.report ? { leftTab: next.merge ? 'merges' : 'explorer', reportTab: 'overview' } : {}),
-          ...(next.merge && mergeChanged ? { dockClosed: false } : {}),
+          ...(mergeChanged || next.repository !== current.repository ? { reviewSurface: 'report' } : {}),
           adding: false,
         });
       },
       setBranch: (branch) => set({ branch }),
       setLeftTab: (leftTab) => set({ leftTab }),
-      setReportTab: (reportTab) => set({ reportTab, report: get().report ? reportTab : undefined, dockOpen: true, dockClosed: false }),
-      toggleDock: () => set({ dockOpen: !get().dockOpen }),
-      closeDock: () => set({ dockClosed: true }),
-      openDock: () => set({ dockClosed: false, dockOpen: true }),
-      setDockHeight: (height, available) => set({ dockHeight: clampDockHeight(height, available) }),
+      setReportTab: (reportTab) => set({ reportTab, report: get().report ? reportTab : undefined, reviewSurface: 'report' }),
+      setReviewSurface: (reviewSurface) => set({ reviewSurface, compactPane: 'map' }),
       setLeftOpen: (open) => setPanes(open, get().rightOpen),
       setRightOpen: (open) => setPanes(get().leftOpen, open),
       toggleLeft: () => setPanes(!get().leftOpen, get().rightOpen),
@@ -217,7 +206,7 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       setMapView: (mapView) => set({ mapView }),
       setMapDirectory: (mapDirectory) => set({ mapDirectory }),
       setCitedPath: (citedPath) => set({ citedPath }),
-      focusOnMap: (path) => set({ mapFocus: { path, count: (get().mapFocus?.count ?? 0) + 1 } }),
+      focusOnMap: (path) => set({ reviewSurface: 'map', compactPane: 'map', mapFocus: { path, count: (get().mapFocus?.count ?? 0) + 1 } }),
       setExplorerMode: (explorerMode) => set({ explorerMode }),
       setExplorerQuery: (explorerQuery) => set({ explorerQuery }),
       setImpactSelection: (impactSelection) => set({ impactSelection }),

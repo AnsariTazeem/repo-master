@@ -216,7 +216,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.locator('.map3d[data-mode="3d"]').waitFor();
     strictEqual(await map.getAttribute('data-focus'), clicked, 'the selection survives the switch to 3D');
     await check('repository 3D again');
-    ok((await page.getByRole('region', { name: 'Report dock' }).count()) === 0, 'the repository view has no dock');
+    ok((await page.getByRole('region', { name: 'Pull request report' }).count()) === 0, 'the repository view has no PR report');
     await page.getByRole('button', { name: 'Close file details' }).click();
     await page.locator('.map3d[data-focus=""]').waitFor();
     await map.waitFor();
@@ -229,6 +229,13 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await check('merged PRs searched');
 
     await row.click();
+    const report = page.getByRole('region', { name: 'Pull request report' });
+    const exploreMap = page.getByRole('button', { name: 'Explore map', exact: true });
+    const backToReport = page.getByRole('button', { name: 'Back to report', exact: true });
+    await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    strictEqual(await page.locator('.map3d').count(), 0, 'a report does not mount the 3D scene');
+    await check('PR opens in its report');
+    await exploreMap.click();
     await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
     const banner = page.getByRole('status', { name: 'Pull request summary' });
     ok((await banner.innerText()).includes('#40991'), 'the banner names the selected PR');
@@ -255,8 +262,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     ok(legend.includes('Changed') && legend.includes('Added'), 'the legend lists the colours in view');
     ok(!legend.includes('Deleted'), 'the legend leaves out colours not in view');
 
-    const dock = page.getByRole('region', { name: 'Report dock' });
-    await dock.waitFor();
+    ok(!(await report.isVisible()), 'exploring the map leaves room for the visualization');
     strictEqual(await page.locator('.map3d').getAttribute('data-highlight'), 'true');
     await check('merge selected');
 
@@ -265,6 +271,8 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).click();
     strictEqual(await navigation.getByRole('button', { name: 'RoomProvider.tsx' }).getAttribute('aria-pressed'), 'true');
     ok(await files.isVisible());
+    await report.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await exploreMap.click();
     await page.locator('.map3d[data-focus="apps/meteor/client/views/room/providers/RoomProvider.tsx"]').waitFor();
     await check('file focused');
 
@@ -272,8 +280,8 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     ok((await card.innerText()).includes('RoomProvider.tsx'), 'the node card shows the focused file');
     await check('node card');
     await card.getByRole('button', { name: 'Open diff' }).click();
-    strictEqual(await dock.getByRole('tab', { name: 'Diff' }).getAttribute('aria-selected'), 'true');
-    await dock.getByText('RoomProvider.tsx').first().waitFor();
+    strictEqual(await report.getByRole('tab', { name: 'Diff' }).getAttribute('aria-selected'), 'true');
+    await report.getByText('RoomProvider.tsx').first().waitFor();
     await check('node card opened the diff');
 
     // Leaving the PR: the explorer and the map return to the default branch head.
@@ -282,36 +290,37 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await navigation.getByRole('heading', { name: /^develop @ [0-9a-f]{7}$/ }).waitFor();
     await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
-    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
+    strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0, 'no report in the repository view');
     strictEqual(await page.getByRole('button', { name: 'Back to repository' }).count(), 0);
     strictEqual(await map.getAttribute('data-nodes'), nodes, 'the map shows the whole repository again');
     await check('back to the repository');
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
     await page.getByRole('button', { name: /#40991/ }).click();
-    await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
-    await page.getByRole('region', { name: 'Report dock' }).waitFor();
+    await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
     await navigation.getByRole('tab', { name: 'Explorer' }).click();
     await navigation.getByRole('button', { name: 'Back to repository' }).click();
     await page.locator('.map3d[data-highlight="false"]').waitFor();
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
     await page.getByRole('button', { name: /#40991/ }).click();
-    await page.locator('.map3d[data-highlight="true"]').waitFor();
-    await page.getByRole('region', { name: 'Report dock' }).waitFor();
+    await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
 
-    await dock.getByRole('tab', { name: 'Overview' }).click();
-    await dock.getByText(/Coverage:/).waitFor();
+    await report.getByRole('tab', { name: 'Overview' }).click();
+    await report.getByText(/Coverage:/).waitFor();
     await check('overview');
-    await dock.getByRole('tab', { name: 'Impact' }).click();
-    const breakdown = dock.getByRole('tabpanel', { name: 'Impact' }).locator('[data-report-row=affected]');
+    await report.getByRole('tab', { name: 'Impact' }).click();
+    const breakdown = report.getByRole('tabpanel', { name: 'Impact' }).locator('[data-report-row=affected]');
     await breakdown.getByRole('heading', { name: 'May be affected', exact: true }).waitFor();
     const directSymbols = breakdown.locator('[data-count=direct-symbols]');
     ok(Number(await directSymbols.innerText()) > 0, 'the indexed fixture has direct symbol-level dependents');
+    await exploreMap.click();
     await banner.getByText(/changed symbols? ·/).waitFor();
     ok(/\d+ impacted files?/.test(await banner.innerText()), 'the banner counts impacted files');
+    await backToReport.click();
+    await report.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
     await check('impact');
-    await dock.getByRole('tab', { name: 'Diff' }).click();
-    await dock.getByRole('button', { name: /useOpenRoom\.ts/ }).click();
-    await dock.getByRole('region', { name: /./ }).first().waitFor().catch(() => undefined);
+    await report.getByRole('tab', { name: 'Diff' }).click();
+    await report.getByRole('button', { name: /useOpenRoom\.ts/ }).click();
+    await report.getByRole('region', { name: /./ }).first().waitFor().catch(() => undefined);
     await page.locator('.hunks .line').first().waitFor();
     const steps = page.getByRole('group', { name: 'Step through hunks' });
     await steps.getByText(/^Hunk 1 of \d+$/).waitFor();
@@ -327,19 +336,23 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     }
     await check('diff hunks');
 
-    const separator = page.getByRole('separator', { name: 'Resize report' });
-    const before = Number(await separator.getAttribute('aria-valuenow'));
-    await separator.focus();
-    await page.keyboard.press('ArrowUp');
-    ok(Number(await separator.getAttribute('aria-valuenow')) > before, 'the dock grows');
-    await check('dock resized');
-    await page.getByRole('button', { name: 'Collapse report' }).click();
-    await page.getByRole('button', { name: 'Expand report' }).waitFor();
-    await check('dock collapsed');
-    await page.getByRole('button', { name: 'Expand report' }).click();
-    await page.getByRole('button', { name: 'Collapse report' }).waitFor();
+    // Keyboard users can move between report views and return from the map without losing the selected file.
+    const diff = report.getByRole('tab', { name: 'Diff', selected: true });
+    await diff.focus();
+    await page.keyboard.press('Home');
+    await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    await page.keyboard.press('End');
+    await diff.waitFor();
+    await exploreMap.focus();
+    await page.keyboard.press('Enter');
+    await backToReport.waitFor();
+    await backToReport.focus();
+    await page.keyboard.press('Enter');
+    await diff.waitFor();
+    await page.locator('.hunks .line').first().waitFor();
+    await check('returned to selected diff');
 
-    const input = page.getByPlaceholder('Ask a question about the code');
+    const input = page.getByRole('textbox', { name: 'Ask about PR #40991', exact: true });
     await input.fill('hi');
     await input.press('Enter');
     const reply = page.locator('.chat-answer').first();
@@ -367,7 +380,7 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     const cited = (await changedCitation.getAttribute('title'))?.split(':')[0];
     ok(cited, 'the source chip names its file');
     await changedCitation.click();
-    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await report.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
     await page.waitForFunction((path: string | undefined) => new URL(location.href).searchParams.get('path') === path, cited);
     await check('citation opened');
 
@@ -441,6 +454,9 @@ for (const viewport of [
       await page.getByRole('combobox', { name: 'Repository' }).waitFor();
       await check('repository');
       await page.goto(app.url + repositoryUrl + '&merge=40991');
+      await page.getByRole('region', { name: 'Pull request report' }).waitFor();
+      await check('compact report');
+      await page.getByRole('button', { name: 'Explore map', exact: true }).click();
       await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
       await check('merge selected');
       const legendToggle = page.getByRole('button', { name: 'Colour legend' });
@@ -458,7 +474,7 @@ for (const viewport of [
       }
       await page.keyboard.press('Escape');
       await page.locator('.map3d[data-highlight="false"]').waitFor();
-      strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
+      strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0, 'no report in the repository view');
       await page.getByRole('group', { name: 'Map dimension' }).getByRole('button', { name: '2D' }).click();
       await page.locator('.map3d[data-mode="2d"]').waitFor();
       await check('repository 2D');

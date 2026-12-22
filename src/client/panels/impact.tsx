@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   type ImpactDependent,
   type IndexingState,
@@ -142,6 +143,7 @@ export function ImpactPanel({
   onOpenChangedFiles: () => void;
   changedFiles?: readonly { path: string }[];
 }) {
+  const pathsHeading = useRef<HTMLHeadingElement>(null);
   if (!impact) return <p>Select a merged PR to see what depends on its changes.</p>;
   if (impact.state === 'loading') return <p className="unavailable" role="status" aria-busy="true">Checking what depends on this PR…</p>;
   if (impact.state === 'error') {
@@ -165,6 +167,7 @@ export function ImpactPanel({
 
   const coverage = describeImpactCoverage(report, changedFiles);
   const groups = groupByDistance(coverage.findings);
+  const paths = groups.filter(group => group.id !== 'direct');
   const direct = groups.find(group => group.id === 'direct');
   const renderGroup = (group: DistanceGroup) => (
     <section key={group.id} className="impact-group" data-distance={group.id} aria-label={group.label}>
@@ -189,7 +192,10 @@ export function ImpactPanel({
                 <span className="finding-name">{item.name}</span> <span className="impact-tag">{item.reason}</span>
                 <span className="impact-disclosure">{pressed ? 'Hide evidence' : 'Show evidence'}</span>
               </button>
-              <button type="button" className="impact-focus" aria-label={`Show ${item.name} on the map`} onClick={() => onFocus(item.path)}>
+              <button type="button" className="impact-focus" aria-label={`Show ${item.name} on the map`} onClick={() => {
+                onSelect({ endpoint: item.endpoint, dependent: item.dependent, edge: item.dependent ? 0 : undefined });
+                onFocus(item.path);
+              }}>
                 Show on map
               </button>
               {pressed && resolved && <ImpactEvidence repository={repository} resolved={resolved} comparison={report.comparison}
@@ -204,9 +210,11 @@ export function ImpactPanel({
     <div className="impact">
       {basis === 'submitted-patch' && <p className="impact-scope-note"><strong>Submitted patch only.</strong>{' '}
         The exact landed changes could not be established. These links compare the PR’s base and submitted head.</p>}
-      <ImpactCoverage report={report} coverage={coverage} onOpenChangedFiles={onOpenChangedFiles} />
+      <ImpactCoverage report={report} coverage={coverage} onOpenChangedFiles={onOpenChangedFiles}
+        onViewEvidence={paths.length ? () => pathsHeading.current?.focus() : undefined} />
       <div className="impact-findings" aria-label="Impact findings">
-        {groups.filter(group => group.id !== 'direct').map(renderGroup)}
+        {paths.length > 0 && <h2 className="paths-heading" tabIndex={-1} ref={pathsHeading}>Evidence paths</h2>}
+        {paths.map(renderGroup)}
         {report.findings.map(finding => selection?.endpoint === finding.changed.id
           && finding.traversal === 'indexed' && finding.depth < report.depth.max && finding.hidden.depth > 0
           ? <button type="button" key={finding.id} className="impact-expand" onClick={() => onExpand(finding.changed.id)}>
