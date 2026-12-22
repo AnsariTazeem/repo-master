@@ -157,9 +157,10 @@ export async function regenerateSummary(repository: RepositorySummary, merge: nu
   return response.json() as Promise<SummaryResult>;
 }
 
-export async function addRepository(url: string, branch: string, pullNumber?: number): Promise<RepositorySummary> {
+export async function addRepository(url: string, branch: string, pullNumber?: number, signal?: AbortSignal): Promise<RepositorySummary> {
   return requestCollection({
     method: 'POST',
+    signal,
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ url, ...(pullNumber !== undefined ? { pullNumber } : branch ? { branch } : {}) }),
   }, async (response) => {

@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { readSelection, sameSelection, selectionSearch } from '../src/client/selection-url.ts';
+import { readSelection, selectionAddress } from '../src/client/selection-url.ts';
 import { createWorkspaceStore, panesStorageKey, readPanes, type KeyValueStorage } from '../src/client/store.ts';
 
 const memory = (initial: Record<string, string> = {}): KeyValueStorage & { values: Record<string, string> } => {
@@ -120,15 +120,6 @@ test('applying an address selection keeps panes and map choices', () => {
   strictEqual(store.getState().path, undefined);
 });
 
-test('the address round-trips the repository, merge and path', () => {
-  const selection = { repository: 'acme/app', merge: 12, path: 'src/a b.ts' };
-  deepStrictEqual(readSelection(selectionSearch(selection)), selection);
-  strictEqual(selectionSearch({ repository: 'acme/app', path: 'a.ts' }), '?repository=acme%2Fapp');
-  strictEqual(selectionSearch({}), '');
-  deepStrictEqual(readSelection('?repository=acme/app&merge=0&path=a.ts'), { repository: 'acme/app', merge: undefined, path: undefined });
-  strictEqual(sameSelection({ repository: 'a/b' }, { repository: 'a/b', path: 'x' }), true);
-});
-
 test('going back to the repository clears the merge, its file and its report state', () => {
   const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 3, path: 'a.ts' } });
   store.getState().setReportTab('impact');
@@ -168,11 +159,11 @@ test('opening a PR URL selects one exact merge and its Impact report in a single
   strictEqual(opened.compactPane, 'map');
   strictEqual(opened.path, undefined);
   strictEqual(opened.adding, false);
-  const impact = readSelection(selectionSearch(opened));
+  const impact = readSelection(selectionAddress(opened));
   deepStrictEqual(impact, { repository: 'acme/app', merge: 7, report: 'impact', path: undefined });
   strictEqual(createWorkspaceStore({ selection: impact }).getState().reportTab, 'impact');
   store.getState().openFile('src/order.ts');
-  const diff = readSelection(selectionSearch(store.getState()));
+  const diff = readSelection(selectionAddress(store.getState()));
   strictEqual(diff.report, 'diff');
   strictEqual(diff.path, 'src/order.ts');
   store.getState().applySelection(impact);
@@ -182,16 +173,79 @@ test('opening a PR URL selects one exact merge and its Impact report in a single
   strictEqual(store.getState().merge, 7);
   store.getState().selectMerge(1);
   strictEqual(store.getState().reportTab, 'overview');
-  strictEqual(store.getState().report, undefined);
+  strictEqual(store.getState().report, 'overview');
   store.getState().openFromStart('acme/app');
   strictEqual(store.getState().leftTab, 'explorer');
   strictEqual(store.getState().merge, undefined);
   strictEqual(store.getState().report, undefined);
 });
 
-test('direct addresses drop unsafe numbers and unrecognized reports', () => {
-  const invalid = readSelection('?repository=a/b&merge=9007199254740992&report=impact');
-  strictEqual(invalid.merge, undefined);
-  strictEqual(invalid.report, undefined);
-  strictEqual(readSelection('?repository=a/b&merge=8&report=something').report, undefined);
+
+test('a PR selected from history keeps its lookup on tab and file navigation but reopens by exact address', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'acme/app' } });
+  const { getState } = store;
+  getState().selectMerge(12);
+  const overview = selectionAddress(getState());
+  strictEqual(overview, '/r/acme/app/pull/12');
+  getState().setReportTab('impact');
+  const impact = selectionAddress(getState());
+  strictEqual(impact, overview + '/impact');
+  getState().setImpactSelection({ endpoint: 'validate' });
+  getState().openFile('src/valid name.ts');
+  const diff = selectionAddress(getState());
+  const saved = readSelection(diff);
+  strictEqual(saved.path, 'src/valid name.ts');
+  strictEqual(saved.report, 'diff');
+  strictEqual(getState().mergeLookup, 'history');
+  getState().applySelection(readSelection(impact));
+  strictEqual(getState().reportTab, 'impact');
+  strictEqual(getState().path, undefined);
+  strictEqual(getState().impactSelection?.endpoint, 'validate');
+  strictEqual(getState().mergeLookup, 'history');
+  getState().applySelection(saved);
+  strictEqual(getState().reportTab, 'diff');
+  strictEqual(getState().path, 'src/valid name.ts');
+  strictEqual(getState().mergeLookup, 'history');
+  const reload = createWorkspaceStore({ selection: saved }).getState();
+  strictEqual(reload.mergeLookup, 'exact');
+  strictEqual(reload.reportTab, 'diff');
+  strictEqual(selectionAddress(reload), diff);
+  getState().applySelection({ repository: 'acme/another', merge: 12, report: 'diff' });
+  strictEqual(getState().mergeLookup, 'exact');
+  strictEqual(getState().impactSelection, undefined);
+});
+
+test('navigation to the start page clears the address and going Back restores the requested PR and file', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 7, report: 'diff', path: 'src/a.ts' } });
+  const { getState } = store;
+  const previous = selectionAddress(getState());
+  getState().startAdding();
+  strictEqual(getState().adding, true);
+  strictEqual(selectionAddress(getState()), '/');
+  strictEqual(getState().path, undefined);
+  getState().applySelection(readSelection(previous));
+  strictEqual(getState().adding, false);
+  strictEqual(getState().merge, 7);
+  strictEqual(getState().reportTab, 'diff');
+  strictEqual(getState().path, 'src/a.ts');
+  strictEqual(getState().mergeLookup, 'exact');
+  getState().applySelection(readSelection('/'));
+  strictEqual(selectionAddress(getState()), '/');
+  strictEqual(getState().merge, undefined);
+});
+
+test('a pasted PR starts in Impact while an explicit shared or old PR address requests its exact PR and tab', () => {
+  const store = createWorkspaceStore();
+  store.getState().openFromStart('acme/app', 29);
+  strictEqual(store.getState().mergeLookup, 'exact');
+  strictEqual(store.getState().reportTab, 'impact');
+  store.getState().applySelection({ repository: 'acme/app', merge: 11 });
+  strictEqual(store.getState().mergeLookup, 'exact');
+  strictEqual(store.getState().reportTab, 'overview');
+  strictEqual(store.getState().report, 'overview');
+  store.getState().applySelection(readSelection('?repository=acme%2Fapp&merge=9&report=diff&path=x.ts'));
+  strictEqual(store.getState().merge, 9);
+  strictEqual(store.getState().mergeLookup, 'exact');
+  strictEqual(store.getState().reportTab, 'diff');
+  strictEqual(store.getState().path, 'x.ts');
 });

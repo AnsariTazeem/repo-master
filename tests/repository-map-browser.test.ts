@@ -1,4 +1,4 @@
-import { strictEqual } from 'node:assert/strict';
+import { match, ok, strictEqual } from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -24,6 +24,22 @@ after(async () => {
   client?.remove();
 });
 
+test('nested PR addresses serve the same built client and assets as the home page', async () => {
+  const root = await app.inject('/');
+  const deep = await app.inject('/r/Owner/Project/pull/20/diff?file=src%2Fspace+and%23hash.ts');
+  strictEqual(root.statusCode, 200);
+  strictEqual(deep.statusCode, 200);
+  strictEqual(deep.payload, root.payload);
+  const assets = [...deep.payload.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1]);
+  for (const extension of ['.js', '.css']) {
+    const path = assets.find((candidate) => candidate.endsWith(extension));
+    ok(path, `the built entry point has a root-relative ${extension} asset`);
+    const reply = await app.inject(path);
+    strictEqual(reply.statusCode, 200);
+    match(String(reply.headers['content-type']), extension === '.js' ? /javascript/ : /css/);
+  }
+});
+
 test('the repository map shows an unavailable state when its branch revision cannot be resolved', async (context) => {
   for (const status of [200, 503]) {
     await context.test(`merge listing returns ${status}`, async () => {
@@ -36,7 +52,7 @@ test('the repository map shows an unavailable state when its branch revision can
           status,
           json: { merges: [], nextCursor: null, olderAvailable: false },
         }));
-        await page.goto(`${origin}/?repository=owner%2Frepository`);
+        await page.goto(`${origin}/r/owner/repository`);
         const map = page.locator('.map-area');
         await map.getByText('Repository map unavailable').waitFor();
         strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
@@ -60,7 +76,7 @@ test('the map waits for an active import before reporting an unavailable branch'
       status: 503,
       json: { error: 'Repository data unavailable' },
     }));
-    await page.goto(`${origin}/?repository=owner%2Frepository`);
+    await page.goto(`${origin}/r/owner/repository`);
     await page.getByText('The repository tree could not be loaded').waitFor();
     const map = page.locator('.map-area');
     strictEqual(await map.getByText('Reading the repository tree…').count(), 1);

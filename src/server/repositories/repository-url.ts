@@ -17,12 +17,16 @@ const namePattern = /^[A-Za-z0-9._-]{1,100}$/;
 const urlPattern = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)$/;
 const branchPattern = /^[A-Za-z0-9._\/-]{1,200}$/;
 
+/** The same owner and repository names are accepted in GitHub URLs and public workspace addresses. */
+export const isRepositoryNamePair = (owner: string, name: string): boolean =>
+  ownerPattern.test(owner) && namePattern.test(name) && name !== '.' && name !== '..' && !name.endsWith('.git');
+
 /** Accepts only `https://github.com/<owner>/<name>`; anything else is rejected. */
 export function parseRepositoryUrl(value: unknown): RepositoryRef {
   const match = typeof value === 'string' ? urlPattern.exec(value.trim()) : null;
   if (!match) throw new RequestError('Enter a repository URL like https://github.com/owner/name.');
   const [, owner, name] = match;
-  if (!ownerPattern.test(owner) || !namePattern.test(name) || name === '.' || name === '..' || name.endsWith('.git')) {
+  if (!isRepositoryNamePair(owner, name)) {
     throw new RequestError('Enter a repository URL like https://github.com/owner/name.');
   }
   return { owner, name };

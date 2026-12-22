@@ -15,7 +15,7 @@ export interface Selection {
   repository?: string;
   merge?: number;
   path?: string;
-  /** An explicit report in a direct PR address; legacy workspace links need not specify one. */
+  /** The active report for a selected PR; an unspecified report opens Overview. */
   report?: ReportTab;
 }
 
@@ -25,6 +25,8 @@ export interface ImpactExpansion {
 }
 
 export interface WorkspaceState extends Selection {
+  /** Sidebar rows are known history entries. An address or a pasted PR must resolve its exact record. */
+  mergeLookup: 'history' | 'exact';
   /** Branch typed on the start page; empty means the repository default branch. */
   branch: string;
   leftTab: LeftTab;
@@ -128,7 +130,7 @@ export function readPanes(saved: string | null): { left: boolean; right: boolean
 }
 
 /** Selection fields cleared whenever the merge or repository changes. */
-const clearedForMerge = { path: undefined, impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined } as const;
+const clearedForMerge = { path: undefined, citedPath: undefined, impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined } as const;
 
 export function createWorkspaceStore({ selection = {}, storage, prefersLight = false }: StoreOptions = {}) {
   const panes = readPanes(read(storage, panesStorageKey));
@@ -143,10 +145,11 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       repository: selection.repository,
       merge: selection.merge,
       path: selection.merge ? selection.path : undefined,
-      report: selection.merge ? selection.report : undefined,
+      report: selection.merge ? selection.report ?? 'overview' : undefined,
+      mergeLookup: 'exact',
       branch: '',
-      leftTab: selection.merge && selection.report ? 'merges' : 'explorer',
-      reportTab: selection.merge && selection.report ? selection.report : 'overview',
+      leftTab: selection.merge ? 'merges' : 'explorer',
+      reportTab: selection.merge ? selection.report ?? 'overview' : 'overview',
       dockOpen: true,
       dockClosed: false,
       dockHeight: dockLimits.defaultHeight,
@@ -162,10 +165,10 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
 
       selectRepository: (id) => {
         if (id === get().repository) return set({ adding: false });
-        set({ repository: id, merge: undefined, ...clearedForMerge, report: undefined, reportTab: 'overview', adding: false });
+        set({ repository: id, merge: undefined, mergeLookup: 'exact', ...clearedForMerge, report: undefined, reportTab: 'overview', leftTab: 'explorer', adding: false });
       },
       openFromStart: (id, pullNumber) => set({
-        repository: id, merge: pullNumber, ...clearedForMerge,
+        repository: id, merge: pullNumber, mergeLookup: 'exact', ...clearedForMerge,
         leftTab: pullNumber ? 'merges' : 'explorer', report: pullNumber ? 'impact' : undefined,
         reportTab: pullNumber ? 'impact' : 'overview', dockOpen: true, dockClosed: false,
         compactPane: 'map', mapView: 'changes', adding: false,
@@ -173,38 +176,42 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       selectMerge: (number) => {
         if (number === get().merge) return;
         set({
-          merge: number, report: undefined,
+          merge: number, mergeLookup: number ? 'history' : 'exact', report: number ? 'overview' : undefined, reportTab: 'overview',
           ...clearedForMerge,
-          ...(number ? { reportTab: 'overview', dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
+          ...(number ? { dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
         });
       },
       backToRepository: () => {
         if (get().merge === undefined) return;
-        set({ merge: undefined, ...clearedForMerge, report: undefined, reportTab: 'overview', explorerQuery: '' });
+        set({ merge: undefined, mergeLookup: 'exact', ...clearedForMerge, report: undefined, reportTab: 'overview', explorerQuery: '' });
       },
       selectPath: (path) => set({ path }),
-      openFile: (path) => set({ path, report: get().report ? 'diff' : undefined, reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }),
+      openFile: (path) => set(get().merge
+        ? { path, report: 'diff', reportTab: 'diff', dockOpen: true, dockClosed: false, compactPane: 'map' }
+        : { path }),
       applySelection: (next) => {
         const current = get();
-        const mergeChanged = next.merge !== current.merge;
+        const scopeChanged = next.repository?.toLowerCase() !== current.repository?.toLowerCase() || next.merge !== current.merge;
+        const report = next.merge ? next.report ?? 'overview' : undefined;
         set({
+          ...(scopeChanged ? clearedForMerge : {}),
           repository: next.repository,
           merge: next.merge,
-          report: next.merge ? next.report : undefined,
+          // A tab/file address within the same PR must not restart its record or view request.
+          mergeLookup: scopeChanged ? 'exact' : current.mergeLookup,
+          report,
+          reportTab: report ?? 'overview',
           path: next.merge ? next.path : undefined,
-          ...(next.repository !== current.repository || mergeChanged
-            ? { impactSelection: undefined, impactExpansion: undefined, mapDirectory: '', mapFocus: undefined }
-            : {}),
-          ...(next.merge && next.report
-            ? { leftTab: 'merges', reportTab: next.report, dockOpen: true, dockClosed: false, compactPane: 'map' }
-            : current.report ? { leftTab: next.merge ? 'merges' : 'explorer', reportTab: 'overview' } : {}),
-          ...(next.merge && mergeChanged ? { dockClosed: false } : {}),
+          ...(scopeChanged ? { leftTab: next.merge ? 'merges' : 'explorer' } : {}),
+          ...(next.merge ? { dockOpen: true, dockClosed: false, compactPane: 'map' } : {}),
           adding: false,
         });
       },
       setBranch: (branch) => set({ branch }),
       setLeftTab: (leftTab) => set({ leftTab }),
-      setReportTab: (reportTab) => set({ reportTab, report: get().report ? reportTab : undefined, dockOpen: true, dockClosed: false }),
+      setReportTab: (reportTab) => {
+        if (get().merge) set({ reportTab, report: reportTab, dockOpen: true, dockClosed: false });
+      },
       toggleDock: () => set({ dockOpen: !get().dockOpen }),
       closeDock: () => set({ dockClosed: true }),
       openDock: () => set({ dockClosed: false, dockOpen: true }),
@@ -227,7 +234,11 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
         set({ theme });
         write(storage, themeStorageKey, theme);
       },
-      startAdding: () => set({ adding: true }),
+      // Home is a real navigation: refresh and Back should agree with what is on screen.
+      startAdding: () => set({
+        repository: undefined, merge: undefined, ...clearedForMerge, report: undefined, reportTab: 'overview',
+        mergeLookup: 'exact', leftTab: 'explorer', adding: true,
+      }),
       stopAdding: () => set({ adding: false }),
     };
   });
