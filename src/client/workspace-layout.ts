@@ -11,6 +11,25 @@ export function chooseTheme(saved: string | null | undefined, prefersLight: bool
 
 export const toggleTheme = (theme: Theme): Theme => (theme === 'dark' ? 'light' : 'dark');
 
+export const dockLimits = { min: 120, defaultHeight: 320, keyboardStep: 24 } as const;
+
+/** Keeps the dock between its minimum and the room the centre pane has left for the map. */
+export function clampDockHeight(height: number, available: number): number {
+  const max = Math.max(dockLimits.min, available - 96);
+  const value = Number.isFinite(height) ? height : dockLimits.defaultHeight;
+  return Math.round(Math.min(Math.max(value, dockLimits.min), max));
+}
+
+/** Dock height after a resize-handle key press; undefined for other keys. */
+export function dockHeightForKey(key: string, height: number, available: number): number | undefined {
+  const step = dockLimits.keyboardStep;
+  if (key === 'ArrowUp') return clampDockHeight(height + step, available);
+  if (key === 'ArrowDown') return clampDockHeight(height - step, available);
+  if (key === 'Home') return clampDockHeight(dockLimits.min, available);
+  if (key === 'End') return clampDockHeight(Number.MAX_SAFE_INTEGER, available);
+  return undefined;
+}
+
 export const panes = ['explorer', 'map', 'chat'] as const;
 export type Pane = (typeof panes)[number];
 export const compactBreakpoint = 1100;

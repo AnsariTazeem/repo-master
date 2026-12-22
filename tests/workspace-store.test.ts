@@ -12,7 +12,7 @@ test('selecting a merge resets the path and the impact selection and opens the r
   const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 1, path: 'a.ts' } });
   const { getState } = store;
   getState().setReportTab('diff');
-  getState().setReviewSurface('map');
+  getState().closeDock();
   getState().setImpactSelection({ endpoint: 'GET /a' });
   getState().setImpactExpansion({ endpoint: 'GET /a', depth: 5 });
   getState().setMapDirectory('src');
@@ -25,7 +25,8 @@ test('selecting a merge resets the path and the impact selection and opens the r
   strictEqual(state.impactExpansion, undefined);
   strictEqual(state.mapDirectory, '');
   strictEqual(state.reportTab, 'overview');
-  strictEqual(state.reviewSurface, 'report');
+  strictEqual(state.dockOpen, true);
+  strictEqual(state.dockClosed, false);
   strictEqual(state.compactPane, 'map');
 });
 
@@ -54,23 +55,25 @@ test('choosing the same repository again keeps the merge', () => {
 
 test('opening a file selects it in the Diff report', () => {
   const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 1 } });
-  store.getState().setReviewSurface('map');
+  store.getState().closeDock();
   store.getState().openFile('src/a.ts');
   const state = store.getState();
   strictEqual(state.path, 'src/a.ts');
   strictEqual(state.reportTab, 'diff');
-  strictEqual(state.reviewSurface, 'report');
+  strictEqual(state.dockClosed, false);
 });
 
-test('exploring the map and returning preserves the selected report, path and evidence', () => {
-  const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 1, path: 'a.ts', report: 'impact' } });
-  store.getState().setImpactSelection({ endpoint: 'changed' });
-  store.getState().focusOnMap('a.ts');
-  strictEqual(store.getState().reviewSurface, 'map');
-  store.getState().setReviewSurface('report');
-  strictEqual(store.getState().reportTab, 'impact');
-  strictEqual(store.getState().path, 'a.ts');
-  strictEqual(store.getState().impactSelection?.endpoint, 'changed');
+test('the dock collapses, closes and reopens', () => {
+  const store = createWorkspaceStore();
+  store.getState().toggleDock();
+  strictEqual(store.getState().dockOpen, false);
+  store.getState().closeDock();
+  strictEqual(store.getState().dockClosed, true);
+  store.getState().openDock();
+  strictEqual(store.getState().dockClosed, false);
+  strictEqual(store.getState().dockOpen, true);
+  store.getState().setDockHeight(10_000, 600);
+  strictEqual(store.getState().dockHeight, 504);
 });
 
 test('pane toggles are remembered in storage and restored', () => {
@@ -152,7 +155,7 @@ test('a cited file is tracked for the map and can be cleared', () => {
 test('opening a PR URL selects one exact merge and its Impact report in a single navigation', () => {
   const store = createWorkspaceStore({ selection: { repository: 'other/repo', merge: 12, path: 'old.ts' } });
   store.getState().setCompactPane('chat');
-  store.getState().setReviewSurface('map');
+  store.getState().closeDock();
   store.getState().startAdding();
   let navigations = 0;
   store.subscribe(() => ++navigations);
@@ -161,7 +164,7 @@ test('opening a PR URL selects one exact merge and its Impact report in a single
   strictEqual(navigations, 1);
   strictEqual(opened.leftTab, 'merges');
   strictEqual(opened.reportTab, 'impact');
-  strictEqual(opened.reviewSurface, 'report');
+  strictEqual(opened.dockOpen && !opened.dockClosed, true);
   strictEqual(opened.compactPane, 'map');
   strictEqual(opened.path, undefined);
   strictEqual(opened.adding, false);
