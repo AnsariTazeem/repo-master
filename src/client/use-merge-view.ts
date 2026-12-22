@@ -2,39 +2,56 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ImpactResult, MergeInventory, OverviewResult, IndexingState } from './api.ts';
 import { backoffDelay } from './indexing.ts';
 import type { Loadable } from './hooks.ts';
-import { cachedView, isFinished, loadView, viewKey, type MergeView, type MergeViewBody } from './merge-views.ts';
+import { cachedView, canRetryView, isFinished, loadView, viewKey, type MergeView, type MergeViewBody } from './merge-views.ts';
 
-/** The view of a merge: remembered for the session, requested at once, and asked for again while parts are still being prepared. */
-export function useMergeView(repository: { id: string; owner: string; name: string } | undefined, merge: number | undefined): Loadable<MergeViewBody> | undefined {
+/** Re-read an unfinished view without dropping the last usable report. Only the selected PR schedules polls. */
+export function useMergeView(repository: { id: string; owner: string; name: string } | undefined, merge: number | undefined) {
   const key = repository && merge ? viewKey(repository, merge) : undefined;
-  const [result, setResult] = useState<{ key: string; value: Loadable<MergeViewBody> }>();
-  const [tick, setTick] = useState(0);
+  const [result, setResult] = useState<{ key: string; value: Loadable<MergeViewBody>; paused?: boolean }>();
+  const [attempt, setAttempt] = useState(0);
   const remembered = repository && merge ? cachedView(repository, merge) : undefined;
-
-  const shown = result && result.key === key ? result.value : undefined;
-  const waiting = shown?.state === 'ready' && !isFinished(shown.value);
+  const shown = result?.key === key ? result : undefined;
 
   useEffect(() => {
     if (!key || !repository || !merge || remembered) return;
     let current = true;
-    loadView(repository, merge, { fresh: waiting })
-      .then((value) => current && setResult({ key, value: { state: 'ready', value } }))
-      .catch(() => current && setResult((previous) => (previous?.key === key && previous.value.state === 'ready' ? previous : { key, value: { state: 'error' } })));
-    return () => {
-      current = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let consecutiveFailures = 0;
+
+    const read = async (fresh: boolean) => {
+      try {
+        const value = await loadView(repository, merge, { fresh });
+        if (!current) return;
+        setResult({ key, value: { state: 'ready', value } });
+        consecutiveFailures = 0;
+        if (!isFinished(value)) timer = setTimeout(() => void read(true), backoffDelay(0));
+      } catch (error) {
+        if (!current) return;
+        if (canRetryView(error) && consecutiveFailures < 2) {
+          timer = setTimeout(() => void read(true), backoffDelay(consecutiveFailures++));
+          return;
+        }
+        setResult((previous) => ({
+          key, paused: true,
+          value: previous?.key === key && previous.value.state === 'ready' ? previous.value : { state: 'error' },
+        }));
+      }
     };
-  }, [key, tick, !!remembered]);
+    void read(false);
+    return () => { current = false; clearTimeout(timer); };
+    // A revision's session cache and in-flight GET are shared with the existing hover prefetch.
+  }, [key, attempt]);
 
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => setTick((value) => value + 1), backoffDelay(0));
-    return () => clearTimeout(timer);
-  }, [waiting, shown]);
-
-  return useMemo<Loadable<MergeViewBody> | undefined>(
-    () => (!key ? undefined : remembered ? { state: 'ready', value: remembered } : shown ?? { state: 'loading' }),
+  const retryView = () => {
+    if (!key || !shown?.paused) return;
+    setResult({ key, value: shown.value.state === 'error' ? { state: 'loading' } : shown.value });
+    setAttempt((n) => n + 1);
+  };
+  const view = useMemo<Loadable<MergeViewBody> | undefined>(
+    () => !key ? undefined : remembered ? { state: 'ready', value: remembered } : shown?.value ?? { state: 'loading' },
     [key, remembered, shown],
   );
+  return { view, viewPaused: !remembered && !!shown?.paused, retryView };
 }
 
 type Part<T> = Loadable<T> | undefined;

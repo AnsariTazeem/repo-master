@@ -550,6 +550,8 @@ textarea:hover {
 }
 .review-identity { flex: 1 1 14rem; min-width: 0; }
 .review-kicker { color: var(--muted-foreground); font-size: .75rem; }
+.review-repo { color: inherit; background: transparent; border: 0; padding: 0; font-size: inherit; }
+.review-repo:hover { color: var(--foreground); text-decoration: underline; }
 .review-identity h1 {
   margin: .18rem 0 0;
   font-size: clamp(1rem, 1.25vw, 1.28rem);

@@ -56,7 +56,7 @@ function Workspace() {
     ?? (accepted?.id === selection.repository ? accepted : undefined);
   const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
-  const { merge, status, retry, inventory, overview, impact: viewImpact, summary } =
+  const { merge, status, retry, viewPaused, retryView, inventory, overview, impact: viewImpact, summary } =
     useSelectedMerge(repository, selection.merge, !!selection.report);
 
   const scope = fileSelectionScope(repository?.id, merge?.number);
@@ -204,10 +204,16 @@ function Workspace() {
           {selection.merge ? (
             <div className="review-header">
               <div className="review-identity">
-                <span className="review-kicker">Merged PR #{selection.merge}</span>
+                <div className="review-kicker">
+                  {repository && <><button type="button" className="review-repo" aria-label={`Return to ${repository.id} repository`} onClick={actions.backToRepository}>{repository.id.split('/').pop()}</button><span aria-hidden="true"> / </span></>}
+                  Merged PR #{selection.merge}
+                </div>
                 <h1>{merge?.title || 'Pull request report'}</h1>
               </div>
               <div className="review-actions">
+                {reviewing && (width < 1100 || !rightOpen) && (
+                  <button type="button" className="review-action" onClick={() => focusChat()}>Ask about this change</button>
+                )}
                 <button type="button" className="review-action" ref={mapToggle} onClick={() => reviewing ? exploreMap() : backToReport()}>
                   {reviewing ? <MapIcon size={15} aria-hidden="true" /> : <ArrowLeft size={15} aria-hidden="true" />}
                   {reviewing ? 'Explore map' : 'Back to report'}
@@ -233,6 +239,11 @@ function Workspace() {
           )}
           {selection.merge && (
           <section key={`${repository?.id}:${selection.merge}`} className="panel report review-report" aria-label="Pull request report" hidden={!reviewing}>
+            {viewPaused && !mergeNotice && (
+              <div className="merge-notice" role="status">
+                Report updates paused. <button type="button" onClick={retryView}>Retry loading</button>
+              </div>
+            )}
             <div className="report-tabs">
               <Tabs
                 label="Report"
@@ -247,6 +258,7 @@ function Workspace() {
                       <OverviewPanel
                         overview={repository && merge ? overview : undefined}
                         summary={summary}
+                        summaryPaused={viewPaused}
                         repository={repository}
                         title={merge?.title}
                         onOpenDiff={() => actions.setReportTab('diff')}

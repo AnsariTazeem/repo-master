@@ -21,9 +21,21 @@ export const isFinished = (view: MergeViewBody) =>
 
 export const cachedView = (repository: { id: string }, merge: number) => finished.get(viewKey(repository, merge));
 
+class ViewHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Request failed with ${status}`);
+    this.status = status;
+  }
+}
+
+export const canRetryView = (error: unknown) =>
+  error instanceof TypeError || (error instanceof ViewHttpError && (error.status === 408 || error.status >= 500));
+
 async function fetchView(url: string, key: string, fresh: boolean): Promise<MergeViewBody> {
   const response = await fetch(url, fresh ? { cache: 'reload' } : undefined);
-  if (!response.ok) throw new Error(`Request failed with ${response.status}`);
+  if (!response.ok) throw new ViewHttpError(response.status);
   const view = (await response.json()) as MergeViewBody;
   // A prefetch can race a newly queued import. A retry after its revisions land must not
   // reuse the earlier "unavailable" response for the rest of the browser session.

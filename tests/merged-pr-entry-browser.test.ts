@@ -170,6 +170,58 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     deepStrictEqual(errors, []);
   });
 
+  await ctx.test('an interrupted summary read recovers without discarding the report or regenerating', async (sub) => {
+    const { repositoryId } = store.enqueueImport({ owner: 'acme', name: 'app', defaultBranch: 'main' }, 0);
+    store.enqueueIndex(repositoryId, 7, 0);
+    await createIndexWorker({ store, gitRoot: repo.root }).drain();
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    sub.after(() => page.close());
+
+    // Run both paths through the actual PR form and report tabs; only the view responses vary.
+    let reads = 0;
+    let failures = 1;
+    const summaryWrites: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname.includes('summary')) summaryWrites.push(request.url());
+    });
+    await page.route('**/merges/7/view', async (route) => {
+      reads++;
+      if (reads > 1 && reads <= failures + 1) {
+        await route.fulfill({ status: 503, body: 'Temporarily unavailable' });
+        return;
+      }
+      const response = await route.fetch();
+      const body = await response.json();
+      const summary = reads === 1 ? { state: 'pending' } : {
+        state: 'ready', model: 'fixture', cached: true, generatedAt: '2026-01-01T00:00:00Z',
+        summary: { summary: 'The selected change is ready.', facts: [], risk: { level: 'low', reasons: [] }, downstream: [] },
+      };
+      await route.fulfill({ json: { ...body, summary } });
+    });
+    await page.goto(origin);
+    await submit(page, `${ownerUrl}/pull/7`);
+    await page.getByRole('tab', { name: 'Overview' }).click();
+    const heading = page.locator('.overview-title');
+    const written = page.getByText('The selected change is ready.', { exact: true });
+    await written.waitFor({ timeout: 15_000 });
+    strictEqual(reads, 3);
+    strictEqual(await page.getByRole('button', { name: 'Retry loading' }).count(), 0);
+
+    // Three consecutive failed GETs stop polling. The last good report stays usable.
+    reads = 0;
+    failures = 3;
+    await page.reload();
+    const retry = page.getByRole('button', { name: 'Retry loading' });
+    await retry.waitFor({ timeout: 15_000 });
+    strictEqual(await heading.isVisible(), true);
+    strictEqual(await page.locator('.summary-slot').count(), 0, 'do not show a writing spinner when polling is paused');
+    strictEqual(reads, 4);
+    await retry.click();
+    await written.waitFor();
+    strictEqual(reads, 5);
+    deepStrictEqual(summaryWrites, []);
+  });
+
   await ctx.test('an unsupported-only change is not presented as a checked zero', async (sub) => {
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     sub.after(() => page.close());
