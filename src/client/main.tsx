@@ -112,7 +112,7 @@ function Workspace() {
   />;
   if (showStart) {
     const linked = !selection.adding && selection.repository ? { repository: selection.repository, merge: selection.merge, report: selection.report, path: selection.path } : undefined;
-    return <StartPage key={selectionAddress(linked ?? {})} linked={linked} repositories={repositoryList} loaded={repositories?.state}
+    return <StartPage key={selectionAddress(linked ?? {})} compact={width <= 380} linked={linked} repositories={repositoryList} loaded={repositories?.state}
       onAdded={(added) => { setAccepted(added); reloadRepositories(); }}
       onOpen={(id, number) => isLinkedTarget(linked, id, number) ? actions.applySelection({ ...linked, repository: id }) : actions.openFromStart(id, number)} />;
   }
