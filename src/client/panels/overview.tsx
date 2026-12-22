@@ -163,5 +163,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} repository={repository} summary={summary} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} repository={repository} summary={summary} summaryPaused={summaryPaused} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }
