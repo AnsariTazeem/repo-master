@@ -75,10 +75,10 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await submit(page, `${ownerUrl}/pull/7`);
     await page.waitForURL((url) => url.searchParams.get('merge') === '7');
     await page.getByRole('tab', { name: 'Merged PRs', selected: true }).waitFor();
-    const dock = page.getByRole('region', { name: 'Pull request report' });
+    const dock = page.getByRole('region', { name: 'Report dock' });
     await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
     await dock.locator('[data-indexing]').waitFor();
-    strictEqual(await page.locator('.map-area').count(), 0, 'map is optional in PR review');
+    await page.getByRole('region', { name: 'Map', exact: true }).waitFor();
     const pending = dock.locator('[data-indexing]');
     match(await pending.innerText(), /checking what depends/i);
     doesNotMatch(await dock.innerText(), /no (?:possible )?dependents found|0 (?:possible )?dependents/i, 'an unfinished search cannot report a result');
@@ -150,10 +150,20 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     strictEqual(await file.getByRole('link', { name: 'Open source on GitHub' }).getAttribute('href'), `${ownerUrl}/blob/${landed}/preview.ts#L1`);
     doesNotMatch(await file.innerText(), /Call in source|symbol call|runtime failure confirmed/i);
     ok(await row('changed').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'summary fits the narrow report dock');
-    await page.getByRole('button', { name: 'Explore map', exact: true }).click();
+    // Compact mode keeps its existing panes. Switching away and back must not drop the selected evidence.
+    const panes = page.getByRole('navigation', { name: 'Workspace panes' });
+    const ask = page.getByRole('button', { name: 'Ask about this change', exact: true });
+    await ask.waitFor();
+    strictEqual(await ask.locator('span').isVisible(), false, 'at phone widths the named Ask control is icon-only');
+    await ask.click();
+    await page.getByRole('textbox', { name: 'Ask about PR #7', exact: true }).waitFor();
+    await panes.getByRole('button', { name: 'Explorer', exact: true }).click();
+    await page.getByRole('tab', { name: 'Merged PRs', selected: true }).waitFor();
+    await dock.waitFor({ state: 'hidden' });
+    await panes.getByRole('button', { name: 'Chat', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Ask about PR #7', exact: true }).waitFor();
+    await panes.getByRole('button', { name: 'Map', exact: true }).click();
     await page.getByRole('region', { name: 'Map', exact: true }).waitFor();
-    strictEqual(await dock.count(), 0);
-    await page.getByRole('button', { name: 'Back to report', exact: true }).click();
     await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
     await file.getByRole('link', { name: 'Open source on GitHub' }).waitFor();
     strictEqual(readViews.includes('/api/repositories/acme/app/merges/17/view'), false, 'no fallback to the newer PR');
@@ -227,7 +237,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     sub.after(() => page.close());
     await page.goto(origin);
     await submit(page, `${ownerUrl}/pull/17`);
-    const dock = page.getByRole('region', { name: 'Pull request report' });
+    const dock = page.getByRole('region', { name: 'Report dock' });
     const result = dock.locator('[data-report-row=affected]');
     await result.waitFor();
     await verifySummaryWidths(page, dock.getByRole('region', { name: 'Impact summary' }), async () => {
@@ -243,7 +253,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     sub.after(() => page.close());
     await page.goto(origin);
     await submit(page, `${ownerUrl}/pull/18`);
-    const result = page.getByRole('region', { name: 'Pull request report' }).locator('[data-report-row=affected]');
+    const result = page.getByRole('region', { name: 'Report dock' }).locator('[data-report-row=affected]');
     await result.waitFor();
     await verifySummaryWidths(page, page.getByRole('region', { name: 'Impact summary' }), async () => {
       match(await result.innerText(), /No dependents found in the code checked/i);
@@ -260,7 +270,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await error.waitFor();
     match(await error.innerText(), /not (?:been )?merged|unmerged|only merged|hasn.t (?:been )?merged/i);
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
-    strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
+    strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
   });
 
   await ctx.test('chat keeps the requested PR scope while opening and clears file focus for repository questions', async (sub) => {
@@ -289,7 +299,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
       release();
 
       // Choosing a changed file narrows a PR question, but not an explicit repository question.
-      const dock = page.getByRole('region', { name: 'Pull request report' });
+      const dock = page.getByRole('region', { name: 'Report dock' });
       await dock.getByRole('tab', { name: 'Diff' }).click();
       await dock.getByRole('button', { name: /validate\.ts/ }).first().click();
       await page.locator('.chat-scope').getByText(/Focus: validate\.ts/).waitFor();
@@ -315,13 +325,43 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     }
   });
 
-  await ctx.test('a regular repository URL still opens Explorer with no PR selected', async (sub) => {
+  await ctx.test('repository entry starts in Explorer and choosing a sidebar PR opens Overview below the map', async (sub) => {
     const page = await browser.newPage();
     sub.after(() => page.close());
     await page.goto(origin);
     await submit(page, ownerUrl);
     await page.getByRole('tab', { name: 'Explorer', selected: true }).waitFor();
     strictEqual(new URL(page.url()).searchParams.get('merge'), null);
-    strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    strictEqual(await dock.count(), 0);
+    await page.getByRole('tab', { name: 'Merged PRs' }).click();
+    await page.getByRole('list', { name: 'Merged PRs' }).getByRole('button', { name: /#7\b/ }).click();
+    await dock.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    const map = page.getByRole('region', { name: 'Map', exact: true });
+    await map.waitFor();
+    const box = await dock.boundingBox();
+    const mapBox = await map.boundingBox();
+    ok(box && mapBox && box.y - mapBox.y >= 96, 'the map has visible room above the report');
+    strictEqual(box.height, 320, 'the bottom dock keeps its original default height');
+    const resize = dock.getByRole('separator', { name: 'Resize report' });
+    await resize.focus();
+    await page.keyboard.press('ArrowUp');
+    strictEqual((await dock.boundingBox())?.height, 344, 'keyboard resizing adds 24px');
+    const handle = await resize.boundingBox();
+    ok(handle);
+    const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 60, { steps: 3 });
+    await page.mouse.up();
+    ok(((await dock.boundingBox())?.height ?? Infinity) < 320, 'dragging down shrinks the dock');
+    await dock.getByRole('tab', { name: 'Impact' }).click();
+    await dock.getByRole('tab', { name: 'Diff' }).click();
+    await map.waitFor();
+    await dock.getByRole('button', { name: 'Close report' }).click();
+    await dock.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Show report' }).click();
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    strictEqual(new URL(page.url()).searchParams.get('merge'), '7');
   });
 });

@@ -39,8 +39,8 @@ test('the repository map shows an unavailable state when its branch revision can
         await page.goto(`${origin}/?repository=owner%2Frepository`);
         const map = page.locator('.map-area');
         await map.getByText('Repository map unavailable').waitFor();
-        strictEqual(await page.getByRole('region', { name: 'Pull request report' }).count(), 0);
-        strictEqual(await page.getByRole('button', { name: 'Back to report', exact: true }).count(), 0);
+        strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
+        strictEqual(await page.getByRole('button', { name: 'Show report', exact: true }).count(), 0);
         strictEqual(await map.getByText('Reading the repository tree…').count(), 0);
       } finally {
         await page.close();

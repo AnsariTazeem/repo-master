@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import {
   requestOlderMerges,
   listRepositories,
@@ -17,7 +17,7 @@ import { isPending } from './format.ts';
 import { isIndexingState } from './indexing.ts';
 import { createRoot } from 'react-dom/client';
 import { checkHealth } from './panels/repository.tsx';
-import { MapBar, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
+import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
 import { visiblePane } from './workspace-layout.ts';
 import { DiffInventory, FileHunks } from './panels/diff.tsx';
 import { Explorer } from './panels/navigation.tsx';
@@ -29,7 +29,6 @@ import { citationImpact } from './chat-view.ts';
 import { ChatPanel, type ChatHandle } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
-import { ReviewHeader, useReviewNavigation } from './panels/review-header.tsx';
 import { ImportLine } from './panels/import-line.tsx';
 import { MergeSelectionNotice } from './panels/states.tsx';
 import './style.css';
@@ -37,10 +36,11 @@ import './style.css';
 function Workspace() {
   const actions = workspaceStore().getState();
   const selection = useWorkspace((state) => state);
-  const { leftTab, reportTab, reviewSurface, leftOpen, rightOpen, compactPane, theme, impactSelection, impactExpansion: expanded } = selection;
+  const { leftTab, reportTab, dockOpen, dockClosed, dockHeight, leftOpen, rightOpen, compactPane, theme, impactSelection, impactExpansion: expanded } = selection;
   useThemeEffect();
   usePaneShortcuts();
   const width = useViewportWidth();
+  const center = useRef<HTMLElement>(null);
   const chat = useRef<ChatHandle>(null);
   const health = useLoad(checkHealth, 'health');
   const [pendingList, setPendingList] = useState(false);
@@ -91,8 +91,7 @@ function Workspace() {
       ? inventory.value.files.find((file) => file.path === selectedPath)?.status
       : undefined;
 
-  const reviewing = !!selection.merge && reviewSurface === 'report';
-  const { mapToggle, exploreMap, backToReport } = useReviewNavigation(actions, reportTab);
+  const showDock = !!selection.merge && !dockClosed;
   const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
     repository ? (signal) => readHeadRevision(repository, signal) : undefined,
@@ -117,7 +116,6 @@ function Workspace() {
       <ImportLine repository={repository} onChooseAnother={actions.startAdding} />
       <div
         className="workspace"
-        data-review={reviewing ? 'report' : 'map'}
         data-pane={visiblePane(compactPane, width)}
         data-left={leftOpen ? 'open' : 'closed'}
         data-right={rightOpen ? 'open' : 'closed'}
@@ -168,13 +166,9 @@ function Workspace() {
             ]}
           />
         </aside>
-        <main className="center">
-          {selection.merge ? (
-            <ReviewHeader number={selection.merge} title={merge?.title} repositoryId={repository?.id} reviewing={reviewing}
-              mapToggle={mapToggle} onToggle={reviewing ? () => exploreMap() : backToReport} onReturn={actions.backToRepository}
-              onAsk={reviewing && (width < 1100 || !rightOpen) ? () => focusChat() : undefined} />
-          ) : <MapBar repository={repository} />}
-          {!reviewing && (
+        <main className={`center${dockOpen && showDock ? ' dock-open' : ''}`} ref={center} style={{ '--dock-height': `${dockHeight}px` } as CSSProperties}>
+          <MapBar repository={repository} merge={merge} reportClosed={dockClosed} onShowReport={actions.openDock} onReturn={selection.merge ? actions.backToRepository : undefined}
+            onAsk={selection.merge && (width < 1100 || !rightOpen) ? () => focusChat() : undefined} />
           <LandedMap
             repository={repository}
             merge={merge}
@@ -190,19 +184,16 @@ function Workspace() {
             onSelectEdge={(edge) => {
               if (!impactSelection) return;
               actions.setImpactSelection({ ...impactSelection, edge });
-              actions.setReviewSurface('report');
+              actions.setReportTab('impact');
               requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.impact-evidence-detail .impact-path [aria-pressed="true"]')?.focus());
             }}
           />
-          )}
-          {selection.merge && (
-          <section key={`${repository?.id}:${selection.merge}`} className="panel report review-report" aria-label="Pull request report" hidden={!reviewing}>
-            {viewPaused && !mergeNotice && (
-              <div className="merge-notice" role="status">
-                Report updates paused. <button type="button" onClick={retryView}>Retry loading</button>
-              </div>
-            )}
-            <div className="report-tabs">
+          {showDock && (
+          <section key={`${repository?.id}:${selection.merge}`} className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
+            <DockResizer height={dockHeight} container={center} onChange={(height) => actions.setDockHeight(height, center.current?.clientHeight ?? 0)} />
+            <DockToggle open={dockOpen} controls={`report-${reportTab}-panel`} onToggle={actions.toggleDock} />
+            <DockClose onClose={actions.closeDock} />
+            <div className="dock-tabs">
               <Tabs
                 label="Report"
                 idPrefix="report"
@@ -215,8 +206,7 @@ function Workspace() {
                     content: mergeNotice ?? (
                       <OverviewPanel
                         overview={repository && merge ? overview : undefined}
-                        summary={summary}
-                        summaryPaused={viewPaused}
+                        summary={summary} summaryPaused={viewPaused}
                         repository={repository}
                         title={merge?.title}
                         onOpenDiff={() => actions.setReportTab('diff')}
@@ -238,7 +228,7 @@ function Workspace() {
                         resolved={resolvedImpact}
                         onSelect={actions.setImpactSelection}
                         onExpand={(endpoint) => actions.setImpactExpansion({ endpoint, depth: 5 })}
-                        onFocus={exploreMap}
+                        onFocus={actions.focusOnMap}
                         onOpenDiff={actions.openFile}
                       />
                     ),
@@ -258,6 +248,9 @@ function Workspace() {
                 ]}
               />
             </div>
+            {dockOpen && viewPaused && !mergeNotice && <div className="merge-notice" role="status">
+              Report updates paused. <button type="button" onClick={retryView}>Retry loading</button>
+            </div>}
           </section>
           )}
         </main>
@@ -286,7 +279,7 @@ function Workspace() {
           />
         </aside>
       </div>
-      <PaneSelector reviewing={reviewing} active={compactPane} onChange={actions.setCompactPane} />
+      <PaneSelector active={compactPane} onChange={actions.setCompactPane} />
     </div>
   );
 }

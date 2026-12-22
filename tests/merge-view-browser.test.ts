@@ -64,10 +64,12 @@ test('opening a merged PR shows its files without waiting for the map or summary
   await page.getByRole('complementary', { name: 'Repository navigation' }).getByRole('button', { name: 'apps', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Merged PRs' }).click();
   // Even on a slow map connection the PR report must remain available. Delay subsequent
-  // map/tree reads until the visitor explicitly explores; the report uses the combined view.
+  // map/tree reads until the written summary arrives; the report uses the combined view.
   let releaseMap!: () => void;
   const allowMapReads = new Promise<void>((resolve) => { releaseMap = resolve; });
+  let mapReads = 0;
   await page.route((url: URL) => isTree(url.href), async (route: any) => {
+    mapReads++;
     await allowMapReads;
     await route.continue();
   });
@@ -89,13 +91,11 @@ test('opening a merged PR shows its files without waiting for the map or summary
   await page.getByText('Reworks how rooms open.').waitFor({ timeout: viewCeilingMs });
   strictEqual(await slot.count(), 0);
 
-  const report = page.getByRole('region', { name: 'Pull request report' });
+  const report = page.getByRole('region', { name: 'Report dock' });
   await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
-  strictEqual(await page.locator('.map3d').count(), 0, 'no 3D scene is mounted for the report');
+  ok(mapReads > 0, 'the PR map starts loading alongside the report');
   releaseMap();
-  await page.getByRole('button', { name: 'Explore map', exact: true }).click();
   await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
-  await page.getByRole('button', { name: 'Back to report', exact: true }).click();
   await report.getByText('Reworks how rooms open.').waitFor();
 
   // Go back to the repository and open the merge again: the finished view is remembered.
