@@ -566,6 +566,12 @@ textarea:hover {
 }
 .review-action:hover { background: var(--muted); }
 .review-report:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.review-report .merge-notice {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem;
+  flex: none; padding: .65rem 1rem; border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground); font-size: .85rem;
+}
+.merge-notice button { color: var(--foreground); text-decoration: underline; }
 .report-tabs { display: contents; }
 .paths-heading { margin: 1rem 0 .5rem; font-size: 1rem; }
 .review-report [role='tablist'] { flex: none; align-self: flex-start; margin: .8rem 1rem .65rem; }

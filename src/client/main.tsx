@@ -1,4 +1,3 @@
-import { ArrowLeft, Map as MapIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 import {
   requestOlderMerges,
@@ -30,6 +29,7 @@ import { citationImpact } from './chat-view.ts';
 import { ChatPanel, type ChatHandle } from './panels/chat.tsx';
 import { StartPage } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
+import { ReviewHeader, useReviewNavigation } from './panels/review-header.tsx';
 import { ImportLine } from './panels/import-line.tsx';
 import { MergeSelectionNotice } from './panels/states.tsx';
 import './style.css';
@@ -41,8 +41,6 @@ function Workspace() {
   useThemeEffect();
   usePaneShortcuts();
   const width = useViewportWidth();
-  const mapToggle = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
   const chat = useRef<ChatHandle>(null);
   const health = useLoad(checkHealth, 'health');
   const [pendingList, setPendingList] = useState(false);
@@ -94,21 +92,7 @@ function Workspace() {
       : undefined;
 
   const reviewing = !!selection.merge && reviewSurface === 'report';
-  const exploreMap = (path?: string) => {
-    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (path) actions.focusOnMap(path);
-    else actions.setReviewSurface('map');
-    requestAnimationFrame(() => mapToggle.current?.focus());
-  };
-  const backToReport = () => {
-    actions.setReviewSurface('report');
-    requestAnimationFrame(() => {
-      const previous = returnFocus.current;
-      if (previous?.isConnected && previous.offsetWidth) previous.focus();
-      else document.getElementById(`report-${reportTab}-tab`)?.focus();
-      returnFocus.current = null;
-    });
-  };
+  const { mapToggle, exploreMap, backToReport } = useReviewNavigation(actions, reportTab);
   const [headAttempt, setHeadAttempt] = useState(0);
   const head = useLoad(
     repository ? (signal) => readHeadRevision(repository, signal) : undefined,
@@ -119,29 +103,13 @@ function Workspace() {
     ? <DiffInventory merge={merge} inventory={inventory} selectedPath={selectedPath} onSelectPath={selectPath} />
     : <p>Select a merged PR to see its landed files.</p>);
 
-  const header = (
-    <WorkspaceHeader
-        repositories={repositoryList}
-        loaded={repositories?.state}
-        repository={repository}
-        health={health?.state}
-        theme={theme}
-        onTheme={actions.toggleTheme}
-        onSelect={actions.selectRepository}
-        adding={showStart}
-        onAdd={actions.startAdding}
-        leftOpen={leftOpen}
-        rightOpen={rightOpen}
-        onToggleLeft={actions.toggleLeft}
-        onToggleRight={actions.toggleRight}
-      />
-  );
+  const header = <WorkspaceHeader
+    repositories={repositoryList} loaded={repositories?.state} repository={repository} health={health?.state}
+    theme={theme} onTheme={actions.toggleTheme} onSelect={actions.selectRepository} adding={showStart} onAdd={actions.startAdding}
+    leftOpen={leftOpen} rightOpen={rightOpen} onToggleLeft={actions.toggleLeft} onToggleRight={actions.toggleRight}
+  />;
   if (showStart) {
-    return (
-      <>
-        <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={(added) => { setAccepted(added); reloadRepositories(); }} onOpen={actions.openFromStart} />
-      </>
-    );
+    return <StartPage repositories={repositoryList} loaded={repositories?.state} onAdded={(added) => { setAccepted(added); reloadRepositories(); }} onOpen={actions.openFromStart} />;
   }
   return (
     <div className="workspace-enter">
@@ -202,24 +170,9 @@ function Workspace() {
         </aside>
         <main className="center">
           {selection.merge ? (
-            <div className="review-header">
-              <div className="review-identity">
-                <div className="review-kicker">
-                  {repository && <><button type="button" className="review-repo" aria-label={`Return to ${repository.id} repository`} onClick={actions.backToRepository}>{repository.id.split('/').pop()}</button><span aria-hidden="true"> / </span></>}
-                  Merged PR #{selection.merge}
-                </div>
-                <h1>{merge?.title || 'Pull request report'}</h1>
-              </div>
-              <div className="review-actions">
-                {reviewing && (width < 1100 || !rightOpen) && (
-                  <button type="button" className="review-action" onClick={() => focusChat()}>Ask about this change</button>
-                )}
-                <button type="button" className="review-action" ref={mapToggle} onClick={() => reviewing ? exploreMap() : backToReport()}>
-                  {reviewing ? <MapIcon size={15} aria-hidden="true" /> : <ArrowLeft size={15} aria-hidden="true" />}
-                  {reviewing ? 'Explore map' : 'Back to report'}
-                </button>
-              </div>
-            </div>
+            <ReviewHeader number={selection.merge} title={merge?.title} repositoryId={repository?.id} reviewing={reviewing}
+              mapToggle={mapToggle} onToggle={reviewing ? () => exploreMap() : backToReport} onReturn={actions.backToRepository}
+              onAsk={reviewing && (width < 1100 || !rightOpen) ? () => focusChat() : undefined} />
           ) : <MapBar repository={repository} />}
           {!reviewing && (
           <LandedMap
