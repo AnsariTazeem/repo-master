@@ -17,8 +17,8 @@ import { useWorkspace, workspaceStore, type LeftTab, type ReportTab } from './st
 import { isPending } from './format.ts';
 import { isIndexingState } from './indexing.ts';
 import { checkHealth } from './panels/repository.tsx';
-import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, PaneToggle, WorkspaceHeader, usePaneShortcuts, useThemeEffect, useViewportWidth } from './panels/shell.tsx';
-import { visiblePane } from './workspace-layout.ts';
+import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, NavigationToggle, RepositoryContext, WorkspaceHeader, usePaneShortcuts, useViewportWidth } from './panels/shell.tsx';
+import { compactBreakpoint, visiblePane } from './workspace-layout.ts';
 import { DiffInventory, FileHunks } from './panels/diff.tsx';
 import { Explorer } from './panels/navigation.tsx';
 import { MergedPrs } from './panels/merged-prs.tsx';
@@ -27,20 +27,24 @@ import { LandedMap } from './panels/landed-map.tsx';
 import { OverviewPanel } from './panels/overview.tsx';
 import { citationImpact } from './chat-view.ts';
 import { ChatPanel, type ChatHandle } from './panels/chat.tsx';
+import { ChatDisclosure } from './panels/chat-disclosure.tsx';
 import { StartPage, OpenMissingMerge } from './panels/start.tsx';
 import { Tabs } from './panels/tabs.tsx';
 import { ImportLine } from './panels/import-line.tsx';
 import { MergeSelectionNotice } from './panels/states.tsx';
 import './style.css';
+import './workspace-shell.css';
+import './map-chrome.css';
+import './report-workspace.css';
 
 function Workspace() {
   const actions = workspaceStore().getState();
   const selection = useWorkspace((state) => state);
-  const { leftTab, reportTab, dockOpen, dockClosed, dockHeight, leftOpen, rightOpen, compactPane, theme, impactSelection, impactExpansion: expanded } = selection;
-  useThemeEffect();
+  const { leftTab, reportTab, dockOpen, dockClosed, dockHeight, leftOpen, rightOpen, compactPane, impactSelection, impactExpansion: expanded } = selection;
   usePaneShortcuts();
   const width = useViewportWidth();
   const center = useRef<HTMLElement>(null);
+  const [dockSizedByReader, setDockSizedByReader] = useState(false);
   const chat = useRef<ChatHandle>(null);
   const health = useLoad(checkHealth, 'health');
   const [pendingList, setPendingList] = useState(false);
@@ -106,9 +110,8 @@ function Workspace() {
     : <p>Select a merged PR to see its landed files.</p>);
 
   const header = <WorkspaceHeader
-    repositories={repositoryList} loaded={repositories?.state} repository={repository} health={health?.state}
-    theme={theme} onTheme={actions.toggleTheme} onSelect={actions.selectRepository} adding={showStart} onAdd={actions.startAdding}
-    leftOpen={leftOpen} rightOpen={rightOpen} onToggleLeft={actions.toggleLeft} onToggleRight={actions.toggleRight}
+    repositories={repositoryList} loaded={repositories?.state} repository={repository}
+    onSelect={actions.selectRepository} adding={showStart} onAdd={actions.startAdding}
   />;
   if (showStart) {
     const linked = !selection.adding && selection.repository ? { repository: selection.repository, merge: selection.merge, report: selection.report, path: selection.path } : undefined;
@@ -127,11 +130,8 @@ function Workspace() {
         data-left={leftOpen ? 'open' : 'closed'}
         data-right={rightOpen ? 'open' : 'closed'}
       >
+        <NavigationToggle open={leftOpen} onToggle={actions.toggleLeft} />
         <aside className="panel left-panel" id="left-pane" aria-label="Repository navigation">
-          <div className="pane-header">
-            <span>Navigation</span>
-            <PaneToggle side="left" open={leftOpen} controls="left-pane" onToggle={actions.toggleLeft} />
-          </div>
           <Tabs
             label="Navigation"
             idPrefix="left"
@@ -172,10 +172,12 @@ function Workspace() {
               },
             ]}
           />
+          <RepositoryContext repository={repository} health={health?.state} />
         </aside>
-        <main className={`center${dockOpen && showDock ? ' dock-open' : ''}`} ref={center} style={{ '--dock-height': `${dockHeight}px` } as CSSProperties}>
+        <main className={`center${dockOpen && showDock ? ' dock-open' : ''}`} data-dock-sized={dockSizedByReader || undefined} ref={center} style={{ '--dock-height': `${dockHeight}px` } as CSSProperties}>
           <MapBar repository={repository} merge={merge} reportClosed={dockClosed} onShowReport={actions.openDock} onReturn={selection.merge ? actions.backToRepository : undefined}
-            onAsk={selection.merge && (width < 1100 || !rightOpen) ? () => focusChat() : undefined} />
+            onAsk={selection.merge && width < compactBreakpoint ? () => focusChat() : undefined}
+            reopenChat={width >= compactBreakpoint && !rightOpen} />
           <LandedMap
             repository={repository}
             merge={merge}
@@ -197,7 +199,7 @@ function Workspace() {
           />
           {showDock && (
           <section key={`${repository?.id}:${selection.merge}`} className={`panel report dock${dockOpen ? ' is-open' : ''}`} aria-label="Report dock">
-            <DockResizer height={dockHeight} container={center} onChange={(height) => actions.setDockHeight(height, center.current?.clientHeight ?? 0)} />
+            <DockResizer height={dockHeight} container={center} onChange={(height) => { setDockSizedByReader(true); actions.setDockHeight(height, center.current?.clientHeight ?? 0); }} />
             <DockToggle open={dockOpen} controls={`report-${reportTab}-panel`} onToggle={actions.toggleDock} />
             <DockClose onClose={actions.closeDock} />
             <div className="dock-tabs">
@@ -215,7 +217,7 @@ function Workspace() {
                         overview={repository && merge ? overview : undefined}
                         summary={summary} summaryPaused={viewPaused}
                         repository={repository}
-                        title={merge?.title}
+                        title={merge?.title} basis={merge?.basis}
                         onOpenDiff={() => actions.setReportTab('diff')}
                         onSelectPath={actions.openFile}
                       />
@@ -262,10 +264,10 @@ function Workspace() {
           )}
         </main>
         <aside className="panel chat" id="right-pane" aria-labelledby="chat-heading">
-          <h2 id="chat-heading">
-            Chat
-            <PaneToggle side="right" open={rightOpen} controls="right-pane" onToggle={actions.toggleRight} />
-          </h2>
+          <div className="chat-pane-heading">
+            <h2 id="chat-heading">Chat</h2>
+            {width >= compactBreakpoint && rightOpen && <ChatDisclosure open />}
+          </div>
           <ChatPanel
             key={`${repository?.id}:${selection.merge}`}
             ref={chat}

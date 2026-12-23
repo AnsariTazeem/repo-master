@@ -10,7 +10,7 @@ import { useWorkspace, workspaceStore } from '../store.ts';
 import superlinkedMark from '../assets/entry/superlinked.svg';
 import githubMark from '../assets/entry/github-mark.svg';
 import '../entry.css';
-import { ThemeToggle } from './shell.tsx';
+import { ProductHeader } from './product-header.tsx';
 
 /** Short status text for a repository card. */
 export function repositoryStatusLabel(repository: Pick<RepositorySummary, 'status' | 'failureReason' | 'mergeProgress'>): string {
@@ -85,6 +85,8 @@ export function OpenMissingMerge({ repository, number, onOpened }: {
   );
 }
 
+const historyPageSize = 3;
+
 /** Full-page start screen: opens an added repository or imports a new one. */
 export function StartPage({
   repositories,
@@ -104,6 +106,16 @@ export function StartPage({
 }) {
   const inputId = useId();
   const branchId = useId();
+  const historyId = useId();
+  const [requestedPage, setRequestedPage] = useState(0);
+  const pageCount = Math.ceil(repositories.length / historyPageSize);
+  const page = Math.min(requestedPage, Math.max(0, pageCount - 1));
+  const first = page * historyPageSize;
+  const visibleRepositories = repositories.slice(first, first + historyPageSize);
+  // Keep the current page valid if removing the last row shortens the list.
+  useEffect(() => {
+    if (loaded === 'ready' && page !== requestedPage) setRequestedPage(page);
+  }, [loaded, page, requestedPage]);
   const linkedUrl = linkedRepositoryUrl(linked);
   const [value, setValue] = useState(linkedUrl ?? '');
   const request = useOpenRequest();
@@ -115,7 +127,6 @@ export function StartPage({
   const [removeError, setRemoveError] = useState<string>();
   const [leaving, setLeaving] = useState(false);
   const branch = useWorkspace((state) => state.branch);
-  const theme = useWorkspace((state) => state.theme);
   const input = useRef<HTMLInputElement>(null);
   const parsed = value.trim() ? parseRepositoryInput(value) : undefined;
   const pullNumber = parsed?.ok ? parsed.pullNumber : undefined;
@@ -171,14 +182,7 @@ export function StartPage({
   const failure = attempt?.phase === 'error' ? classifyStartFailure(attempt.error, attempt.pullNumber) : undefined;
   return (
     <div className={`start-shell${leaving ? ' is-leaving' : ''}`}>
-      <header className="start-header">
-        <span className="entry-brand"><span className="entry-brand-mark" aria-hidden="true"><GitBranch size={17} /></span>Repo Master</span>
-        <ThemeToggle theme={theme} onToggle={() => workspaceStore().getState().toggleTheme()} />
-        <a className="entry-star" href="https://github.com/AnsariTazeem/repo-master" aria-label="Star Repo Master on GitHub" target="_blank" rel="noopener noreferrer">
-          <img src={githubMark} alt="" width="15" height="15" />
-          <span><span className="entry-star-verb">Star on </span>GitHub</span>
-        </a>
-      </header>
+      <ProductHeader />
       <main className="start-page" aria-labelledby="start-heading">
         <section className="start-hero">
           <h1 id="start-heading">Understand a GitHub repository or the impact of a merged pull request.</h1>
@@ -256,7 +260,22 @@ export function StartPage({
           </div>
         </section>
         <section className="start-list" aria-labelledby="start-added">
-          <h2 id="start-added">Previously opened</h2>
+          <div className="start-list-heading">
+            <h2 id="start-added">Previously opened</h2>
+            {loaded === 'ready' && pageCount > 1 && (
+              <nav className="entry-history-pager" aria-label="Repository history pages">
+                <span aria-live="polite" aria-atomic="true">{first + 1}–{first + visibleRepositories.length} of {repositories.length}</span>
+                <button type="button" aria-label="Previous repositories" aria-controls={historyId}
+                  aria-disabled={page === 0} onClick={() => { if (page > 0) setRequestedPage(page - 1); }}>
+                  <ChevronRight size={15} aria-hidden="true" className="entry-page-back" />
+                </button>
+                <button type="button" aria-label="Next repositories" aria-controls={historyId}
+                  aria-disabled={page + 1 >= pageCount} onClick={() => { if (page + 1 < pageCount) setRequestedPage(page + 1); }}>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              </nav>
+            )}
+          </div>
           {loaded === 'error' ? (
             <div className="start-failure" role="alert">
               <strong>The repository list could not be loaded</strong>
@@ -279,8 +298,8 @@ export function StartPage({
               Repositories you open appear here.
             </p>
           ) : (
-            <ul>
-              {repositories.map((repository) => (
+            <ul id={historyId} className="entry-history-rows">
+              {visibleRepositories.map((repository) => (
                 <li key={repository.id}>
                   <button type="button" className="repository-card" disabled={busy || leaving} onClick={() => open(repository.id)}>
                     <span className="repository-card-name" title={repository.id}>

@@ -226,8 +226,9 @@ export function createImporter({
       let limited: GithubError | undefined;
       /** Asks GitHub about one pull request; its commits are fetched later, together with the rest of its batch. */
       const plan = async (listed: (typeof pending)[number]): Promise<Planned> => {
-        const deadline = mergeMs ? Date.now() + mergeMs : Infinity;
         await acquire();
+        // A pull waiting for a concurrency slot has not started its own import.
+        const deadline = mergeMs ? Date.now() + mergeMs : Infinity;
         try {
           if (limited) return { listed, deadline, error: limited };
           if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, deadline, lost: true };
@@ -399,7 +400,10 @@ export function createImporter({
       const reason = `${failed} of ${merges.length} merged PRs could not be imported.`;
       store.setRepositoryStatus(job.repositoryId, usable ? 'partial' : 'failed', reason);
     } else if (partial) {
-      store.setRepositoryStatus(job.repositoryId, 'partial', `${partial} merged PRs use the submitted patch because their landed range could not be proven.`);
+      const reason = partial === 1
+        ? '1 merged PR uses the submitted patch because its landed range could not be proven.'
+        : `${partial} merged PRs use the submitted patch because their landed range could not be proven.`;
+      store.setRepositoryStatus(job.repositoryId, 'partial', reason);
     } else {
       store.setRepositoryStatus(job.repositoryId, 'ready');
     }
@@ -426,6 +430,12 @@ export function createImporter({
           if (outcome.cursor) store.saveImportCursor(job.repositoryId, job.branch, outcome.cursor);
           store.completeJob(job);
           if (job.targetNumber === undefined) finish(job, undefined, outcome.stopped);
+          else {
+            // Older databases store the completed history summary as text. Only replace the
+            // generated failure count: an unrelated GitHub, budget or job error is still valid.
+            const reason = store.settledHistoryReason(job.repositoryId, job.targetNumber);
+            if (reason && /^\d+ of \d+ merged PRs could not be imported\.$/.test(reason)) finish(job);
+          }
         });
       }
     } catch (error) {

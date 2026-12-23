@@ -7,7 +7,7 @@ import { flattenTree, visibleRange, type LoadedLevel, type TreeRow } from '../vi
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 
 /** Height of one explorer row in pixels; rows are fixed height so only the visible ones are rendered. */
-const rowHeight = 26;
+const defaultRowHeight = 28;
 const viewportFallback = 600;
 
 /**
@@ -34,6 +34,7 @@ export function FullTree({
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [scroll, setScroll] = useState({ top: 0, height: viewportFallback });
+  const [rowHeight, setRowHeight] = useState(defaultRowHeight);
   const pending = useRef(new Set<string>());
   const viewport = useRef<HTMLDivElement>(null);
   const requests = useRef(new AbortController());
@@ -71,7 +72,10 @@ export function FullTree({
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
-    const measure = () => setScroll({ top: element.scrollTop, height: element.clientHeight || viewportFallback });
+    const measure = () => {
+      setRowHeight(parseFloat(getComputedStyle(element).getPropertyValue('--tree-row-size')) || defaultRowHeight);
+      setScroll({ top: element.scrollTop, height: element.clientHeight || viewportFallback });
+    };
     measure();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined;
     observer?.observe(element);
@@ -102,6 +106,7 @@ export function FullTree({
           <Row
             key={rowKey(row)}
             row={row}
+            rowHeight={rowHeight}
             top={(start + index) * rowHeight}
             files={files}
             failed={row.kind === 'loading' && failed.has(row.directory)}
@@ -120,6 +125,7 @@ const rowKey = (row: TreeRow) => (row.kind === 'entry' ? row.entry.path : `${row
 
 function Row({
   row,
+  rowHeight,
   top,
   files,
   failed,
@@ -129,6 +135,7 @@ function Row({
   onSelectPath,
 }: {
   row: TreeRow;
+  rowHeight: number;
   top: number;
   files: readonly ChangedPath[];
   failed: boolean;
@@ -137,7 +144,7 @@ function Row({
   onMore: (directory: string, offset: number) => void;
   onSelectPath: (path: string) => void;
 }) {
-  const style = { top, height: rowHeight, paddingLeft: `${row.depth * 0.875}rem` };
+  const style = { top, height: rowHeight, paddingLeft: `min(${row.depth * 0.875}rem, 30%)` };
   if (row.kind === 'loading') {
     return (
       <li className="explorer-row" style={style} role="status">
@@ -193,7 +200,7 @@ function Row({
           <span className={`status-dot status-${changed.status}`} role="img" aria-label={statusLabels[changed.status]} />
         </button>
       ) : (
-        <span className="explorer-folder" data-path={entry.path}>
+        <span className="explorer-folder" data-path={entry.path} title={entry.path}>
           <File size={14} aria-hidden="true" />
           <span className="explorer-name">{entry.name}</span>
         </span>

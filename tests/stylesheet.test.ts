@@ -16,12 +16,31 @@ test("client stylesheet has balanced braces", () => {
 const stylesheet = () =>
   readFileSync(new URL("../src/client/style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
-test("the header is a fixed 44px bar and the add-repository panel fits narrow screens", () => {
+test("the shared masthead keeps one row at 56px desktop and 48px compact, with 44px touch controls", () => {
+  const css = readFileSync(new URL("../src/client/product-header.css", import.meta.url), "utf8");
+  const masthead = css.match(/\.product-header\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(masthead, /\bdisplay:\s*grid;/);
+  assert.match(masthead, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+minmax\(0,\s*1fr\)/);
+  assert.match(masthead, /(?:^|;)\s*height:\s*56px;/);
+  assert.match(masthead, /min-height:\s*56px;/);
+  for (const [slot, column] of [["entry-brand", 1], ["product-context", 2], ["product-actions", 3]]) {
+    assert.match(css, new RegExp('\\.product-header \\.' + slot + '\\s*\\{[^}]*grid-column:\\s*' + column + ';'));
+  }
+  const compact = css.slice(css.indexOf("@media (max-width: 650px)")).match(/\.product-header\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(compact, /grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+auto/);
+  assert.match(compact, /(?:^|;)\s*height:\s*48px;/);
+  assert.match(compact, /min-height:\s*48px;/);
+  assert.match(css, /\.product-header \.product-theme\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/);
+  assert.match(css, /@media \(pointer: coarse\)\s*\{\s*\.product-header :is\(\.entry-star, \.repository-picker select\)\s*\{\s*min-height:\s*44px;/);
+});
+
+test("the add-repository panel fits narrow screens", () => {
   const css = stylesheet();
-  assert.match(css, /--header-height:\s*44px/);
-  assert.match(css, /header\s*\{[^}]*height:\s*var\(--header-height\)/);
   const narrow = css.slice(css.indexOf("@media (max-width: 1099px)"));
-  assert.match(narrow, /\.add-repository-panel\s*\{[^}]*width:\s*auto/);
+  const panel = narrow.match(/\.add-repository-panel\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(panel, /left:\s*0\.5rem/);
+  assert.match(panel, /right:\s*0\.5rem/);
+  assert.match(panel, /width:\s*auto/);
 });
 
 test("every button, select, field, summary and link shows a focus ring and buttons reach 24 px", () => {

@@ -1,5 +1,5 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Filter, Info, X } from 'lucide-react';
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Filter, Info, X } from 'lucide-react';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { readFilePatch, type ImpactReport, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad } from '../hooks.ts';
@@ -22,7 +22,6 @@ import {
   type StatusFilter,
 } from '../graph-3d.ts';
 import { useWorkspace } from '../store.ts';
-import { shortHead } from '../explorer-source.ts';
 import { prefersReducedMotion, webglAvailable } from '../webgl.ts';
 import { Skeleton } from './states.tsx';
 import type { MapMode } from './map-3d-canvas.tsx';
@@ -103,6 +102,10 @@ export function Map3dView({
   const [showClusters, setShowClusters] = useState(true);
   const [filterOpen, setFilterOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [compactPanel, setCompactPanel] = useState<'context' | 'layers'>();
+  const contextTrigger = useRef<HTMLButtonElement>(null);
+  const layersTrigger = useRef<HTMLButtonElement>(null);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
   const [picked, setPicked] = useState<{ path?: string; base?: string }>();
   const supported = webglAvailable() && !failed;
   const mapFocus = useWorkspace((state) => state.mapFocus);
@@ -116,17 +119,27 @@ export function Map3dView({
   useEffect(() => setPicked(undefined), [merge?.number]);
 
   useEffect(() => {
-    if (!filterOpen && !legendOpen) return;
+    if (!filterOpen && !legendOpen && !compactPanel) return;
     const close = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       // Closing the popover uses the key, so the selected merge stays.
       event.preventDefault();
+      if (compactPanel === 'context') contextTrigger.current?.focus();
+      else if (compactPanel === 'layers') layersTrigger.current?.focus();
+      else if (filterOpen) filterTrigger.current?.focus();
+      setCompactPanel(undefined);
       setFilterOpen(false);
       setLegendOpen(false);
     };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
-  }, [filterOpen, legendOpen]);
+  }, [filterOpen, legendOpen, compactPanel]);
+
+  const togglePanel = (panel: 'context' | 'layers') => {
+    setCompactPanel(current => current === panel ? undefined : panel);
+    setFilterOpen(false);
+    setLegendOpen(false);
+  };
 
   const extra = useMemo(() => impactGraphInput(impact), [impact]);
   const graph = useMemo(() => buildGraph3d({ files, repositoryFiles, ...extra }), [files, repositoryFiles, extra]);
@@ -213,38 +226,47 @@ export function Map3dView({
         </SceneBoundary>
       </div>
 
-      <div className="map3d-top">
+      <div className="map3d-top" data-compact-panel={filterOpen ? 'filter' : compactPanel}>
         {merge ? (
-          <div className="map3d-banner" role="status" aria-label="Pull request summary">
-            <span className="map3d-banner-title">
-              <strong>#{merge.number}</strong> {merge.title}
-            </span>
-            <BackToRepository className="map3d-back" />
-            <span className="map3d-banner-meta">
-              {[merge.author, merge.mergedAt && dateFormat.format(new Date(merge.mergedAt))].filter(Boolean).join(' · ')}
-            </span>
-            {impact && (
-              <span className="map3d-banner-meta">
-                <strong>{impact.summary.symbols}</strong> changed {impact.summary.symbols === 1 ? 'symbol' : 'symbols'} ·{' '}
-                <strong>{impactedFiles}</strong> impacted {impactedFiles === 1 ? 'file' : 'files'}
+          <>
+            <button ref={contextTrigger} className="map3d-compact-context" type="button" aria-label={`Details for PR #${merge.number}`}
+              aria-controls="map3d-pr-summary" aria-expanded={compactPanel === 'context'} onClick={() => togglePanel('context')}>
+              <span>#{merge.number}</span> <ChevronDown size={12} aria-hidden="true" />
+            </button>
+            <div id="map3d-pr-summary" className="map3d-banner" role="status" aria-label="Pull request summary">
+              <span className="map3d-banner-title">
+                <strong>#{merge.number}</strong> {merge.title}
               </span>
-            )}
-          </div>
+              <BackToRepository className="map3d-back" />
+              <span className="map3d-banner-meta">
+                {[merge.author, merge.mergedAt && dateFormat.format(new Date(merge.mergedAt))].filter(Boolean).join(' · ')}
+              </span>
+              {impact && (
+                <span className="map3d-banner-meta">
+                  <strong>{impact.summary.symbols}</strong> changed {impact.summary.symbols === 1 ? 'symbol' : 'symbols'} ·{' '}
+                  <strong>{impactedFiles}</strong> impacted {impactedFiles === 1 ? 'file' : 'files'}
+                </span>
+              )}
+            </div>
+          </>
         ) : (
           <span />
         )}
         <div className="map3d-controls" role="group" aria-label="Map display">
-          {flags.map(({ label, on, set }) => (
-            <button key={label} type="button" aria-pressed={on} onClick={() => set(!on)}>
-              {label}
-            </button>
-          ))}
-          <button type="button" aria-expanded={filterOpen} aria-controls="map3d-filter" onClick={() => setFilterOpen(!filterOpen)}>
+          <button ref={layersTrigger} type="button" className="map3d-compact-layers" aria-controls="map3d-layer-options"
+            aria-expanded={compactPanel === 'layers'} onClick={() => togglePanel('layers')}>Layers <ChevronDown size={12} aria-hidden="true" /></button>
+          <div className="map3d-layer-options" id="map3d-layer-options" role="group" aria-label="Map layers">
+            {flags.map(({ label, on, set }) => (
+              <button key={label} type="button" title={`${on ? 'Hide' : 'Show'} ${label.toLowerCase()}`} aria-pressed={on} onClick={() => set(!on)}>{label}</button>
+            ))}
+          </div>
+          <button ref={filterTrigger} type="button" title="Filter by status, language or folder" aria-expanded={filterOpen} aria-controls="map3d-filter"
+            onClick={() => { setCompactPanel(undefined); setFilterOpen(!filterOpen); }}>
             <Filter size={14} aria-hidden="true" /> Filter{hiddenCount > 0 && <span className="map3d-count">{hiddenCount} hidden</span>}
           </button>
           <div className="map3d-dimension" role="group" aria-label="Map dimension">
             {(['2d', '3d'] as const).map((value) => (
-              <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
+              <button key={value} type="button" title={`View the map in ${value.toUpperCase()}`} aria-pressed={mode === value} onClick={() => setMode(value)}>
                 {value === '2d' ? '2D' : '3D'}
               </button>
             ))}
@@ -275,7 +297,7 @@ export function Map3dView({
               <fieldset>
                 <legend>Folder</legend>
                 {graph.clusters.map((cluster) => (
-                  <button key={cluster.name} type="button" aria-pressed={!hiddenFolders.has(cluster.name)} onClick={() => setHiddenFolders(flip(hiddenFolders, cluster.name))}>
+                  <button key={cluster.name} className="map3d-folder-choice" type="button" aria-pressed={!hiddenFolders.has(cluster.name)} onClick={() => setHiddenFolders(flip(hiddenFolders, cluster.name))}>
                     {cluster.label}
                   </button>
                 ))}
@@ -314,7 +336,9 @@ export function Map3dView({
                 <span className="map3d-added">+{counts.added}</span> <span className="map3d-removed">−{counts.removed}</span>
               </span>
             )}
-            <span className="map3d-muted">{merge ? `Landed ${shortHead(merge.landed)}` : `Head ${shortHead(revision)}`}</span>
+            <span className="map3d-muted" title={merge?.landed ?? revision}>
+              {merge?.basis === 'submitted-patch' ? 'Submitted head' : merge ? 'Landed revision' : 'Branch head'}
+            </span>
           </div>
           <div className="map3d-card-actions">
             {landed && (

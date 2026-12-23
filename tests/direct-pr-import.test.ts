@@ -100,3 +100,34 @@ test('a stalled target exhausts its own lease and never strands or downgrades th
   match(merge.reason ?? '', /stopped responding/);
   strictEqual(store.hasRequestedImport?.('acme', 'widgets', 91), false);
 });
+
+test('retrying the last failed listed PR reconciles coverage without clearing an unrelated import error', async (t) => {
+  const remote = createLandingRemote();
+  const root = mkdtempSync(join(tmpdir(), 'rm-listed-retry-'));
+  const store = openStore(':memory:', []);
+  t.after(() => { store.close(); remote.cleanup(); rmSync(root, { recursive: true, force: true }); });
+  const routes = remote.routes('acme', 'widgets');
+  const github = createGithubClient({ fetch: mockGithubFetch(routes).fetch });
+  const worker = createImporter({ store, github, gitRoot: root, remoteUrl: () => remote.path });
+  const repo = { owner: 'acme', name: 'widgets', defaultBranch: 'main' };
+  const listed = (number: number) => ({ number, url: `https://github.com/acme/widgets/pull/${number}`,
+    before: '', landed: '', mergedAt: '2026-02-01T00:00:00Z', status: 'failed' as const });
+  const seed = store.enqueueImport(repo, 0);
+  const seedJob = store.claimJob(0, 1000)!;
+  store.completeJob(seedJob);
+  const id = seed.repositoryId;
+  store.saveMerge(id, listed(1));
+  store.saveMerge(id, { ...listed(7), status: 'partial', basis: 'submitted-patch' });
+  store.setRepositoryStatus(id, 'partial', '1 of 2 merged PRs could not be imported.');
+  store.enqueueImport({ ...repo, target: { ...listed(1), status: 'queued' } }, Date.now());
+  ok(await worker.runOnce());
+  const updated = store.repositories()[0];
+  strictEqual(updated.merges.find(m => m.number === 1)?.status, 'ready');
+  strictEqual(updated.status, 'partial');
+  strictEqual(updated.failureReason, '1 merged PR uses the submitted patch because its landed range could not be proven.');
+  store.saveMerge(id, listed(2));
+  store.setRepositoryStatus(id, 'partial', 'The history listing stopped unexpectedly.');
+  store.enqueueImport({ ...repo, target: { ...listed(2), status: 'queued' } }, Date.now());
+  ok(await worker.runOnce());
+  strictEqual(store.repositories()[0].failureReason, 'The history listing stopped unexpectedly.');
+});

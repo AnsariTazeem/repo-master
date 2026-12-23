@@ -1,0 +1,159 @@
+/* Workspace surfaces share the entry screen's palette; the map retains its own tokens. */
+.workspace-enter {
+  --workspace-sans: 'Instrument Sans', system-ui, sans-serif;
+  --workspace-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --workspace-control-radius: 6px;
+  --workspace-control-height: 32px;
+  --workspace-touch-height: 44px;
+  --shell-paper: #faf9f7;
+  --shell-ink: #222320;
+  --shell-quiet: #615f5a;
+  --shell-rule: #d5d3ce;
+  --shell-field: #fff;
+  --shell-edge: #89877e;
+  --shell-wash: #efeeeb;
+  --shell-action: #242522;
+  --shell-action-ink: #fff;
+}
+[data-theme='dark'] .workspace-enter {
+  --shell-paper: #181917;
+  --shell-ink: #f3f2ed;
+  --shell-quiet: #b3b3a9;
+  --shell-rule: #464741;
+  --shell-field: #222320;
+  --shell-edge: #77786d;
+  --shell-wash: #2c2d29;
+  --shell-action: #efeee9;
+  --shell-action-ink: #171815;
+}
+.workspace-enter :where(.import-line, .import-failed, .left-panel, .report.dock, #right-pane, .pane-selector) {
+  --background: var(--shell-paper);
+  --foreground: var(--shell-ink);
+  --muted-foreground: var(--shell-quiet);
+  --border: var(--shell-rule);
+  --border-strong: var(--shell-edge);
+  --card: var(--shell-field);
+  --muted: var(--shell-wash);
+  --primary: var(--shell-action);
+  --primary-foreground: var(--shell-action-ink);
+  --ring: var(--shell-ink);
+  --font-sans: var(--workspace-sans);
+  --font-mono: var(--workspace-mono);
+  --type-caption: .8rem;
+  --type-label: .86667rem;
+  --type-row: .93333rem;
+  --type-body: 1rem;
+  --type-heading: 1.33333rem;
+  --type-code: .86667rem;
+  --radius: var(--workspace-control-radius);
+  font-family: var(--font-sans);
+  color: var(--foreground);
+  background-color: var(--background);
+}
+.workspace[data-left='open'] { --left-column: clamp(240px, 19vw, 288px); }
+.workspace[data-right='open'] { --right-column: clamp(300px, 22.7vw, 336px); }
+.workspace { position: relative; }
+.workspace[data-pane='all'][data-left='closed'] { --left-column: 38px; }
+.workspace[data-pane='all'][data-left='closed']::before {
+  content: ''; position: absolute; inset: 0 auto 0 0; width: 38px; pointer-events: none;
+  background: var(--shell-paper); border-inline-end: 1px solid var(--shell-rule);
+}
+.workspace > .pane-toggle-left {
+  position: absolute; inset-inline-start: calc(var(--left-column) - 36px); top: 6px; z-index: 2;
+  width: 32px; height: 32px; border: 1px solid transparent; border-radius: 6px;
+  background: var(--shell-paper); color: var(--shell-quiet);
+}
+.workspace > .pane-toggle-left:is(:hover, :focus-visible) { border-color: var(--shell-rule); color: var(--shell-ink); background: var(--shell-wash); }
+.workspace > .pane-toggle-left:focus-visible, .workspace-enter > .pane-selector :focus-visible {
+  outline: 2px solid var(--shell-ink); outline-offset: 1px;
+}
+.workspace[data-pane='all'][data-left='open'] > #left-pane,
+.workspace[data-pane='explorer'] > #left-pane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.workspace[data-pane='all'] #left-pane > [role='tablist'] { padding-inline-end: 40px; }
+.workspace #left-pane > .tab-panel { min-height: 0; height: auto; }
+.repository-context-footer {
+  min-width: 0; padding: 5px 12px 6px; border-top: 1px solid var(--border);
+  color: var(--muted-foreground); background: var(--background);
+  font: 500 var(--type-caption)/1.4 var(--font-sans);
+}
+.repository-context-line, .repository-context-footer .workspace-branch, .repository-context-footer .api-status {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.repository-context-line { justify-content: space-between; min-height: 24px; }
+.repository-context-footer .workspace-branch { font-family: var(--font-mono); }
+.repository-context-footer .workspace-branch svg { flex: none; }
+.repository-context-footer .workspace-branch > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-context-footer .api-status { flex: none; padding: 0; }
+.repository-context-footer .api-dot { width: 6px; height: 6px; }
+.repository-context-footer .history-coverage {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 3px;
+  border: 0; border-radius: var(--radius); background: transparent; color: var(--foreground); font: inherit;
+}
+.repository-context-footer .history-coverage:is(:hover, :focus-visible) { background: var(--muted); }
+.history-coverage-note {
+  position: fixed; inset: auto auto 72px 8px; margin: 0; width: min(30rem, calc(100vw - 16px)); padding: 16px;
+  border: 1px solid var(--border); border-radius: var(--radius); color: var(--foreground); background: var(--card);
+  font: 400 var(--type-row)/1.5 var(--font-sans);
+}
+@supports (bottom: anchor(top)) {
+  .repository-context-footer .history-coverage { anchor-name: --coverage-trigger; }
+  .history-coverage-note { position-anchor: --coverage-trigger; bottom: calc(anchor(top) + 6px); }
+}
+.history-coverage-note p { margin: 4px 0 8px; }
+.history-coverage-note button { border: 0; padding: 4px 0; color: var(--foreground); background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+@media (pointer: coarse) { .repository-context-footer .history-coverage { min-height: 44px; } }
+.workspace-enter > .import-failed { align-items: baseline; gap: 4px 12px; font: 400 var(--type-label)/1.45 var(--font-sans); }
+.workspace-enter > .import-failed button { padding: 4px 0; border: 0; background: transparent; color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+.workspace-enter > .import-line { font: 400 var(--type-caption)/1.5 var(--font-sans); }
+
+@media (max-width: 1099px) {
+  /* Give the compact report its real place in the column. Reserving its
+     height with percentage padding resolves against width on a narrow phone. */
+  .workspace[data-pane='map'] .center > .report.dock {
+    position: relative;
+    inset: auto;
+    flex: none;
+  }
+  /* Keep the graph usable on short screens until the reader sizes the split. */
+  .workspace[data-pane='map'] .center:not([data-dock-sized]) > .report.dock.is-open {
+    height: clamp(120px, 45%, var(--dock-height));
+  }
+  .workspace[data-pane='map'] .center > .map-area {
+    padding-bottom: .75rem;
+  }
+  .workspace[data-pane='map'] .center.dock-open .map3d {
+    min-height: 0;
+  }
+  .workspace > .pane-toggle-left { display: none; }
+  .workspace-enter > .pane-selector {
+    gap: 4px;
+    padding: 4px 8px max(4px, env(safe-area-inset-bottom));
+  }
+  .workspace-enter > .pane-selector button {
+    font: 500 var(--type-label)/1.25 var(--font-sans);
+    min-height: 44px;
+    border-radius: var(--workspace-control-radius);
+    background: transparent;
+  }
+  .workspace-enter > .pane-selector button[aria-pressed='true'] {
+    background: var(--muted);
+    border-color: var(--border);
+    color: var(--foreground);
+    font-weight: 650;
+  }
+}
+@media (max-width: 1099px) and (max-height: 600px) {
+  .workspace[data-pane='map'] .center:not([data-dock-sized]) > .report.dock.is-open {
+    height: clamp(120px, 39%, var(--dock-height));
+  }
+}
+
+.workspace > .pane-toggle-left svg, .repository-context-footer .lucide {
+  stroke-width: var(--ui-icon-stroke);
+}
+.workspace > .pane-toggle-left, .repository-context-footer .history-coverage {
+  transition: color var(--ui-motion) var(--ui-ease), background-color var(--ui-motion) var(--ui-ease), border-color var(--ui-motion) var(--ui-ease);
+}

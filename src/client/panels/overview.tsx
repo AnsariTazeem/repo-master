@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import {
   type IndexingState,
   type RepositorySummary,
   type OverviewReport,
+  type MergeRecord,
   type OverviewResult,
 } from '../api.ts';
 import { IndexingNotice } from './indexing.tsx';
@@ -10,6 +12,7 @@ import { initiallyOpenGroups, overviewBudget, overviewStats, overviewSummary, vi
 import { type Loadable } from '../hooks.ts';
 import { statusLabels, plural } from '../format.ts';
 import { Skeleton } from './states.tsx';
+import { RevisionComparison } from './revision-comparison.tsx';
 import { OverviewSummary } from './overview-summary.tsx';
 import type { MergeView } from '../merge-views.ts';
 
@@ -19,6 +22,7 @@ function OverviewGroups({
   summary,
   summaryPaused,
   fallbackTitle,
+  basis,
   onOpenDiff,
   onSelectPath,
 }: {
@@ -27,9 +31,11 @@ function OverviewGroups({
   summaryPaused?: boolean;
   repository?: RepositorySummary;
   fallbackTitle?: string;
+  basis?: MergeRecord['basis'];
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
+  const submitted = basis === 'submitted-patch';
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const initiallyOpen = initiallyOpenGroups(report.groups);
@@ -37,16 +43,18 @@ function OverviewGroups({
 
   return (
     <div className="overview">
-      <header className="overview-head">
+      <div className="overview-head">
         <h3 className="overview-title">
           <span className="overview-number">#{report.merge}</span> {report.title ?? fallbackTitle ?? 'Pull request'}
         </h3>
-        <p className="overview-labels">
-          <code>{report.baseLabel}</code> → <code>{report.mergeLabel}</code>
-        </p>
-      </header>
-      {repository && !(summaryPaused && summary?.state === 'pending') && <OverviewSummary repository={repository} merge={report.merge} summary={summary} onSelectPath={onSelectPath} />}
-      <p className="overview-summary">{overviewSummary(report)}</p>
+        <details className="diff-revisions overview-revisions">
+          <summary>Compared revisions</summary>
+          <RevisionComparison before={report.comparison.before} after={report.comparison.landed} basis={basis} />
+        </details>
+      </div>
+      {submitted && <p className="merge-label">Submitted patch only. The exact landed changes could not be established.</p>}
+      {repository && !(summaryPaused && summary?.state === 'pending') && <OverviewSummary submitted={submitted} repository={repository} merge={report.merge} summary={summary} onSelectPath={onSelectPath} />}
+      <p className="overview-summary">{overviewSummary(report, submitted)}</p>
       <dl className="overview-stats" aria-label="Pull request statistics">
         {overviewStats(report).map((stat) => (
           <div key={stat.label} className="overview-stat">
@@ -76,7 +84,7 @@ function OverviewGroups({
                 aria-expanded={open}
                 onClick={() => setToggled({ ...toggled, [group.id]: !open })}
               >
-                {group.label}
+                <ChevronRight aria-hidden="true" size={14} /> {group.label}
               </button>{' '}
               <button type="button" className="count-link" data-count={group.id} onClick={onOpenDiff} title="Open the full inventory in Diff">
                 {plural(group.count, 'file')}
@@ -127,6 +135,7 @@ function OverviewGroups({
 export function OverviewPanel({
   overview,
   title,
+  basis,
   repository,
   summary,
   summaryPaused,
@@ -138,6 +147,7 @@ export function OverviewPanel({
   summaryPaused?: boolean;
   /** Title the merge list already shows, used until the report carries one. */
   title?: string;
+  basis?: MergeRecord['basis'];
   overview?: Loadable<OverviewResult | IndexingState>;
   repository?: RepositorySummary;
   onOpenDiff: () => void;
@@ -163,5 +173,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} repository={repository} summary={summary} summaryPaused={summaryPaused} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} basis={basis} repository={repository} summary={summary} summaryPaused={summaryPaused} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }

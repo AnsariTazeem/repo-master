@@ -1,0 +1,259 @@
+/* The report is a reading surface below the map. Keep its theme and typography
+   local: the repository map has independent controls and semantic colors. */
+.report.dock {
+  container: report-dock / inline-size;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+  border-radius: 0;
+  color: var(--foreground);
+  background: var(--background);
+  font-family: var(--font-sans);
+  font-size: var(--type-body);
+  line-height: 1.5;
+}
+.report.dock .dock-handle {
+  height: 12px;
+  margin-inline: 64px;
+}
+.report.dock .dock-handle::after {
+  top: 4px; width: 42px; height: 3px;
+  background-color: var(--border-strong);
+  transition: background-color var(--ui-motion, 120ms) var(--ui-ease, ease-out);
+}
+.report.dock .dock-handle:is(:hover,:focus-visible,:active)::after {
+  background-color: var(--ui-accent, var(--foreground));
+}
+.report.dock .dock-handle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  border-radius: var(--workspace-control-radius, 6px);
+}
+.report.dock [role='tablist'] {
+  align-items: stretch;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 8px;
+  margin: 0;
+  padding: 0 86px 0 16px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.report.dock [role='tab'] {
+  flex: none;
+  position: relative;
+  min-width: 0;
+  min-height: 34px;
+  padding: 2px 4px 5px;
+  font-size: var(--type-label);
+  font-weight: 550;
+  color: var(--muted-foreground);
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.report.dock [role='tab']:hover { color: var(--foreground); }
+.report.dock [role='tab'][aria-selected='true'] { color: var(--foreground); font-weight: 650; }
+.report.dock [role='tab'][aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 4px;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ui-accent, var(--foreground));
+}
+.report.dock :is(.dock-toggle,.dock-close) {
+  top: 10px;
+  width: var(--workspace-control-height, 32px);
+  height: var(--workspace-control-height, 32px);
+  color: var(--muted-foreground);
+  border: 0;
+  border-radius: var(--workspace-control-radius, 6px);
+}
+.report.dock .dock-toggle { right: 8px; }
+.report.dock .dock-close { right: 40px; }
+.report.dock:not(.is-open) :is(.dock-toggle,.dock-close) { top: 2px; }
+.report.dock .tab-panel { min-width: 0; padding: 14px 20px 20px; scrollbar-gutter: stable; }
+.report.dock .merge-notice { padding: 6px 16px; }
+.report.dock :is(.overview,.impact,.hunks,.diff-inventory) { min-width: 0; overflow-wrap: anywhere; }
+.report.dock :is(a,.path-button,.count-link,.impact-report-link,.summary-regenerate) { text-underline-offset: .18em; }
+.report.dock .overview-head { display: grid; justify-content: start; gap: 2px; margin: 0 0 12px; }
+.report.dock .overview-title { color: var(--foreground); font-size: var(--type-heading); font-weight: 650; line-height: 1.25; letter-spacing: -.028em; text-wrap: pretty; }
+.report.dock .overview-number { margin-right: .16em; font-size: var(--type-label); font-weight: 500; letter-spacing: 0; }
+.report.dock .overview-revisions { justify-self: start; }
+.report.dock .overview-revisions .comparison { grid-template-columns: auto 1fr; }
+.report.dock .summary { padding: 0 0 12px; margin: 0 0 12px; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.report.dock .report-section-label { margin: 0 0 4px; color: var(--muted-foreground); font-size: var(--type-label); font-weight: 600; }
+.report.dock .summary-text { color: var(--foreground); max-width: 68ch; margin-bottom: 12px; font-size: var(--type-body); line-height: 1.55; }
+.report.dock .summary-facts { gap: 0; margin: 0 0 12px; }
+.report.dock .summary-fact { padding: 8px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.report.dock .summary-fact > span:not(.summary-paths) { max-width: 68ch; color: var(--muted-foreground); }
+.report.dock .summary-paths { gap: 4px 10px; }
+.report.dock .summary-paths button { text-decoration: underline; text-decoration-color: var(--border-strong); }
+.report.dock .summary-risk, .report.dock .summary-downstream { max-width: 68ch; }
+.report.dock .overview-stats { gap: 8px 20px; margin: 10px 0 14px; padding: 10px 0; border-block: 1px solid var(--border); }
+.report.dock .overview-stat { min-width: 0; padding: 0; border: 0; background: none; }
+.report.dock .overview-stat dt { font-size: var(--type-caption); }
+.report.dock .overview-stat dd { font-size: var(--type-row); font-variant-numeric: tabular-nums; }
+.report.dock .count-link { font-size: inherit; min-height: 24px; padding: 0 2px; border: 0; border-radius: 0; text-decoration: underline; text-underline-offset: .18em; }
+.report.dock .overview-group { margin: 0; padding: 6px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; }
+.report.dock .overview-group h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.report.dock .overview-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; color: var(--foreground); border: 0; font-size: var(--type-row); font-weight: 600; }
+.report.dock .overview-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.report.dock .overview-group h3 > .count-link { font-size: var(--type-label); color: var(--muted-foreground); }
+.report.dock .overview-files { margin: 4px 0; padding: 0 0 0 18px; list-style: none; }
+.report.dock .overview-symbols { padding-left: 18px; color: var(--muted-foreground); }
+.report.dock .overview-coverage { margin-top: 12px; }
+.report.dock .status { padding: 0; border: 0; border-radius: 0; font-size: var(--type-caption); font-weight: 550; line-height: 1.35; white-space: nowrap; }
+.report.dock .status::before { content: ''; display: inline-block; width: .38em; height: .38em; margin-inline-end: .4em; vertical-align: .14em; border-radius: 50%; background: currentColor; }
+.report.dock .impact-report-summary { border-top: 0; }
+.report.dock .impact-report-row { padding-block: 9px; }
+.report.dock .impact-report-row:first-child { padding-top: 0; }
+.report.dock .impact-report-row h3 { font-size: var(--type-row); font-weight: 650; line-height: 1.35; }
+.report.dock .impact-report-value { font-size: var(--type-row); }
+.report.dock .impact-counts { display: grid; gap: 2px; max-width: 35ch; }
+.report.dock .impact-counts > div { justify-content: space-between; gap: 12px; }
+.report.dock .impact-counts dd { color: var(--foreground); }
+.report.dock .impact-report-link { padding-inline: 0; color: var(--foreground); }
+.report.dock .impact-runtime-note { font-size: var(--type-label); }
+.report.dock .paths-heading { margin: 14px 0 8px; font-size: var(--type-body); line-height: 1.35; font-weight: 620; }
+.report.dock .impact-group { margin: 0 0 12px; }
+.report.dock .impact-group .impact-note { padding-left: 3px; font-variant-numeric: tabular-nums; }
+.report.dock .impact-item { gap: 0 6px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.report.dock .impact-item > :is(.impact-endpoint,.impact-dependent-button) {
+  flex: 1 1 14rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px;
+  margin: 0; padding: 5px 4px; background: transparent; border: 0; border-radius: var(--workspace-control-radius, 6px); text-align: start;
+}
+.report.dock .impact-item > button:hover, .report.dock .impact-item > button[aria-expanded='true'] { background: var(--muted); }
+.report.dock .impact-disclosure { margin-inline-start: auto; color: var(--muted-foreground); }
+
+.report.dock .impact-evidence-detail { margin: 6px 0; padding: 10px 12px; border-inline-start: 2px solid var(--border-strong); background: var(--card); }
+.report.dock .impact-evidence-detail h4 { font-size: var(--type-row); }
+.report.dock .impact-evidence-detail :is(.impact-path,.impact-source-actions) { margin-block: 6px; }
+.report.dock .impact-evidence-detail .impact-path button { padding: 6px 8px; color: var(--foreground); background: transparent; border: 0; border-inline-start: 2px solid var(--border); border-radius: 0; }
+.report.dock .impact-evidence-detail .impact-path button:hover { background: var(--muted); }
+.report.dock .impact-evidence-detail .impact-path button[aria-pressed='true'] { border-inline-start-color: var(--foreground); background: var(--muted); }
+.report.dock .diff-context { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.report.dock .diff-pr-link { display: inline-flex; gap: 3px; align-items: center; font-size: var(--type-row); font-weight: 600; color: var(--foreground); }
+.report.dock .diff-revisions { color: var(--muted-foreground); font-size: var(--type-label); }
+.report.dock .diff-revisions summary { min-height: 24px; cursor: pointer; }
+.report.dock .comparison { display: grid; gap: 2px 8px; margin: 2px 0 6px; padding: 0; background: none; border: 0; }
+.report.dock .diff-paths { margin-top: 8px; min-width: 0; }
+.report.dock .inventory caption { color: var(--foreground); font-size: var(--type-body); font-weight: 650; }
+.report.dock .inventory th { color: var(--muted-foreground); font-size: var(--type-caption); font-weight: 600; }
+.report.dock .inventory { table-layout: auto; }
+.report.dock .inventory :is(th, td):is(:first-child,:last-child) { width: 1%; white-space: nowrap; }
+.report.dock .inventory td:nth-child(2) { min-width: 8ch; }
+.report.dock .inventory .line-counts { white-space: nowrap; font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+.report.dock .inventory tr.is-selected td:first-child { box-shadow: inset 2px 0 var(--ui-accent, var(--foreground)); }
+.report.dock .inventory :is(th,td):first-child { padding-inline-start: 6px; }
+.report.dock .inventory .path-button { max-width: 100%; }
+.report.dock .hunks { margin: 16px 0 0; }
+.report.dock .hunks h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 7px; margin: 0 0 8px; font-size: var(--type-body); font-weight: 650; }
+.report.dock .hunks h2 .status { font-weight: 500; }
+.report.dock .hunk-steps { gap: 6px 8px; font-variant-numeric: tabular-nums; }
+.report.dock .hunk-steps button { display: inline-flex; align-items: center; gap: 4px; min-height: var(--workspace-control-height, 32px); padding: 2px 6px; color: var(--foreground); font-weight: 550; border: 0; border-radius: var(--workspace-control-radius, 6px); background: transparent; }
+.report.dock .hunk-steps button:disabled { opacity: 1; color: var(--muted-foreground); }
+.report.dock .hunk-steps button:disabled svg { opacity: .45; }
+.report.dock .hunk-steps button:not(:disabled):hover { background: var(--muted); }
+.report.dock .patch-lines { max-width: 100%; overflow-x: auto; }
+.report.dock .patch-lines .hunk { width: max-content; min-width: 100%; }
+.report.dock .patch-lines .hunk caption { padding: 3px 6px; text-align: left; background: var(--muted); }
+.report.dock .patch-lines .line-text { white-space: pre; overflow-wrap: normal; tab-size: 4; }
+.report.dock .line-number { min-width: 2.5em; width: 2.5em; padding-inline: 5px; }
+
+/* File links, disclosures and step navigation have distinct affordances, not
+   competing outlines on every row. Keep keyboard focus and coarse hit areas. */
+.report.dock :is(.impact-focus,.impact-expand,.overview-expand,.impact-report-link,.summary-regenerate) {
+  color: var(--foreground);
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font-size: var(--type-label);
+  font-weight: 550;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: .18em;
+}
+.report.dock :is(.impact-focus,.impact-expand,.overview-expand,.impact-report-link,.summary-regenerate):hover {
+  text-decoration-color: currentColor;
+}
+.report.dock :is(.diff-revisions,.impact-report-limits,.impact-report-context) > summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  color: var(--muted-foreground);
+  font-size: var(--type-label);
+  font-weight: 550;
+}
+.report.dock :is(.diff-revisions,.impact-report-limits,.impact-report-context) > summary:hover,
+.report.dock :is(.diff-revisions,.impact-report-limits,.impact-report-context)[open] > summary {
+  color: var(--foreground);
+}
+.report.dock :is(.dock-close,.dock-toggle):hover { background: var(--muted); color: var(--foreground); }
+.report.dock .overview-toggle:hover { background: transparent; text-decoration: underline; text-underline-offset: .18em; }
+
+/* Keep report affordances consistent without framing every source link. */
+.report.dock :is(button,a,summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.report.dock [role='tab']:focus-visible { outline-offset: -2px; }
+.report.dock :is(.impact-report-link,.summary-regenerate,.overview-expand,.impact-focus,.impact-expand):disabled {
+  color: var(--muted-foreground); text-decoration: none; cursor: default;
+}
+.report.dock .impact-scope-note, .report.dock .summary-risk, .report.dock .summary-downstream { line-height: 1.5; }
+.report.dock :is(.summary-fact,.summary-risk,.summary-downstream) > strong { font-weight: 620; }
+.report.dock .impact-risk { padding: 8px 0 8px 12px; border: 0; border-inline-start: 2px solid var(--border-strong); border-radius: 0; background: transparent; }
+.report.dock .impact-source-link { white-space: normal; }
+.report.dock .diff-pr-link > svg { flex: none; }
+.report.dock :is(.dock-toggle,.dock-close,.hunk-steps button,.overview-toggle,.diff-pr-link) > svg {
+  stroke-width: var(--ui-icon-stroke, 1.75);
+}
+@media (prefers-reduced-motion: reduce) {
+  .report.dock .dock-handle::after { transition: none; }
+}
+
+/* Keep the same reading rhythm in all three views, including the fallback
+   Overview shown when no written summary is available. */
+.report.dock :is(.overview-summary,.summary,.impact-evidence-detail,.impact-report-limits) {
+  font-size: var(--type-row);
+  line-height: 1.5;
+}
+.report.dock .overview-summary { max-width: 68ch; }
+.report.dock :is(.summary-caption,.impact-note,.impact-tag,.finding-scope,.impact-disclosure) { font-size: var(--type-caption); }
+.report.dock :is(.overview-coverage,.hunk-steps,.impact-source-link) { font-size: var(--type-label); }
+.report.dock :is(code,.path-button,.finding-name,.hunk) { font-size: var(--type-code); }
+.report.dock .hunk { line-height: 1.55; }
+
+/* A wide dock keeps the selected patch in sight as you change files; a narrow
+   dock stacks the same controls. This follows the dock, not the window width. */
+@container report-dock (min-width: 48rem) {
+  .report.dock.is-open #report-diff-panel:has(> .diff-inventory):has(> .hunks) {
+    display: grid; grid-template-columns: minmax(17rem, 37%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    gap: 14px; overflow: hidden;
+  }
+  .report.dock #report-diff-panel:has(> .hunks) > :is(.diff-inventory,.hunks) { overflow: auto; }
+  .report.dock #report-diff-panel > .hunks { margin: 0; padding-inline-start: 12px; border-inline-start: 1px solid var(--border); }
+}
+@container report-dock (max-width: 47.99rem) {
+  .report.dock #report-diff-panel:has(> .hunks) .diff-paths { max-height: 8rem; overflow: auto; }
+}
+@container report-dock (max-width: 26rem) {
+  .report.dock .tab-panel { padding: 10px 12px 16px; }
+  .report.dock [role='tablist'] { gap: 1px; padding-inline-start: 8px; }
+  .report.dock [role='tab'] { padding-inline: 5px; }
+  .report.dock .impact-report-row { grid-template-columns: minmax(0,1fr); gap: 2px; }
+  .report.dock .inventory :is(th,td) { padding-inline: 3px; }
+}
+@media (pointer: coarse) {
+  .report.dock :is(button,summary), .report.dock [role='tab'] { min-height: var(--workspace-touch-height, 44px); }
+  .report.dock .dock-close, .report.dock .dock-toggle { top: 10px; width: var(--workspace-touch-height,44px); }
+  .report.dock .dock-close { right: 48px; }
+  .report.dock .dock-toggle { right: 4px; }
+  .report.dock [role='tablist'] { padding-inline-end: 96px; }
+  .report.dock .dock-handle { height: 16px; }
+  .report.dock .dock-handle::after { top: 6px; }
+  .report.dock:not(.is-open) :is(.dock-close,.dock-toggle) { top: 0; }
+}

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
 import { horizontalScroll, lowContrastText, overlappingControls } from './support/page-checks.ts';
+import { waitForReportHeight } from './support/report-dock.ts';
 import { buildClient, startWorkflowApp, type WorkflowApp } from './support/workflow-app.ts';
 
 const gitRoot = fixtureGitRoot;
@@ -338,10 +339,10 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await page.locator('.hunks .line').first().waitFor();
 
     const separator = page.getByRole('separator', { name: 'Resize report' });
-    const before = Number(await separator.getAttribute('aria-valuenow'));
-    await separator.focus();
-    await page.keyboard.press('ArrowUp');
-    ok(Number(await separator.getAttribute('aria-valuenow')) > before, 'the dock grows');
+    const before = Math.round((await dock.boundingBox())!.height);
+    await waitForReportHeight(page, before);
+    await separator.press('ArrowUp');
+    await waitForReportHeight(page, before + 24);
     await check('dock resized');
     await page.getByRole('button', { name: 'Collapse report' }).click();
     await page.getByRole('button', { name: 'Expand report' }).waitFor();

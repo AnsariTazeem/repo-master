@@ -127,7 +127,7 @@ export function LandedMap({
       </h1>
       {merge && <MergeBanner merge={merge} />}
       {merge && (inventory?.state === 'error' || (inventory?.state === 'ready' && inventory.value.state === 'unavailable')) && (
-        <Notice title="Landed files unavailable">The comparison for this merge is unavailable, so no files are highlighted. Pick another merge or try again later.</Notice>
+        <Notice title={merge.basis === 'submitted-patch' ? 'Submitted files unavailable' : 'Landed files unavailable'}>The comparison for this merge is unavailable, so no files are highlighted. Pick another merge or try again later.</Notice>
       )}
       {merge && inventory?.state === 'ready' && inventory.value.state === 'available' && !files.length && (
         <Notice title="No files changed" tone="info">The pinned revisions have identical trees, so no files are highlighted.</Notice>

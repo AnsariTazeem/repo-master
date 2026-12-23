@@ -70,10 +70,11 @@ export function overviewSummary(report: {
   languages: readonly string[];
   groups: readonly { label: string; count: number }[];
   symbols: readonly { symbols: readonly unknown[] }[];
-}): string {
-  if (report.changedFiles === 0) return 'This merge changed no files.';
+}, submitted = false): string {
+  const subject = submitted ? 'The submitted patch' : 'This merge';
+  if (report.changedFiles === 0) return `${subject} changed no files.`;
   const kinds = report.groups.filter((group) => group.count > 0).map((group) => `${group.count} ${group.label.toLowerCase()}`);
-  const first = `This merge changed ${plain(report.changedFiles, 'file')}${kinds.length > 1 ? `: ${list(kinds)}` : ''}.`;
+  const first = `${subject} changed ${plain(report.changedFiles, 'file')}${kinds.length > 1 ? `: ${list(kinds)}` : ''}.`;
   const sentences = [first];
   if (report.additions !== undefined && report.deletions !== undefined) {
     sentences.push(`It adds ${plain(report.additions, 'line')} and removes ${plain(report.deletions, 'line')}.`);

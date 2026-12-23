@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref, type RefObject } from 'react';
-import { FileCode, Plus, SendHorizontal, Sparkles, Square, Wrench } from 'lucide-react';
+import { ArrowRight, ArrowUp, ChevronDown, Plus, Square, Wrench } from 'lucide-react';
 import { streamChat, type Citation, type IndexingState, type RepositorySummary } from '../api.ts';
 import { citationLabel, citationSourceUrl, errorMessage, submitsOnKey } from '../chat-view.ts';
 import { applyEvent, historyFor, loadThread, saveThread, threadKey, type ThreadMessage } from '../chat-thread.ts';
@@ -8,6 +8,7 @@ import { IndexingNotice } from './indexing.tsx';
 import { Markdown } from './markdown.tsx';
 import { workspaceStore } from '../store.ts';
 import { canSend } from '../state-view.ts';
+import './chat-notebook.css';
 
 const storage = (): Storage | undefined => {
   try {
@@ -35,26 +36,35 @@ const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 function CitationChips({ citations, onOpenDiff, onSource, hasDiff }: { citations: Citation[]; onOpenDiff?: (citation: Citation) => void; onSource: (citation: Citation) => void; hasDiff: (path: string) => boolean }) {
   if (!citations.length) return null;
   return (
-    <ul className="citation-chips" aria-label="Sources">
-      {citations.map((citation) => (
-        <li key={citation.id}>
-          <button
-            type="button"
-            className="citation"
-            title={`${citationLabel(citation)}: ${onOpenDiff && hasDiff(citation.path) ? 'open in Diff' : 'open source'}`}
-            onClick={() => (onOpenDiff && hasDiff(citation.path) ? onOpenDiff : onSource)(citation)}
-            onPointerEnter={() => highlightPath(citation.path)}
-            onPointerLeave={() => highlightPath(undefined)}
-            onFocus={() => highlightPath(citation.path)}
-            onBlur={() => highlightPath(undefined)}
-          >
-            <FileCode size={12} aria-hidden="true" />
-            <span className="citation-id">{citation.id}</span>
-            <span className="citation-name">{baseName(citation.path)}:{citation.startLine}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div className="chat-sources">
+      <span className="chat-source-label" aria-hidden="true">Sources</span>
+      <ul className="citation-chips" aria-label="Sources">
+        {citations.map((citation) => {
+          const openDiff = onOpenDiff && hasDiff(citation.path) ? onOpenDiff : undefined;
+          const label = citationLabel(citation);
+          const destination = openDiff ? 'Diff' : 'GitHub';
+          return (
+            <li key={citation.id}>
+              <button
+                type="button"
+                className="citation"
+                title={`${label}: ${openDiff ? 'open in Diff' : 'open source'}`}
+                aria-label={`${label}: open in ${destination}`}
+                onClick={() => (openDiff ?? onSource)(citation)}
+                onPointerEnter={() => highlightPath(citation.path)}
+                onPointerLeave={() => highlightPath(undefined)}
+                onFocus={() => highlightPath(citation.path)}
+                onBlur={() => highlightPath(undefined)}
+              >
+                <span className="citation-id">[{citation.id}]</span>
+                <span className="citation-name">{baseName(citation.path)}:{citation.startLine}</span>
+                <span className="citation-target">{destination}{!openDiff && ' ↗'}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -275,22 +285,24 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
   };
 
   return (
-    <div className="chat-panel">
+    <div className="chat-panel notebook-chat">
       <div className="chat-scope">
-        <p>
-          {repository ? repository.id : 'No repository'}
-          {path ? ` · Focus: ${path}` : ''}
-        </p>
-        {openMerge && (
-          <select className="chat-scope-select" aria-label="Chat scope" value={merge ? 'merge' : 'repository'} onChange={(event) => onScopeChange(event.target.value === 'repository')}>
-            <option value="merge">PR #{openMerge}</option>
-            <option value="repository">Repository</option>
-          </select>
-        )}
-        <button type="button" className="chat-new" onClick={clear} disabled={!messages.length}>
-          <Plus size={14} aria-hidden="true" />
-          New chat
-        </button>
+        <div className="chat-scope-tools">
+          {openMerge ? (
+            <label className="chat-scope-picker">
+              <select className="chat-scope-select" aria-label="Chat scope" value={merge ? 'merge' : 'repository'} onChange={(event) => onScopeChange(event.target.value === 'repository')}>
+                <option value="merge">PR #{openMerge}</option>
+                <option value="repository">Repository</option>
+              </select>
+              <ChevronDown size={12} aria-hidden="true" />
+            </label>
+          ) : <span className="chat-scope-name">Repository</span>}
+          <button type="button" className="chat-new" onClick={clear} disabled={!messages.length} title="Start a new conversation in this scope">
+            <Plus size={13} aria-hidden="true" />New chat
+          </button>
+        </div>
+        <p className="chat-repo-context" title={repository?.id}>{repository ? repository.id : 'No repository'}</p>
+        {path && <p className="chat-file-context" title={path}>Focus: {path}</p>}
       </div>
       <div
         className="chat-scroll"
@@ -302,14 +314,13 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
       >
         {!messages.length && (
           <div className="chat-welcome">
-            <Sparkles size={20} aria-hidden="true" />
             <h3>{merge ? 'Ask about this change' : 'Ask about this repository'}</h3>
             <p>{merge ? `Questions use PR #${merge} as their context. Follow the citations to check the code.` : 'Ask how the repository works and follow the citations to source.'}</p>
             <ul className="chat-starters">
               {starters.map((text) => (
                 <li key={text}>
                   <button type="button" disabled={!repository || !!mergeNotice || sending} onClick={() => ask(text)}>
-                    {text}
+                    <span>{text}</span><ArrowRight size={14} aria-hidden="true" />
                   </button>
                 </li>
               ))}
@@ -352,12 +363,12 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
             }}
           />
           {sending ? (
-            <button type="button" className="send-button stop-button" aria-label="Stop" onClick={stop}>
+            <button type="button" className="send-button stop-button" aria-label="Stop" title="Stop answer" onClick={stop}>
               <Square size={14} aria-hidden="true" />
             </button>
           ) : (
-            <button type="submit" className="send-button" aria-label="Ask" disabled={!readyToSend}>
-              <SendHorizontal size={16} aria-hidden="true" />
+            <button type="submit" className="send-button" aria-label="Ask" title="Send question (Enter)" disabled={!readyToSend}>
+              <ArrowUp size={17} aria-hidden="true" />
             </button>
           )}
         </div>

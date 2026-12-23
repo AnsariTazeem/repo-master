@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
-import { ArrowLeft, File, Folder } from 'lucide-react';
+import { ArrowLeft, File, Folder, GitBranch, GitPullRequest, Search } from 'lucide-react';
+import '../sidebar.css';
 import { type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { scrollRowIntoView } from '../file-graph.ts';
 import { buildExplorerRows, filterExplorerRows } from '../workspace-panels.ts';
@@ -75,9 +76,9 @@ export function Explorer({
     const heading = explorerHeading({ branch: repository.defaultBranch, head: head.value });
     return (
       <div className="explorer">
-        <h3 className="explorer-heading">{heading}</h3>
+        <h3 className="explorer-heading" aria-label={heading} title={heading}><GitBranch size={14} aria-hidden="true" /><span className="branch-name">{repository.defaultBranch}</span></h3>
         <FullTree key={head.value} repository={repository} revision={head.value} label={`Files at ${heading}`} files={[]} onSelectPath={onSelectPath} />
-        <p className="explorer-hint">Select a merged PR in the Merged PRs tab to see the files it landed.</p>
+        <p className="explorer-hint">Open a merged PR to see its changed files.</p>
       </div>
     );
   }
@@ -86,11 +87,11 @@ export function Explorer({
   if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
 
   const rows = filterExplorerRows(buildExplorerRows(repository.name, files), query);
-  const heading = explorerHeading({ merge: merge.number, branch: repository.defaultBranch, landed: merge.landed });
+  const heading = explorerHeading({ merge: merge.number, branch: repository.defaultBranch, landed: merge.landed, submitted: merge.basis === 'submitted-patch' });
   const modes = (
     <>
     <div className="explorer-head">
-      <h3 className="explorer-heading">{heading}</h3>
+      <h3 className="explorer-heading" aria-label={heading} title={heading}><GitPullRequest size={14} aria-hidden="true" />PR #{merge.number}</h3>
       <BackToRepository />
     </div>
     <div className="explorer-mode" role="group" aria-label="Files shown">
@@ -110,26 +111,27 @@ export function Explorer({
   return (
     <div className="explorer">
       {modes}
-      <label className="filter" htmlFor={filterId}>
+      <label className="sr-only" htmlFor={filterId}>
         Search files
       </label>
+      <div className="sidebar-search"><Search size={14} aria-hidden="true" />
       <input
         id={filterId}
         type="search"
         value={query}
         placeholder="Folder or file name"
         onChange={(event) => setQuery(event.target.value)}
-      />
+      /></div>
       {!rows.length ? (
-        <p role="status">No landed files match this search.</p>
+        <p role="status">No changed files match this search.</p>
       ) : (
-        <ul className="explorer-tree" ref={list} aria-label={`Landed files in PR #${merge.number}`}>
+        <ul className="explorer-tree" ref={list} aria-label={`${merge.basis === 'submitted-patch' ? 'Submitted' : 'Landed'} files in PR #${merge.number}`}>
           {rows.map((row) => (
-            <li key={row.id} style={{ paddingLeft: `${row.depth * 0.875}rem` }}>
+            <li key={row.id} style={{ paddingLeft: `min(${row.depth * 0.875}rem, 30%)` }}>
               {row.kind === 'directory' ? (
-                <span className="explorer-folder" data-path={row.path}>
+                <span className="explorer-folder" data-path={row.path} title={row.path}>
                   <Folder size={14} aria-hidden="true" />
-                  {row.label}
+                  <span className="explorer-name">{row.label}</span>
                 </span>
               ) : (
                 <button

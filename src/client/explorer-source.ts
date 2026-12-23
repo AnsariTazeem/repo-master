@@ -1,8 +1,11 @@
 export const shortHead = (revision: string) => revision.slice(0, 7);
 
 /** What the Explorer lists: the default branch head, or the landed files of the selected PR. */
-export function explorerHeading(source: { merge?: number; branch: string; head?: string; landed?: string }): string {
-  if (source.merge) return source.landed ? `PR #${source.merge} landed revision @ ${shortHead(source.landed)}` : `PR #${source.merge} landed revision`;
+export function explorerHeading(source: { merge?: number; branch: string; head?: string; landed?: string; submitted?: boolean }): string {
+  if (source.merge) {
+    const label = source.submitted ? 'submitted head' : 'landed revision';
+    return `PR #${source.merge} ${label}${source.landed ? ` @ ${shortHead(source.landed)}` : ''}`;
+  }
   return source.head ? `${source.branch} @ ${shortHead(source.head)}` : source.branch;
 }
 

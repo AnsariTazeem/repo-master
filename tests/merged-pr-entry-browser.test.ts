@@ -9,6 +9,7 @@ import { createGithubClient } from '../src/server/repositories/github.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { createMergeRepo } from './support/merge-repo.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
+import { waitForReportHeight } from './support/report-dock.ts';
 import { buildClient } from './support/workflow-app.ts';
 
 const ownerUrl = 'https://github.com/acme/app';
@@ -43,6 +44,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
   );
   const [before, landed] = repo.commits;
   const catalog = repo.repository([[7, 0, 1], [17, 1, 2], [18, 2, 3], [19, 3, 4]]);
+  catalog.merges.find(merge => merge.number === 17)!.basis = 'submitted-patch';
   const store = openStore(':memory:', [catalog]);
   const mocked = mockGithubFetch({
     '/repos/acme/app': { name: 'app', default_branch: 'main', owner: { login: 'acme' } },
@@ -249,6 +251,26 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     });
   });
 
+  await ctx.test('report distinguishes submitted revisions from the landed range', async (sub) => {
+    const page = await browser.newPage();
+    sub.after(() => page.close());
+    await page.goto(origin);
+    await submit(page, `${ownerUrl}/pull/17`);
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    await dock.getByText('Submitted patch only.', { exact: true }).waitFor();
+    for (const tab of ['Overview', 'Diff']) {
+      await dock.getByRole('tab', { name: tab, exact: true }).click();
+      await dock.getByText('Compared revisions', { exact: true }).click();
+      const comparison = dock.locator('.comparison');
+      deepStrictEqual(await comparison.locator('dt').allTextContents(), ['Submitted base', 'Submitted head']);
+      deepStrictEqual(await comparison.locator('dd').allTextContents(), repo.commits.slice(1, 3).map(sha => sha.slice(0, 7)));
+      await dock.getByText(/exact landed changes could not be established/).waitFor();
+      if (tab === 'Overview') match(await dock.locator('.overview-summary').innerText(), /^The submitted patch changed/);
+    }
+    await page.getByRole('tab', { name: 'Explorer' }).click();
+    await page.getByRole('list', { name: 'Submitted files in PR #17' }).waitFor();
+  });
+
   await ctx.test('a traced but unused symbol has a scoped zero', async (sub) => {
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     sub.after(() => page.close());
@@ -330,9 +352,33 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     const page = await browser.newPage();
     sub.after(() => page.close());
     await page.goto(origin);
+    const banner = page.getByRole('banner');
+    const brand = banner.locator('.entry-brand');
+    const github = banner.getByRole('link', { name: 'Star Repo Master on GitHub' });
+    const theme = banner.getByRole('button', { name: /theme/ });
+    await brand.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const headerGeometry = () => Promise.all([banner, brand, theme, github].map(el => el.boundingBox()));
+    const entryHeader = await headerGeometry();
+    strictEqual(await banner.getByRole('combobox').count(), 0);
     await submit(page, ownerUrl);
-    await page.getByRole('tab', { name: 'Explorer', selected: true }).waitFor();
+    const explorer = page.getByRole('tab', { name: 'Explorer', selected: true });
+    await explorer.waitFor();
     strictEqual(page.url(), `${origin}/r/acme/app`);
+    deepStrictEqual(await headerGeometry(), entryHeader, 'changing screens must not move the brand or global actions');
+    strictEqual(await github.getAttribute('href'), 'https://github.com/AnsariTazeem/repo-master');
+    const picker = banner.getByRole('combobox', { name: 'Repository' });
+    strictEqual(await picker.inputValue(), 'acme/app');
+    const pickerBox = await picker.boundingBox();
+    ok(pickerBox && Math.abs(pickerBox.x + pickerBox.width / 2 - page.viewportSize()!.width / 2) <= 1);
+    strictEqual(await banner.getByRole('button', { name: /pane/ }).count(), 0);
+    const navToggle = page.getByRole('button', { name: 'Expand navigation pane' });
+    await explorer.focus();
+    await page.keyboard.press('[');
+    await navToggle.waitFor();
+    ok(await navToggle.evaluate(el => el === document.activeElement));
+    await navToggle.press('Enter');
+    await explorer.waitFor();
     const dock = page.getByRole('region', { name: 'Report dock' });
     strictEqual(await dock.count(), 0);
     await page.getByRole('tab', { name: 'Merged PRs' }).click();
@@ -445,6 +491,94 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await dock.getByRole('alert').waitFor();
     match(await dock.getByRole('alert').innerText(), /not.*merged|only merged/i);
     strictEqual(writes.length, 3);
+  });
+
+  await ctx.test('workspace leaves room for the map, keeps chat in view, and previews rows without navigating', async (sub) => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: 'light', reducedMotion: 'reduce' });
+    sub.after(() => page.close());
+    await page.goto(origin);
+    await submit(page, ownerUrl);
+    await page.waitForURL(`${origin}/r/acme/app`);
+    const navigation = page.getByRole('complementary', { name: 'Repository navigation' });
+    await navigation.getByRole('tab', { name: 'Merged PRs' }).click();
+
+    // Preview by pointer and keyboard. Only explicit activation may change the URL or open a report.
+    for (const [number, event] of [[17, 'hover'], [7, 'focus']] as const) {
+      const row = navigation.getByRole('button', { name: new RegExp(`#${number}\\b`) });
+      const loaded = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/merges/${number}/view`) && response.ok());
+      await row[event]();
+      await loaded;
+      strictEqual(page.url(), `${origin}/r/acme/app`);
+      strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0);
+    }
+    await page.keyboard.press('Enter');
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    await dock.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    const url = page.url();
+    strictEqual(url, `${origin}/r/acme/app/pull/7`);
+    const map = page.getByRole('region', { name: 'Map', exact: true });
+    const splitter = page.getByRole('separator', { name: 'Resize report' });
+    const composer = page.getByRole('textbox', { name: 'Ask about PR #7' });
+
+    // The panel owns its toggle: only its reopener remains when collapsed.
+    // Changing presentation must not reset the pending question or navigate.
+    const closeChat = page.locator('#right-pane').getByRole('button', { name: 'Collapse chat pane' });
+    const reopenChat = page.locator('.map-bar').getByRole('button', { name: 'Expand chat pane' });
+    await composer.fill('Keep this question');
+    await closeChat.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'expand-chat-pane');
+    strictEqual(await closeChat.isVisible(), false);
+    await reopenChat.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'collapse-chat-pane');
+    strictEqual(await reopenChat.isVisible(), false);
+    strictEqual(await composer.inputValue(), 'Keep this question');
+    strictEqual(page.url(), url);
+    await composer.fill('');
+    const send = page.getByRole('button', { name: 'Ask', exact: true });
+    const height = Math.round((await dock.boundingBox())!.height);
+    await waitForReportHeight(page, height);
+    await splitter.press('ArrowUp');
+    await waitForReportHeight(page, height + 24);
+    await splitter.press('ArrowDown');
+    await waitForReportHeight(page, height);
+
+    for (const width of [1366, 1100]) {
+      await page.setViewportSize({ width, height: 768 });
+      const [canvas, report, input, button] = await Promise.all([map, dock, composer, send].map(el => el.boundingBox()));
+      ok(canvas && report && input && button, 'map, report and chat controls are all visible on desktop');
+      ok(canvas.width > width * 0.45, `map retains usable width at ${width}px`);
+      ok(report.y - canvas.y >= 160 && report.y + report.height <= 769, 'report sits below the visible map and above the fold');
+      ok(input.y + input.height <= 769 && button.y + button.height <= 769, 'chat composer fits without scrolling');
+    }
+    await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    await page.setViewportSize({ width: 320, height: 568 });
+    const panes = page.getByRole('navigation', { name: 'Workspace panes' });
+    const chatPane = panes.getByRole('button', { name: 'Chat', exact: true });
+    await chatPane.click();
+    await composer.waitFor();
+    const [input, button, switcher] = await Promise.all([composer, send, panes].map(el => el.boundingBox()));
+    ok(input && button && switcher, 'phone composer and pane navigation are visible');
+    ok(input.y + input.height <= switcher.y + 1 && button.y + button.height <= switcher.y + 1,
+      'compact pane navigation does not cover the chat composer');
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal page scroll');
+    await panes.getByRole('button', { name: 'Map', exact: true }).click();
+    await dock.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    strictEqual(page.url(), url, 'resize, keyboard splitter, theme and compact-pane changes leave the chosen PR address alone');
+    await page.reload();
+    await dock.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    strictEqual(page.url(), url);
+
+    // On a short phone the default split leaves room to use the map; resizing
+    // starts at the actual report height rather than jumping to desktop's 320px.
+    const [compactMap, compactDock] = await Promise.all([map, dock].map(el => el.boundingBox()));
+    ok(compactMap && compactDock && compactMap.height >= 170);
+    ok(compactMap.y + compactMap.height <= compactDock.y + 1, 'the report never covers the bottom of the compact map');
+    ok(compactDock.height >= 120 && compactDock.height < 320);
+    const initial = Math.round(compactDock.height);
+    await waitForReportHeight(page, initial);
+    await splitter.press('ArrowUp');
+    await waitForReportHeight(page, initial + 24);
+    strictEqual(Math.round((await dock.boundingBox())!.height), initial + 24);
   });
 
   await ctx.test('editing a shared target opens the typed PR, and malformed links never import', async (sub) => {

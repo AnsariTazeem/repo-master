@@ -106,7 +106,7 @@ export default function Map3dCanvas(props: Map3dCanvasProps) {
       dpr={[1, 1.5]}
       camera={{ position: [...position], fov: cameraFov, near: 0.1, far: 1000 }}
       gl={{ antialias: true, alpha: true }}
-      aria-label="Landed files as a 3D graph"
+      aria-label="Repository files as a 3D graph"
       onCreated={props.onReady}
     >
       <color attach="background" args={[sceneBackground]} />

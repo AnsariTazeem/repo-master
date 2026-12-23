@@ -42,7 +42,7 @@ export function RepositoryMap({
     body = (
       <div className="unavailable" role="status">
         <strong>Repository tree unavailable</strong>
-        <p>The tree of the landed revision could not be read from the local Git data.</p>
+        <p>The tree of the selected revision could not be read from the local Git data.</p>
       </div>
     );
   } else if (!tree.value.entries.length) body = <p role="status">This folder is empty.</p>;

@@ -48,11 +48,16 @@
   --primary-foreground: oklch(0.985 0 0);
   --ring: oklch(0.556 0 0);
   --link: #1d4ed8;
+  --badge-text: #000;
+}
+
+/* The scene stays dark; its file inspector uses the workspace surface. */
+[data-theme='light'],
+[data-theme='light'] .workspace-enter .map3d-card {
   --changed-text: #b91c1c;
   --added-text: #166534;
-  --ripple-text: #b45309;
+  --ripple-text: #a34b08;
   --deleted-text: #4b5563;
-  --badge-text: #000;
 }
 
 /* Base */
@@ -169,33 +174,7 @@ input:focus-visible,
   min-width: 0;
 }
 
-/* Header */
-header {
-  position: relative;
-  z-index: 5;
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0.5rem;
-  height: var(--header-height);
-  padding: 0 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--background);
-}
-
-.brand {
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.header-separator {
-  color: var(--muted-foreground);
-}
-
-.header-spacer {
-  flex: 1;
-}
-
+/* Workspace controls */
 .repository-picker select {
   max-width: 18rem;
   height: 1.75rem;
@@ -738,11 +717,6 @@ textarea:hover {
 }
 
 @media (max-width: 599px) {
-  header {
-    gap: 0.25rem;
-    padding: 0 0.5rem;
-  }
-
   .repository-picker {
     min-width: 0;
     flex: 1 1 0;
@@ -753,20 +727,12 @@ textarea:hover {
     max-width: none;
   }
 
-  .header-spacer {
-    display: none;
-  }
-
   .add-label {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip: rect(0, 0, 0, 0);
-  }
-
-  .brand {
-    font-size: 0.8125rem;
   }
 
   .map-bar-range {
@@ -2448,18 +2414,15 @@ textarea:disabled {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  animation: page-in 260ms var(--ease) both;
 }
 
+/* The product bar stays put while the content changes underneath it. */
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-enter > .workspace { animation: page-in 180ms var(--ease); }
+}
 @keyframes page-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .start-page {
