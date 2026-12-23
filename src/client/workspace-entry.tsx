@@ -1,20 +1,21 @@
 import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ProductHeader } from './panels/product-header.tsx';
 import { syncAddress } from './address-sync.ts';
 import { isInvalidWorkspaceAddress, readSelection } from './selection-url.ts';
 import { workspaceStore, type Selection } from './store.ts';
 
 export function WorkspaceLoading({ repository }: { repository: string }) {
-  return <main className="start-page" role="status" aria-busy="true">Opening {repository}…</main>;
+  return <div className="start-shell"><ProductHeader /><main className="start-page" role="status" aria-busy="true">Opening {repository}…</main></div>;
 }
 
 function InvalidWorkspaceLink() {
-  return <main className="start-page">
+  return <div className="start-shell"><ProductHeader /><main className="start-page">
     <section className="start-hero"><h1>Workspace link not found</h1>
       <p className="start-lead">Check the link, or open a repository from the start page.</p>
       <a href="/">Open a repository</a>
     </section>
-  </main>;
+  </main></div>;
 }
 
 const address = () => window.location.pathname + window.location.search;

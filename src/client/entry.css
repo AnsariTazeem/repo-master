@@ -47,43 +47,10 @@
   --on-button: #171815;
   --error: #ffae9e;
 }
-.start-shell.is-leaving { opacity: 0; transition: opacity 180ms ease-in; }
+.start-shell.is-leaving > .start-page { opacity: 0; transition: opacity 180ms ease-in; }
 .start-shell :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
-.start-shell .start-header {
-  min-height: 58px;
-  height: auto;
-  padding: 0 clamp(16px, 4vw, 64px);
-  gap: 12px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--paper);
-}
-.entry-brand, .entry-star, .entry-brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.entry-brand { margin-right: auto; flex: none; white-space: nowrap; gap: 9px; font-size: 17px; font-weight: 650; letter-spacing: -.045em; }
-.entry-brand-mark { width: 24px; height: 24px; border-radius: 6px; background: var(--ink); color: var(--paper); }
-.entry-star {
-  gap: 7px;
-  min-height: 44px;
-  flex: none;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--button);
-  color: var(--on-button);
-  white-space: nowrap;
-  text-decoration: none;
-  font-size: 13px;
-  font-weight: 550;
-}
-.entry-star img { filter: invert(1); }
-[data-theme='dark'] .entry-star img { filter: none; }
-.entry-star:hover { background: var(--button-hover); }
 .entry-credit a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.start-header .icon-button { width: 44px; height: 44px; color: var(--quiet); }
-.start-header .icon-button:hover { background: var(--wash); color: var(--ink); }
 .start-shell .start-page {
   --entry-width: min(100%, 600px);
   display: grid;
@@ -186,6 +153,27 @@
   letter-spacing: .085em;
   text-transform: uppercase;
 }
+.start-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  margin-bottom: 6px;
+}
+.start-list-heading h2 { margin: 0; }
+.entry-history-pager { display: inline-flex; align-items: center; gap: 1px; }
+.entry-history-pager span { margin-inline-end: 6px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+.entry-history-pager button {
+  display: inline-grid; place-items: center; width: 32px; min-height: 32px; padding: 0;
+  border: 0; border-radius: 6px; color: var(--ink); background: transparent;
+}
+.entry-history-pager button:not([aria-disabled='true']):hover { background: var(--wash); }
+.entry-history-pager button[aria-disabled='true'] { color: var(--quiet); opacity: .55; cursor: default; }
+.entry-page-back { transform: rotate(180deg); }
+@media (pointer: coarse) {
+  .entry-history-pager button { width: 44px; min-height: 44px; }
+}
 .start-list ul { margin: 0; padding: 0; list-style: none; }
 .start-list li { display: flex; min-width: 0; align-items: center; }
 .start-shell .repository-card {
@@ -254,6 +242,28 @@
   font-size: 13px;
   font-weight: 600;
 }
+/* On a laptop the attribution stays on the first screen. Only an unusually
+   long or expanded history row may need to scroll within the history band.
+   Small screens and exceptionally short windows retain the natural reading flow. */
+@media (min-width: 800px) and (min-height: 560px) {
+  .start-shell .start-page {
+    grid-template-rows: max-content minmax(88px, 1fr) auto;
+    align-content: stretch;
+    padding-block: clamp(20px, 8vh, 100px) clamp(12px, 2.5vh, 32px);
+  }
+  .start-shell .start-list {
+    display: flex; flex-direction: column; align-self: stretch; min-height: 0;
+    margin-top: clamp(14px, 3vh, 36px);
+  }
+  .start-list-heading { flex: none; }
+  .entry-history-rows { min-height: 0; overflow-y: auto; overscroll-behavior-block: contain; scrollbar-width: thin; }
+  .entry-history-rows :focus-visible { outline-offset: -2px; }
+  .start-shell .entry-credit { margin-top: 12px; }
+}
+@media (min-width: 800px) and (min-height: 560px) and (max-height: 720px) {
+  .start-shell .start-page { padding-block-start: 18px; }
+  .start-shell .start-hero h1 { margin-bottom: 20px; font-size: clamp(32px, 3.2vw, 43px); }
+}
 @media (max-width: 480px) {
   .start-shell .start-page { padding-top: clamp(48px, 9vh, 82px); }
   .start-shell .start-hero h1 { margin-bottom: 24px; }
@@ -262,10 +272,6 @@
   .entry-composer .start-primary svg:not(.spin) { display: none; }
   .start-shell .entry-composer input, .start-branch input { font-size: 16px; }
   .start-shell .entry-composer input::placeholder { font: 13px 'Instrument Sans', system-ui, sans-serif; }
-}
-@media (max-width: 420px) {
-  .start-shell .start-header { gap: 6px; }
-  .entry-star-verb { display: none; }
 }
 @media (max-width: 380px) {
   .entry-pr-number { display: none; }

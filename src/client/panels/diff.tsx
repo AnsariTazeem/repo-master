@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   readFilePatch,
   type PatchHunk,
@@ -11,25 +12,10 @@ import { scrollRowIntoView } from '../file-graph.ts';
 import { stepHunk } from '../hunk-steps.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
-import { shortHead } from '../explorer-source.ts';
+import { RevisionComparison } from './revision-comparison.tsx';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { highlightLine, syntaxLanguage } from '../syntax.ts';
 import { Skeleton } from './states.tsx';
-
-export function Comparison({ merge }: { merge: MergeRecord }) {
-  return (
-    <dl className="comparison" aria-label="Pinned comparison">
-      <dt>Before</dt>
-      <dd>
-        <code title="Revision before the merge">{shortHead(merge.before)}</code>
-      </dd>
-      <dt>Landed</dt>
-      <dd>
-        <code title="Revision after the merge">{shortHead(merge.landed)}</code>
-      </dd>
-    </dl>
-  );
-}
 
 export function DiffInventory({
   merge,
@@ -112,16 +98,19 @@ export function DiffInventory({
   }
 
   return (
-    <>
-      {merge.label && <p className="merge-label">{merge.label}</p>}
-      <p className="merge-title">
-        <a href={merge.url} target="_blank" rel="noreferrer">
-          PR #{merge.number}
+    <div className="diff-inventory">
+      <div className="diff-context">
+        <a className="diff-pr-link" href={merge.url} target="_blank" rel="noreferrer">
+          PR #{merge.number} <ArrowUpRight size={13} aria-hidden="true" />
         </a>
-      </p>
-      <Comparison merge={merge} />
-      {body}
-    </>
+        <details className="diff-revisions">
+          <summary>Compared revisions</summary>
+          <RevisionComparison before={merge.before} after={merge.landed} basis={merge.basis} />
+        </details>
+      </div>
+      {(merge.label || merge.basis === 'submitted-patch') && <p className="merge-label">{merge.label || 'Submitted patch only. The exact landed changes could not be established.'}</p>}
+      <div className="diff-paths">{body}</div>
+    </div>
   );
 }
 
@@ -197,16 +186,16 @@ function HunkList({ hunks, path }: { hunks: readonly PatchHunk[]; path: string }
     <>
       <div className="hunk-steps" role="group" aria-label="Step through hunks">
         <button type="button" onClick={() => step(-1)} disabled={active === 0}>
-          Previous hunk
+          <ChevronLeft size={13} aria-hidden="true" /> Previous hunk
         </button>
         <span role="status">
           Hunk {active + 1} of {hunks.length}
         </span>
         <button type="button" onClick={() => step(1)} disabled={active >= hunks.length - 1}>
-          Next hunk
+          Next hunk <ChevronRight size={13} aria-hidden="true" />
         </button>
       </div>
-      <div ref={list}>
+      <div ref={list} className="patch-lines">
         {hunks.map((hunk, index) => (
         <table
           className={`hunk${index === active ? ' is-active' : ''}`}

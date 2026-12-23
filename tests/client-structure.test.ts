@@ -29,9 +29,14 @@ test("the merged PR list shows no revision range", () => {
 
 test("the Diff comparison shows short revisions only", () => {
   const diff = read("panels/diff.tsx");
-  assert.match(diff, /shortHead\(merge\.before\)/);
-  assert.match(diff, /shortHead\(merge\.landed\)/);
-  assert.doesNotMatch(diff, /\{merge\.(before|landed)\}/);
+  const comparison = read("panels/revision-comparison.tsx");
+  const useComparison = /<RevisionComparison before=\{merge\.before\} after=\{merge\.landed\} basis=\{merge\.basis\} \/>/;
+  assert.match(diff, useComparison, "Diff passes its pinned range to the shared comparison");
+  assert.doesNotMatch(diff.replace(useComparison, ""), /\{merge\.(before|landed)\}/);
+  for (const prop of ["before", "after"]) {
+    assert.match(comparison, new RegExp('<code>\\{shortHead\\(' + prop + '\\)\\}</code>'));
+    assert.doesNotMatch(comparison, new RegExp('\\{' + prop + '\\}'), "never render the raw revision");
+  }
 });
 
 test("the 3D scene adds a bloom pass and stays dark in both themes", () => {

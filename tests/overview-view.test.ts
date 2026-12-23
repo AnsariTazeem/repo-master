@@ -56,6 +56,7 @@ test('summarises a merge in plain language from the report numbers', async () =>
     'This merge changed 3 files: 2 source and 1 docs. It adds 12 lines and removes 1 line. Languages touched: TypeScript and Markdown. 2 symbols changed in the indexed source.',
   );
   strictEqual(overviewSummary({ changedFiles: 0, languages: [], groups: [], symbols: [] }), 'This merge changed no files.');
+  strictEqual(overviewSummary({ changedFiles: 0, languages: [], groups: [], symbols: [] }, true), 'The submitted patch changed no files.');
   strictEqual(
     overviewSummary({ changedFiles: 1, languages: [], groups: [{ label: 'Source', count: 1 }], symbols: [] }),
     'This merge changed 1 file.',

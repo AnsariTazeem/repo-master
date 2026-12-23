@@ -400,6 +400,8 @@ export interface Store extends CatalogSource, VisitorCollections {
   addEmbedTokens(tokens: number, now?: number): void;
   jobState(jobId: number): JobState | undefined;
   setRepositoryStatus(repositoryId: number, status: ImportStatus, reason?: string): void;
+  /** A terminal history reason, only after a listed target retry has settled and no history import is pending. */
+  settledHistoryReason(repositoryId: number, number: number): string | undefined;
   mergeStatuses(repositoryId: number, historyOnly?: boolean): Map<number, ImportStatus>;
   importCursor(repositoryId: number, branch: string): ImportCursor | undefined;
   saveImportCursor(repositoryId: number, branch: string, cursor: ImportCursor): void;
@@ -1275,6 +1277,17 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
     setRepositoryStatus: (repositoryId, status, reason) => {
       db.prepare('UPDATE repositories SET status = ?, failure_reason = ? WHERE id = ?').run(status, reason ?? null, repositoryId);
+    },
+
+    settledHistoryReason: (repositoryId, number) => {
+      const row = db.prepare(`SELECT r.failure_reason FROM repositories r
+        JOIN merges m ON m.repository_id = r.id AND m.number = ? AND m.history_listed = 1
+        WHERE r.id = ? AND r.status IN ('failed', 'partial') AND m.status IN ('ready', 'partial')
+          AND NOT EXISTS (SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND j.kind = 'import'
+            AND j.merge_number IS NULL AND j.status IN ('queued', 'running'))
+          AND NOT EXISTS (SELECT 1 FROM merges w WHERE w.repository_id = r.id AND w.history_listed = 1
+            AND w.status IN ('queued', 'importing'))`).get(number, repositoryId);
+      return typeof row?.failure_reason === 'string' ? row.failure_reason : undefined;
     },
 
     mergeStatuses: (repositoryId, historyOnly = false) =>

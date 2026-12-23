@@ -1,0 +1,315 @@
+/* Workspace chrome only. The map's stage, labels and semantic colors are independent. */
+.workspace-enter :is(.map-bar, .map3d-top) {
+  --map-chrome-radius: var(--workspace-control-radius, 6px);
+  --map-chrome-sans: var(--workspace-sans, 'Instrument Sans', system-ui, sans-serif);
+  --map-chrome-mono: var(--workspace-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font: 500 .86667rem/1.35 var(--map-chrome-sans);
+  color: var(--shell-ink);
+}
+.workspace-enter .map-bar {
+  gap: 8px;
+  border-color: var(--shell-rule);
+  background: var(--shell-paper);
+}
+.workspace-enter .map-bar :is(.map-bar-repo, .map-bar-pr),
+.workspace-enter .map3d-banner-title > strong {
+  font: 500 .8rem/1.45 var(--map-chrome-mono);
+}
+.workspace-enter .map-bar-repo { overflow: hidden; text-overflow: ellipsis; }
+.workspace-enter .map-bar-pr { flex: none; color: var(--shell-quiet); }
+.workspace-enter .map-bar :is(.map-ask, .show-report) {
+  flex: none;
+  min-height: 26px;
+  padding-inline: 7px;
+  border: 1px solid transparent;
+  border-radius: var(--map-chrome-radius);
+  background: transparent;
+  color: var(--shell-ink);
+  font: 550 .8rem/1.3 var(--map-chrome-sans);
+}
+.workspace-enter .map3d-top :is(.map3d-banner, .map3d-controls, .map3d-filter) {
+  border: 1px solid var(--shell-rule);
+  border-radius: var(--map-chrome-radius);
+  background: var(--shell-field);
+  color: var(--shell-ink);
+  font: inherit;
+}
+.workspace-enter .map3d-banner {
+  align-items: center;
+  gap: 3px 8px;
+  padding: 4px 7px;
+}
+.workspace-enter .map3d-banner-title { font-weight: 600; }
+.workspace-enter .map3d-banner-meta,
+.workspace-enter .map3d-count,
+.workspace-enter .map3d-filter-foot {
+  color: var(--shell-quiet);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-enter .map3d-top .map3d-controls {
+  align-items: center;
+  gap: 4px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+}
+.workspace-enter .map3d-top .map3d-controls > button {
+  border-color: var(--shell-rule);
+  background: var(--shell-field);
+}
+.workspace-enter .map3d-top button {
+  justify-content: center;
+  gap: 4px;
+  min-height: var(--workspace-control-height, 32px);
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--map-chrome-radius);
+  background: transparent;
+  color: var(--shell-quiet);
+  font: 500 .86667rem/1.25 var(--map-chrome-sans);
+}
+.workspace-enter .map3d-top .map3d-back {
+  min-height: 26px;
+  font-size: .8rem;
+}
+.workspace-enter .map3d-controls button:is([aria-pressed='true'], [aria-expanded='true']) {
+  border-color: var(--shell-rule);
+  background: var(--shell-wash);
+  color: var(--shell-ink);
+  font-weight: 600;
+}
+.workspace-enter .map3d-dimension {
+  align-items: center;
+  gap: 0;
+  margin-inline-start: 2px;
+  padding: 0;
+  border: 1px solid var(--shell-rule);
+  border-radius: var(--map-chrome-radius);
+  background: var(--shell-field);
+}
+.workspace-enter .map3d-dimension button {
+  min-width: 30px;
+  padding-inline: 4px;
+  font-variant-numeric: tabular-nums;
+}
+/* Joined segments share a single frame; the graph and its hit areas are independent. */
+.workspace-enter .map3d-top .map3d-layer-options {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--shell-rule);
+  border-radius: var(--map-chrome-radius);
+  background: var(--shell-field);
+}
+.workspace-enter .map3d-top :is(.map3d-layer-options, .map3d-dimension) > button {
+  border: 0;
+  border-radius: 0;
+}
+.workspace-enter .map3d-top :is(.map3d-layer-options, .map3d-dimension) > button + button {
+  border-inline-start: 1px solid var(--shell-rule);
+}
+.workspace-enter .map3d-top :is(.map3d-layer-options, .map3d-dimension) > button:first-child {
+  border-start-start-radius: calc(var(--map-chrome-radius) - 1px);
+  border-end-start-radius: calc(var(--map-chrome-radius) - 1px);
+}
+.workspace-enter .map3d-top :is(.map3d-layer-options, .map3d-dimension) > button:last-child {
+  border-start-end-radius: calc(var(--map-chrome-radius) - 1px);
+  border-end-end-radius: calc(var(--map-chrome-radius) - 1px);
+}
+.workspace-enter .map3d-top :is(.map3d-layer-options, .map3d-dimension) > button[aria-pressed='true'] {
+  box-shadow: inset 0 -2px var(--ui-accent, var(--shell-ink));
+}
+.workspace-enter .map3d-top :is(.map3d-layer-options, .map3d-dimension) > button:focus-visible {
+  outline-offset: -2px;
+}
+.workspace-enter :is(.map-bar, .map3d-top) .lucide { stroke-width: var(--ui-icon-stroke, 1.75); }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-enter :is(.map-bar, .map3d-top) button {
+    transition: background-color var(--ui-motion, 120ms) var(--ui-ease, ease-out),
+                color var(--ui-motion, 120ms) var(--ui-ease, ease-out);
+  }
+}
+.workspace-enter .map3d-dimension button[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--shell-wash);
+  color: var(--shell-ink);
+  font-weight: 650;
+}
+.workspace-enter .map3d-filter {
+  gap: 10px;
+  width: min(20rem, 85vw);
+  padding: 10px;
+}
+.workspace-enter .map3d-filter fieldset { min-width: 0; }
+.workspace-enter .map3d-filter button { max-width: 100%; overflow-wrap: anywhere; }
+.workspace-enter .map3d-filter legend {
+  color: var(--shell-quiet);
+  font: 600 .8rem/1.4 var(--map-chrome-sans);
+}
+.workspace-enter .map3d-filter .map3d-folder-choice {
+  font-family: var(--map-chrome-mono);
+  font-size: .8rem;
+}
+@media (hover: hover) {
+  .workspace-enter .map3d-top button:not(:disabled):hover,
+  .workspace-enter .map-bar :is(.map-ask, .show-report):hover {
+    border-color: var(--shell-edge);
+  }
+  .workspace-enter .map3d-top button:not(:disabled, [aria-pressed='true']):hover,
+  .workspace-enter .map-bar :is(.map-ask, .show-report):hover {
+    background: var(--shell-wash);
+    color: var(--shell-ink);
+  }
+}
+.workspace-enter :is(.map-bar, .map3d-top) button:focus-visible {
+  outline: 2px solid var(--shell-ink);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .workspace-enter .map-bar { height: auto; min-height: var(--workspace-touch-height, 44px); }
+  .workspace-enter .map3d-top button,
+  .workspace-enter .map-bar :is(.map-ask, .show-report, .map-bar-back) {
+    min-height: var(--workspace-touch-height, 44px);
+  }
+}
+.workspace-enter .map3d-layer-options button { display: inline-flex; align-items: center; }
+.workspace-enter .map3d-top :is(.map3d-compact-context, .map3d-compact-layers) { display: none; }
+
+/* On small screens, give the actual graph the space normally used by two rows
+   of controls and a repeated PR title. Its full context and layers stay available. */
+@media (max-width: 550px) {
+  .workspace-enter .map3d-top {
+    bottom: 6px;
+    align-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+  .workspace-enter .map3d-top > span:empty { display: none; }
+  .workspace-enter .map3d-top :is(.map3d-compact-context, .map3d-compact-layers) {
+    display: inline-flex;
+    align-items: center;
+  }
+  .workspace-enter .map3d-top .map3d-compact-context {
+    flex: none;
+    min-height: calc(var(--workspace-control-height, 32px) + 8px);
+    padding-inline: 5px;
+    border-color: var(--shell-rule);
+    background: var(--shell-field);
+    color: var(--shell-ink);
+    font: 500 .8rem/1.3 var(--map-chrome-mono);
+  }
+  .workspace-enter .map3d-top .map3d-controls {
+    position: static;
+    flex-wrap: nowrap;
+    gap: 1px;
+  }
+  .workspace-enter .map3d-top .map3d-controls > button { padding-inline: 4px; }
+  .workspace-enter .map3d-controls > button:has(.map3d-count) .map3d-count {
+    margin-inline-start: 0;
+  }
+  .workspace-enter .map3d-controls > button:has(.map3d-count) > svg { display: none; }
+  .workspace-enter .map3d-banner,
+  .workspace-enter .map3d-top .map3d-layer-options,
+  .workspace-enter .map3d-filter {
+    display: none;
+    position: absolute;
+    inset: calc(var(--workspace-control-height, 32px) + 12px) 0 auto auto;
+    z-index: 2;
+    max-width: 100%;
+    max-height: calc(100% - var(--workspace-control-height, 32px) - 12px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .workspace-enter .map3d-top[data-compact-panel='context'] .map3d-banner,
+  .workspace-enter .map3d-top[data-compact-panel='layers'] .map3d-layer-options { display: flex; }
+  .workspace-enter .map3d-top[data-compact-panel='filter'] .map3d-filter { display: grid; }
+  .workspace-enter .map3d-top .map3d-banner {
+    align-items: flex-start;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    width: 100%;
+    padding: 6px 8px;
+    text-align: start;
+  }
+  .workspace-enter .map3d-banner-title { flex: none; white-space: normal; overflow: visible; }
+  .workspace-enter .map3d-top .map3d-layer-options {
+    flex-wrap: nowrap;
+    border: 1px solid var(--shell-rule);
+    border-radius: var(--map-chrome-radius);
+    background: var(--shell-field);
+  }
+  .workspace-enter .map3d-filter { width: 100%; }
+}
+@media (max-width: 550px) and (pointer: coarse) {
+  .workspace-enter .map3d-top { --workspace-control-height: var(--workspace-touch-height, 44px); }
+}
+
+/* Inspector and legend surface, not graph nodes or the colors that encode status. */
+.workspace-enter :is(.map3d-card, .map3d-legend-card, .map3d-legend-toggle) {
+  border-color: var(--shell-rule);
+  border-radius: var(--workspace-control-radius, 6px);
+  background: var(--shell-field);
+  color: var(--shell-ink);
+  font: 500 .86667rem/1.4 var(--workspace-sans, 'Instrument Sans', system-ui, sans-serif);
+}
+.workspace-enter .map3d-card .map3d-card-path {
+  font: 500 .8rem/1.5 var(--workspace-mono, 'JetBrains Mono', ui-monospace, monospace);
+}
+.workspace-enter .map3d-card .map3d-muted { color: var(--shell-quiet); }
+.workspace-enter .map3d-card button {
+  border-color: var(--shell-rule);
+  border-radius: var(--workspace-control-radius, 6px);
+  color: var(--shell-ink);
+  font: 550 .8rem/1.4 var(--workspace-sans, 'Instrument Sans', system-ui, sans-serif);
+}
+.workspace-enter .map3d-card button:is(:hover, :focus-visible) { border-color: var(--shell-edge); }
+.workspace-enter .map3d-list .unavailable,
+.workspace-enter .map-area > .unavailable {
+  border-radius: var(--workspace-control-radius, 6px);
+  font-family: var(--workspace-sans, 'Instrument Sans', system-ui, sans-serif);
+}
+
+/* On touchscreens give each action a real hit target. Sharing the first two
+   card rows with the close button keeps the canvas visible on short phones. */
+@media (pointer: coarse) {
+  .workspace-enter .map3d-dimension button,
+  .workspace-enter .map3d-legend-toggle,
+  .workspace-enter .map3d-card button {
+    min-inline-size: var(--workspace-touch-height, 44px);
+    min-block-size: var(--workspace-touch-height, 44px);
+  }
+  .workspace-enter .map3d-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 4px;
+    padding: 4px 6px;
+  }
+  .workspace-enter .map3d-card-head { display: contents; }
+  .workspace-enter .map3d-card-path { grid-area: 1 / 1; align-self: center; }
+  .workspace-enter .map3d-card-meta { grid-area: 2 / 1; align-self: center; gap: 4px; }
+  .workspace-enter .map3d-card .map3d-close {
+    grid-area: 1 / 2 / 3;
+    align-self: start;
+    justify-content: center;
+  }
+  .workspace-enter .map3d-card-actions { grid-column: 1 / -1; }
+  .workspace-enter .map3d-card-actions button { padding-inline: 8px; }
+}
+
+@media (max-width: 350px) {
+  .workspace-enter .map3d-top .map3d-compact-context {
+    min-inline-size: 44px;
+    max-inline-size: 52px;
+    padding-inline: 3px;
+    gap: 2px;
+  }
+  .workspace-enter .map3d-compact-context span {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .workspace-enter .map3d-compact-context svg { flex: none; }
+}

@@ -8,18 +8,22 @@ export const summaryCaption = 'Summary generated from the merged changes';
 function SummaryBody({
   result,
   regenerating,
+  submitted,
   onRegenerate,
   onSelectPath,
 }: {
   result: Extract<SummaryResult, { state: 'ready' }>;
   regenerating: boolean;
+  submitted: boolean;
   onRegenerate: () => void;
   onSelectPath: (path: string) => void;
 }) {
   const { summary } = result;
   return (
     <section className="summary" aria-label="Pull request summary" aria-busy={regenerating}>
+      <h4 className="report-section-label">Summary</h4>
       <p className="summary-text">{summary.summary}</p>
+      {summary.facts.length > 0 && <h4 className="report-section-label">Key changes</h4>}
       <ul className="summary-facts">
         {summary.facts.map((fact) => (
           <li key={fact.title} className="summary-fact">
@@ -54,7 +58,7 @@ function SummaryBody({
         </div>
       )}
       <p className="summary-caption">
-        {summaryCaption} ·{' '}
+        {submitted ? 'Summary generated from the submitted patch' : summaryCaption} ·{' '}
         <button type="button" className="summary-regenerate" disabled={regenerating} onClick={onRegenerate}>
           {regenerating ? 'Regenerating…' : 'Regenerate'}
         </button>
@@ -70,11 +74,13 @@ function SummaryBody({
 export function OverviewSummary({
   repository,
   merge,
+  submitted = false,
   summary,
   onSelectPath,
 }: {
   repository: RepositorySummary;
   merge: number;
+  submitted?: boolean;
   summary: MergeView['summary'] | undefined;
   onSelectPath: (path: string) => void;
 }) {
@@ -107,7 +113,7 @@ export function OverviewSummary({
     const notice = current.reason === 'unavailable' ? undefined : current.message;
     return (
       <>
-        {kept && <SummaryBody result={kept} regenerating={false} onRegenerate={regenerate} onSelectPath={onSelectPath} />}
+        {kept && <SummaryBody submitted={submitted} result={kept} regenerating={false} onRegenerate={regenerate} onSelectPath={onSelectPath} />}
         {notice && (
           <p className="summary-caption" role="status">
             {notice}
@@ -116,5 +122,5 @@ export function OverviewSummary({
       </>
     );
   }
-  return <SummaryBody result={current} regenerating={regeneration?.state === 'running'} onRegenerate={regenerate} onSelectPath={onSelectPath} />;
+  return <SummaryBody submitted={submitted} result={current} regenerating={regeneration?.state === 'running'} onRegenerate={regenerate} onSelectPath={onSelectPath} />;
 }

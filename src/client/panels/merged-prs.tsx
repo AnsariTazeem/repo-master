@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown, Search } from 'lucide-react';
 import { prefetchView, prefetchDelayMs } from '../merge-views.ts';
 import { listMergePage, readInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { isPending, plural } from '../format.ts';
@@ -20,9 +21,7 @@ const mergeNotes: Record<NonNullable<MergeRecord['status']>, string> = {
 
 const pageSize = 50;
 const searchDelayMs = 250;
-const viewportHeight = 600;
-const maxStaggered = 10;
-const staggerMs = 30;
+const fallbackViewportHeight = 600;
 
 interface Loaded {
   key: string;
@@ -70,6 +69,7 @@ export function MergedPrs({
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(fallbackViewportHeight);
   const filterId = useId();
   const list = useRef<HTMLDivElement>(null);
   // Resting on a card for a moment asks for its view, so the server starts the summary before the card is opened.
@@ -122,6 +122,18 @@ export function MergedPrs({
     return () => clearTimeout(timer);
   }, [pending, tick]);
 
+  // The list can shrink on short displays or grow on tall ones; use its real height for keyboard navigation.
+  const hasRows = !!current?.rows.length;
+  useEffect(() => {
+    const element = list.current;
+    if (!element || !hasRows) return;
+    const measure = () => setViewportHeight(element.clientHeight || fallbackViewportHeight);
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined;
+    observer?.observe(element);
+    return () => observer?.disconnect();
+  }, [hasRows]);
+
   // File counts for the cards on screen, read one merge at a time.
   const windowStart = visibleRange(scrollTop, viewportHeight, current?.rows.length ?? 0);
   const wanted = current ? mergesNeedingCounts(current.rows, windowStart.start, windowStart.end, counts) : [];
@@ -145,25 +157,13 @@ export function MergedPrs({
     if (focusRow) list.current?.querySelector<HTMLElement>(`[data-index="${focusRow.index}"] button`)?.focus();
   }, [focusRow]);
 
-  if (!repository || (!current && !failed)) return <div className="merged-prs"><Skeleton label="Loading merged PRs…" rows={6} /></div>;
-  if (!current) {
-    return (
-      <div className="merged-prs">
-        <div className="unavailable" role="alert">
-          <strong>Merged PRs are unavailable</strong>
-          <p>The list could not be loaded.</p>
-          <button type="button" onClick={() => setAttempt((value) => value + 1)}>
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (!repository) return <div className="merged-prs"><Skeleton label="Loading merged PRs." rows={6} /></div>;
 
-  const { nextCursor, olderAvailable } = current;
+  const { nextCursor, olderAvailable } = current ?? {};
+  const pageRows = current?.rows ?? [];
   const exact = selectedRecord?.number === selected ? selectedRecord : undefined;
-  const rows = exact ? current.rows.map((row) => row.number === exact.number ? exact : row) : current.rows;
-  const outsidePage = exact && !rows.some((row) => row.number === exact.number);
+  const rows = exact ? pageRows.map((row) => row.number === exact.number ? exact : row) : pageRows;
+  const outsidePage = current && exact && !rows.some((row) => row.number === exact.number);
   const canLoadOlder = !nextCursor && olderAvailable && !term && !pending;
   const canLoadMore = !!nextCursor || canLoadOlder;
 
@@ -241,28 +241,42 @@ export function MergedPrs({
           {exact.status && unready(exact) ? ` · ${mergeNotes[exact.status]}` : ''}
         </p>
       )}
-      <label className="filter" htmlFor={filterId}>
+      <label className="sr-only" htmlFor={filterId}>
         Search merged PRs
       </label>
+      <div className="sidebar-search"><Search size={14} aria-hidden="true" />
       <input
         id={filterId}
         type="search"
         value={query}
         placeholder="PR number, title or author"
         onChange={(event) => setQuery(event.target.value)}
-      />
-      {!rows.length ? (
+      /></div>
+      {!current && failed ? (
+        <div className="unavailable" role="alert">
+          <strong>Merged PRs are unavailable</strong>
+          <p>The list could not be loaded.</p>
+          <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button>
+        </div>
+      ) : !current ? (
+        <Skeleton label="Loading merged PRs." rows={6} />
+      ) : !rows.length ? (
         <p role="status">{noRows}</p>
       ) : (
         <div
           className="merge-scroll"
           ref={list}
-          style={{ height: Math.min(viewportHeight, rows.length * mergeRowHeight) }}
+          style={{ maxHeight: rows.length * mergeRowHeight }}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
         >
           <ul className="merge-list" aria-label="Merged PRs" style={{ height: rows.length * mergeRowHeight }}>
             {rows.slice(start, end).map((merge, offset) => {
               const index = start + offset;
+              const status = merge.status && ((merge.status !== 'failed' && waitingForGithub(merge.reason)) || mergeNotes[merge.status]);
+              const indexingStatus = indexNote(merge.index);
+              const files = fileCountFor(merge.number);
+              const details = [merge.mergedAt?.slice(0, 10), files === undefined ? undefined : plural(files, 'file')].filter(Boolean).join(' · ');
+              const description = [merge.title, `#${merge.number}`, merge.author, details, status, indexingStatus, merge.reason, merge.index?.reason].filter(Boolean).join(' · ');
               return (
                 <li
                   key={merge.number}
@@ -270,12 +284,13 @@ export function MergedPrs({
                   aria-setsize={rows.length}
                   aria-posinset={index + 1}
                   className="merge-card-item"
-                  style={{ top: index * mergeRowHeight, height: mergeRowHeight, '--reveal': `${Math.min(offset, maxStaggered) * staggerMs}ms` } as CSSProperties}
+                  style={{ top: index * mergeRowHeight, height: mergeRowHeight }}
                 >
                   <button
                     type="button"
                     aria-pressed={merge.number === selected}
                     disabled={unready(merge)}
+                    title={description}
                     onClick={() => onSelect(merge.number)}
                     onPointerEnter={() => startHover(merge.number)}
                     onFocus={() => startHover(merge.number)}
@@ -283,25 +298,19 @@ export function MergedPrs({
                     onBlur={stopHover}
                     onKeyDown={(event) => onKeyDown(event, index)}
                   >
-                    <span className="merge-title">
-                      <span className="merge-number">#{merge.number}</span> {merge.title ?? ''}
+                    <span className="merge-title">{merge.title || `PR #${merge.number}`}</span>
+                    <span className="merge-byline">
+                      <span className="merge-number">#{merge.number}</span>
+                      {merge.author && <span className="merge-author">{merge.author}</span>}
+                      {status && <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>{status}</span>}
                     </span>
-                    <span className="merge-meta">
-                      {[merge.author, merge.mergedAt?.slice(0, 10), fileCountFor(merge.number) !== undefined ? plural(fileCountFor(merge.number)!, 'file') : undefined].filter(Boolean).join(' · ')}
-                      {merge.status && (
-                        <span className={`merge-note merge-${merge.status}`} title={merge.reason ?? merge.label}>
-                          {' · '}
-                          {(merge.status !== 'failed' && waitingForGithub(merge.reason)) || mergeNotes[merge.status]}
-                        </span>
-                      )}
-                      {indexNote(merge.index) && (
-                        <span className={`merge-note merge-index-${merge.index?.status}`} title={merge.index?.reason}>
-                          {' · '}
-                          {indexNote(merge.index)}
-                        </span>
-                      )}
-                    </span>
-                    {merge.status === 'failed' && merge.reason && <span className="merge-reason">{merge.reason}</span>}
+                    {(details || indexingStatus || (merge.status === 'failed' && merge.reason)) && (
+                      <span className="merge-meta">
+                        {details}
+                        {indexingStatus && <span className={`merge-note merge-index-${merge.index?.status}`} title={merge.index?.reason}>{details && ' · '}{indexingStatus}</span>}
+                        {merge.status === 'failed' && merge.reason && <span className="merge-reason">{details || indexingStatus ? ' · ' : ''}{merge.reason}</span>}
+                      </span>
+                    )}
                   </button>
                 </li>
               );
@@ -309,14 +318,17 @@ export function MergedPrs({
           </ul>
         </div>
       )}
-      {canLoadMore && (
-        <button type="button" className="merge-more" disabled={busy} onClick={() => void loadMore()}>
-          {busy ? 'Loading…' : nextCursor ? 'Load more' : 'Load older merges'}
-        </button>
-      )}
-      <p className="merge-count" role="status">
-        {rows.length} merged PRs loaded{term ? ' for this search' : ''}
-      </p>
+      {current && <div className="merge-footer">
+        <p className="merge-count" role="status">
+          {rows.length} merged PRs loaded{term ? ' for this search' : ''}
+        </p>
+        {canLoadMore && (
+          <button type="button" className="merge-more" disabled={busy} onClick={() => void loadMore()}>
+            {busy ? 'Loading.' : nextCursor ? 'Load more' : 'Load older merges'}
+            {!busy && <ChevronDown size={13} aria-hidden="true" />}
+          </button>
+        )}
+      </div>}
     </div>
   );
 }

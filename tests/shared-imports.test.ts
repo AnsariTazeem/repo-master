@@ -280,6 +280,34 @@ test('a merge that takes longer than its limit is reported with the reason inste
   }
 });
 
+test('a queued merge receives its own full time budget after acquiring a slot', async (context) => {
+  const root = mkdtempSync(join(tmpdir(), 'repo-master-slot-budget-'));
+  const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
+  const store = openStore(':memory:', []);
+  const real = createGithubClient({ fetch });
+  let first = true;
+  const github: typeof real = {
+    ...real,
+    commit: (...args) => {
+      if (!first) return real.commit(...args);
+      first = false;
+      // The first PR occupies the only slot until its own deadline; the other has not started yet.
+      return new Promise<never>((_, reject) => args[3]!.addEventListener('abort', () => reject(args[3]!.reason), { once: true }));
+    },
+  };
+  const importer = createImporter({ store, github, gitRoot: root, remoteUrl: () => small.path,
+    mergeConcurrency: 1, budget: { mergeMs: 2_000 } });
+  context.after(async () => {
+    await importer.idle();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  await createImportService({ store, github, importer, gitRoot: root }).submit({ url: 'https://github.com/acme/c1' }, 'ann');
+  await importer.idle();
+  const [repository] = store.repositories();
+  deepStrictEqual(repository.merges.map((merge) => merge.status).sort(), ['failed', 'ready']);
+});
+
 test('an import does not go idle until the work aborted at a merge limit has ended', async () => {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-merge-abort-'));
   const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
