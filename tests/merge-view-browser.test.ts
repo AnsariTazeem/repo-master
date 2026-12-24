@@ -31,7 +31,7 @@ after(async () => {
 });
 
 const isView = (url: string) => /\/merges\/\d+\/view$/.test(new URL(url).pathname);
-const isTree = (url: string) => new URL(url).pathname.endsWith('/tree') || new URL(url).pathname.endsWith('/map');
+const isBaseMap = (url: URL) => url.pathname === '/api/repositories/RocketChat/Rocket.Chat/map' && !url.searchParams.has('merge');
 
 test('opening a merged PR shows its files without waiting for the map or summary, and reopens from cache', async () => {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
@@ -58,21 +58,21 @@ test('opening a merged PR shows its files without waiting for the map or summary
     });
   });
 
+  // The revision map is shared between Explorer and a PR. Hold its initial read
+  // before navigation: opening a PR must not need a second map request.
+  let releaseMap!: () => void;
+  const allowMap = new Promise<void>((resolve) => { releaseMap = resolve; });
+  await page.route(isBaseMap, async (route: any) => {
+    await allowMap;
+    await route.continue();
+  });
+  const mapRequested = page.waitForRequest((req: any) => isBaseMap(new URL(req.url())), { timeout: viewCeilingMs });
+
   await page.goto(app.url);
   await page.getByLabel('Public GitHub URL').fill('https://github.com/RocketChat/Rocket.Chat');
   await page.getByRole('button', { name: 'Open repository', exact: true }).click();
   await page.getByRole('complementary', { name: 'Repository navigation' }).getByRole('button', { name: 'apps', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Merged PRs' }).click();
-  // Even on a slow map connection the PR report must remain available. Delay subsequent
-  // map/tree reads until the written summary arrives; the report uses the combined view.
-  let releaseMap!: () => void;
-  const allowMapReads = new Promise<void>((resolve) => { releaseMap = resolve; });
-  let mapReads = 0;
-  await page.route((url: URL) => isTree(url.href), async (route: any) => {
-    mapReads++;
-    await allowMapReads;
-    await route.continue();
-  });
   const open = async (number: number) => {
     await page.getByPlaceholder('PR number, title or author').fill(String(number));
     await page.getByRole('button', { name: new RegExp(`#${number}`) }).click();
@@ -80,7 +80,7 @@ test('opening a merged PR shows its files without waiting for the map or summary
   // Wait for the view response itself rather than a fixed interface state.
   const answered = page.waitForResponse((response: any) => isView(response.url()), { timeout: viewCeilingMs });
   await open(40991);
-  const viewResponse = await answered;
+  const [viewResponse] = await Promise.all([answered, mapRequested]);
   strictEqual(viewResponse.status(), 200);
 
   const slot = page.locator('.summary-slot');
@@ -94,7 +94,8 @@ test('opening a merged PR shows its files without waiting for the map or summary
   const report = page.getByRole('region', { name: 'Report dock' });
   await report.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
   strictEqual(new URL(page.url()).pathname, '/r/RocketChat/Rocket.Chat/pull/40991', 'the history entry opens a shareable PR Overview');
-  ok(mapReads > 0, 'the PR map starts loading alongside the report');
+  strictEqual(await page.locator('.map3d[data-ready="true"][data-highlight="true"]').count(), 0,
+    'the report and written summary are available while the requested map is still blocked');
   releaseMap();
   await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor();
   await report.getByText('Reworks how rooms open.').waitFor();
