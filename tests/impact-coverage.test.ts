@@ -1,3 +1,4 @@
+import { impactGraphInput } from '../src/client/map-evidence.ts';
 import { deepStrictEqual, match, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { describeImpactCoverage } from '../src/client/impact-coverage.ts';
@@ -137,4 +138,17 @@ test('does not present an edited file as additional file-level reach', () => {
   deepStrictEqual(model.counts, { directSymbols: 0, indirectSymbols: 0, fileReferenceFiles: 0 });
   strictEqual(model.affected, 'File-level references were found only in files changed by this PR; no additional symbols or files were identified.');
   strictEqual(model.findings[0].dependents.length, 1);
+});
+
+test('map links project the verified adjacent files, not a shortcut or a stale reference', () => {
+  const a = node('a'), b = node('b'), c = node('c'), other = node('other', c.path);
+  const valid = via(c, other, b, a);
+  const wrongSide = pathTo(node('stale'), a, comparison.before);
+  const disconnected = via(node('unresolved'), b, a);
+  disconnected.path[1] = { ...disconnected.path[1], from: node('different') };
+  const data = report([changed(a, [valid, valid, wrongSide, disconnected])], 1);
+  const projection = impactGraphInput(data, [{ path: a.path }]);
+  deepStrictEqual(projection.impacted, [c.path]);
+  deepStrictEqual(projection.impactEdges, [{ from: b.path, to: c.path }, { from: a.path, to: b.path }]);
+  deepStrictEqual(projection.findings[0].dependents.map(d => d.node.id), [c.id, c.id]);
 });

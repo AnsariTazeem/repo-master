@@ -22,14 +22,28 @@ const hash = /\b[0-9a-f]{8,40}\b/;
 const placeholders = /lorem|undefined|\bnull\b|NaN|\[object|TODO|placeholder/i;
 
 /** Moves over the map until a node is under the cursor; returns that point. */
-async function findNode(page: any) {
+async function findFileNode(page: any, previous?: { x: number; y: number }) {
   const box = await page.locator('.map3d canvas').boundingBox();
+  // Start where files are framed, not at the far edge of an empty canvas.
+  const points: { x: number; y: number }[] = [];
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const distance = (p: typeof middle) => (p.x-middle.x)**2 + (p.y-middle.y)**2;
   for (let y = box.y + 30; y < box.y + box.height - 10; y += 12) {
-    for (let x = box.x + 20; x < box.x + box.width - 10; x += 12) {
-      await page.mouse.move(x, y);
-      await page.waitForTimeout(25);
-      if (await page.locator('.map3d-hover:not([hidden])').count()) return { x, y };
-    }
+    for (let x = box.x + 20; x < box.x + box.width - 10; x += 12) points.push({ x, y });
+  }
+  points.sort((a,b) => distance(a)-distance(b));
+  if (previous) points.unshift(previous);
+  for (const { x, y } of points) {
+    await page.mouse.move(x, y);
+    // Picking itself and its demand-rendered annotation use animation
+    // frames. A fixed delay can read the preceding grid point on a slow GPU.
+    await page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    const hit = await page.locator('.map3d-hover').evaluate((el: HTMLElement, point: { x: number; y: number }) =>
+      !el.hidden && el.dataset.kind === 'file' &&
+      document.elementFromPoint(point.x, point.y)?.tagName === 'CANVAS' &&
+      Math.hypot(Number(el.dataset.nodeX) - point.x, Number(el.dataset.nodeY) - point.y) < 14, { x, y });
+    if (hit) return { x, y };
   }
   throw new Error('no node found under the cursor');
 }
@@ -139,17 +153,23 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await check('repository opened');
 
     const display = page.getByRole('group', { name: 'Map display' });
-    for (const name of ['Labels', 'Clusters']) {
-      await display.getByRole('button', { name, exact: true }).click();
-      strictEqual(await display.getByRole('button', { name, exact: true }).getAttribute('aria-pressed'), 'false');
-    }
-    await page.locator('.map3d-label').first().waitFor({ state: 'detached' });
-    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    const setLayer = async (name: string) => {
+      const trigger = display.getByRole('button', { name: 'Layers', exact: true });
+      const btn = display.getByRole('button', { name, exact: true });
+      if (await trigger.isVisible() && !(await btn.isVisible())) await trigger.click();
+      await btn.click();
+      const state = await btn.getAttribute('aria-pressed');
+      if (await trigger.isVisible()) await trigger.click();
+      return state;
+    };
+    for (const name of ['Labels', 'Clusters']) strictEqual(await setLayer(name), 'false');
+    await page.locator('.map-refined-label').first().waitFor({ state: 'detached' });
+    await setLayer('Edges');
     await page.locator('.map3d[data-edges="0"]').waitFor();
     await check('map toggles off');
-    for (const name of ['Labels', 'Edges', 'Clusters']) await display.getByRole('button', { name, exact: true }).click();
+    for (const name of ['Labels', 'Edges', 'Clusters']) await setLayer(name);
     ok(Number(await map.getAttribute('data-edges')) > 0, 'edges are drawn again');
-    await page.locator('.map3d-label').first().waitFor();
+    await page.locator('.map-refined-label:visible').first().waitFor();
 
     // The scene draws only on demand: once it settles, no further frames are drawn.
     await settle(page);
@@ -175,17 +195,17 @@ test('a visitor can follow the whole workflow in the browser', async () => {
       return rate;
     };
     const withEdges = await orbitRate();
-    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    await setLayer('Edges');
     await page.locator('.map3d[data-edges="0"]').waitFor();
     const withoutEdges = await orbitRate();
-    await display.getByRole('button', { name: 'Edges', exact: true }).click();
+    await setLayer('Edges');
     console.log(`orbit frame rate: ${withEdges.toFixed(1)} fps with edges, ${withoutEdges.toFixed(1)} fps without`);
     // The rate depends on the machine's graphics, so the check only asks that orbiting with edges keeps drawing.
     ok(withEdges > 0 && withoutEdges > 0, 'the map draws while orbiting');
     await settle(page);
 
     // The hover label belongs to the node under the cursor: it sits beside the node and names it.
-    const at = await findNode(page);
+    const at = await findFileNode(page);
     const hover = page.locator('.map3d-hover');
     const nodePath = (await hover.getAttribute('data-node'))!;
     const name = await page.locator('.map3d-hover-name').innerText();
@@ -196,14 +216,14 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     const nearestX = Math.max(labelBox.x, Math.min(nodeAt.x, labelBox.x + labelBox.width));
     const nearestY = Math.max(labelBox.y, Math.min(nodeAt.y, labelBox.y + labelBox.height));
     ok(Math.hypot(nearestX - nodeAt.x, nearestY - nodeAt.y) < 60, 'the label sits next to its node');
-    ok((await page.locator('.map3d-node-label').count()) === 0, 'other labels are hidden while hovering');
+    strictEqual(await page.locator('.map-hover-card:visible').count(), 1, 'only one pointer tooltip is shown; folder landmarks remain independent');
     strictEqual(await page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => canvas.style.cursor), 'pointer');
     await page.mouse.move(canvasBox.x + 2, canvasBox.y + 2);
     await page.locator('.map3d-hover[hidden]').waitFor({ state: 'attached' });
     strictEqual(await page.locator('.map3d canvas').evaluate((canvas: HTMLElement) => canvas.style.cursor), '');
 
     // Clicking selects the hovered node; 2D and 3D show the same graph and keep the selection.
-    const again = await findNode(page);
+    const again = await findFileNode(page, at);
     const clicked = (await hover.getAttribute('data-node'))!;
     await page.mouse.click(again.x, again.y);
     await page.locator(`.map3d[data-focus="${clicked}"]`).waitFor();
@@ -233,8 +253,11 @@ test('a visitor can follow the whole workflow in the browser', async () => {
 
     await row.click();
     await page.locator('.map3d[data-ready="true"][data-highlight="true"]').waitFor({ timeout: 90_000 });
+    const details = page.getByRole('button', { name: 'Details for PR #40991' });
+    if (await details.isVisible()) await details.click();
     const banner = page.getByRole('status', { name: 'Pull request summary' });
     ok((await banner.innerText()).includes('#40991'), 'the banner names the selected PR');
+    if (await details.isVisible()) await details.click();
     await check('merge highlighted in 3D');
 
     await display.getByRole('button', { name: 'Filter' }).click();
@@ -252,11 +275,15 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await filter.waitFor({ state: 'detached' });
     strictEqual(new URL(page.url()).pathname, pullRequestUrl, 'closing the filter keeps the PR Overview');
 
-    // Wide windows always show the legend; narrow ones put it behind an info button.
-    ok(!(await page.getByRole('button', { name: 'Colour legend' }).isVisible()), 'the legend needs no toggle on a wide window');
+    const guide = page.getByRole('button', { name: /^Map guide:/ });
+    strictEqual(await guide.getAttribute('aria-expanded'), 'false');
+    await guide.click();
     const legend = await page.getByRole('list', { name: 'Colours' }).innerText();
     ok(legend.includes('Changed') && legend.includes('Added'), 'the legend lists the colours in view');
     ok(!legend.includes('Deleted'), 'the legend leaves out colours not in view');
+    await page.getByRole('region', { name: 'Map coverage' }).waitFor();
+    await page.keyboard.press('Escape');
+    strictEqual(await guide.getAttribute('aria-expanded'), 'false');
 
     const dock = page.getByRole('region', { name: 'Report dock' });
     await dock.waitFor();
@@ -272,6 +299,8 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await check('file focused');
 
     const card = page.getByRole('region', { name: 'Selected file' });
+    strictEqual(await card.count(), 0, 'choosing a file outside the canvas does not cover the map');
+    await page.getByRole('button', { name: /Inspect selected file .*RoomProvider/ }).click();
     ok((await card.innerText()).includes('RoomProvider.tsx'), 'the node card shows the focused file');
     await check('node card');
     await card.getByRole('button', { name: 'Open diff' }).click();
@@ -309,8 +338,11 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await breakdown.getByRole('heading', { name: 'May be affected', exact: true }).waitFor();
     const directSymbols = breakdown.locator('[data-count=direct-symbols]');
     ok(Number(await directSymbols.innerText()) > 0, 'the indexed fixture has direct symbol-level dependents');
-    await banner.getByText(/changed symbols? ·/).waitFor();
-    ok(/\d+ impacted files?/.test(await banner.innerText()), 'the banner counts impacted files');
+    await guide.click();
+    const mapGuide = page.getByRole('region', { name: 'Map guide' });
+    await mapGuide.getByText(/changed symbols? ·/).waitFor();
+    ok(/\d+ other files? may be affected/.test(await mapGuide.innerText()), 'the guide counts other files with potential impact, not proven runtime effects');
+    await guide.click();
     await check('impact');
     await dock.getByRole('tab', { name: 'Diff' }).click();
     await dock.getByRole('button', { name: /useOpenRoom\.ts/ }).click();
@@ -469,19 +501,15 @@ for (const viewport of [
       ok(Math.min(panel.y, canvas.y + canvas.height) - canvas.y >= 80, 'a usable part of the map is visible above the report');
       ok(panel.height >= 120 && panel.y + panel.height <= viewport.height, 'the dock fits the viewport');
       await check('merge selected');
-      const legendToggle = page.getByRole('button', { name: 'Colour legend' });
+      const legendToggle = page.getByRole('button', { name: /^Map guide:/ });
       const colours = page.getByRole('list', { name: 'Colours' });
-      if (viewport.width < 600) {
-        ok(!(await colours.isVisible()), 'the legend starts hidden on a narrow window');
-        await legendToggle.click();
-        strictEqual(await legendToggle.getAttribute('aria-expanded'), 'true');
-        await colours.waitFor();
-        await check('legend opened');
-        await legendToggle.click();
-        await colours.waitFor({ state: 'hidden' });
-      } else {
-        ok(await colours.isVisible(), 'the legend is shown on a wide window');
-      }
+      ok(!(await colours.isVisible()), 'the guide does not cover the canvas by default');
+      await legendToggle.click();
+      strictEqual(await legendToggle.getAttribute('aria-expanded'), 'true');
+      await colours.waitFor();
+      await check('legend opened');
+      await legendToggle.click();
+      await colours.waitFor({ state: 'hidden' });
       await page.keyboard.press('Escape');
       await page.locator('.map3d[data-highlight="false"]').waitFor();
       strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');
@@ -568,4 +596,68 @@ test('the entry page retains the chosen theme and opens the requested repository
   } finally {
     await context.close();
   }
+});
+
+test('a narrow touch map can search, focus a folder, compare layouts and return focus without losing the PR', async () => {
+  const { context, page } = await visitor({ width: 320, height: 640 }, { hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    await page.goto(app.url + pullRequestUrl);
+    await page.getByRole('button', { name:'Open PR #40991', exact:true }).click();
+    const map = page.locator('.map3d[data-ready="true"]');
+    await map.waitFor({timeout:90000});
+    const explore = page.getByRole('button',{name:/^Explore map\b/});
+    const toolbarBounds = await map.evaluate((el: Element) => {
+      const bounds = el.getBoundingClientRect();
+      const buttons = [...el.querySelectorAll('.map3d-top button')].map(btn => btn.getBoundingClientRect()).filter(rect => rect.width && rect.height);
+      return buttons.every((r, i) => r.left >= bounds.left && r.right <= bounds.right && buttons.every((other, j) =>
+        i === j || Math.min(r.right, other.right) - Math.max(r.left, other.left) < 1 || Math.min(r.bottom, other.bottom) - Math.max(r.top, other.top) < 1));
+    });
+    ok(toolbarBounds, 'compact PR and layout controls fit inside the map without overlapping');
+    await explore.click();
+    const panel = page.getByRole('dialog',{name:'Explore visible map'});
+    await panel.waitFor();
+    const rect = await panel.boundingBox();
+    ok(rect && rect.y >= 0 && rect.y + rect.height <= 641 && rect.height >= 130, 'the finder is not clipped by the report pane');
+    const choose = async (name: string, layout: string) => {
+      const button = panel.getByRole('button',{name,exact:true});
+      await button.focus();
+      await button.press('Space');
+      await page.locator('.map3d[data-layout="' + layout + '"]').waitFor();
+      strictEqual(await button.getAttribute('aria-pressed'),'true');
+      strictEqual(await explore.getAttribute('aria-description'),'Current layout: ' + name);
+    };
+    const options=panel.getByRole('group',{name:'Map layout'}).getByRole('button');
+    deepStrictEqual(await options.allTextContents(), ['Spatial','Folder Atlas']);
+    const before=await map.getAttribute('data-visible-files');
+    await choose('Folder Atlas','folders');
+    strictEqual(await map.getAttribute('data-visible-files'),before,'layout preserves eligible files');
+    await choose('Spatial','refined');
+    strictEqual(await map.getAttribute('data-visible-files'),before);
+    strictEqual(await map.locator('canvas').count(),1,'both layouts share one canvas');
+    await choose('Folder Atlas','folders');
+    const firstFolder = panel.getByRole('button',{name:/^Focus folder /}).first();
+    const folderName = (await firstFolder.getAttribute('aria-label'))!.slice('Focus folder '.length);
+    await firstFolder.click();
+    strictEqual(await map.getAttribute('data-folder'),folderName);
+    await panel.getByRole('button',{name:'Repository',exact:true}).click();
+    strictEqual(await map.getAttribute('data-folder'),'');
+    const input = panel.getByRole('textbox',{name:'Find visible files or folders'});
+    await input.fill('path-missing-from-this-bounded-view');
+    await panel.getByRole('status').filter({hasText:'No matches'}).waitFor();
+    await input.press('Escape');
+    await panel.waitFor({state:'detached'});
+    ok(await explore.evaluate((el:HTMLElement)=>document.activeElement === el),'Escape restores the map navigator trigger');
+    strictEqual(new URL(page.url()).pathname,pullRequestUrl);
+
+    await explore.press('Enter');
+    await input.fill('RoomProvider');
+    await panel.getByRole('button', { name: /^Inspect file .*RoomProvider/ }).first().press('Enter');
+    const inspector = page.getByRole('dialog', { name: 'Map file details' });
+    await inspector.waitFor();
+    await inspector.getByRole('button', { name: 'Close file details' }).press('Escape');
+    await inspector.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.classList.contains('map-nav-trigger'));
+    strictEqual(new URL(page.url()).pathname, pullRequestUrl, 'closing the inspector must not leave the selected PR');
+    strictEqual(await map.getAttribute('data-visible-files'), before);
+  } finally { await context.close(); }
 });

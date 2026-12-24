@@ -4,8 +4,8 @@ import type { ChangedPath } from '../../server/git/landed-changes.ts';
 import { readPackageMap, readTree, type ImpactReport, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { isPending } from '../format.ts';
-import { collectRepositoryFiles } from '../repository-graph.ts';
-import { Map3dView } from './map-3d.tsx';
+import { collectRepositorySample } from '../repository-graph.ts';
+import { Map3dView, type MapVisit } from './map-3d.tsx';
 import { ImpactPathMap, type ImpactPathSelection } from './impact.tsx';
 import { RepositoryMap } from './repository-map.tsx';
 import { PackageMapView } from './package-map.tsx';
@@ -39,12 +39,14 @@ export function LandedMap({
   impact?: ImpactPathSelection;
   /** Impact report shown on the map while the Impact tab is active. */
   impactReport?: ImpactReport;
+  /** Already loaded evidence, used only by the single-reference lens. */
   /** Opens the Diff for a file. */
   onOpenDiff?: (path: string) => void;
   onAskInChat?: (path: string) => void;
   onClear: () => void;
   onSelectEdge: (index: number) => void;
 }) {
+  const visit = useMemo<MapVisit>(() => ({}), [repository?.id, merge?.number, head?.state === 'ready' ? head.value : undefined]);
   const directory = useWorkspace((state) => state.mapDirectory);
   const revision = head?.state === 'ready' ? head.value : undefined;
   const headUnavailable = head && head.state !== 'loading' && !revision && !isPending(repository?.status);
@@ -57,11 +59,13 @@ export function LandedMap({
   const decided = !!packages && packages.state !== 'loading';
   const highlighted = useLoad(
     repository && revision && large && merge ? (signal) => readPackageMap(repository, revision, merge.number, signal) : undefined,
-    `package-map:${repository?.id}:${revision}:${merge?.number}`,
+    // The PR may already be selected when the base package-map request finishes.
+    // Enabling the scoped read must change the key even if the revision and PR are unchanged.
+    `package-map:${repository?.id}:${revision}:${large ? merge?.number : 'waiting'}`,
   );
-  const packageMap = large && (highlighted?.state === 'ready' ? highlighted.value : large);
+  const packageMap = large && (merge ? (highlighted?.state === 'ready' ? highlighted.value : undefined) : large);
   const repositoryFiles = useLoad(
-    repository && revision && decided && !large ? (signal) => collectRepositoryFiles((path) => readTree(repository, revision, path, signal).then((level) => level.entries)) : undefined,
+    repository && revision && decided && !large ? (signal) => collectRepositorySample((path) => readTree(repository, revision, path, signal)) : undefined,
     `map-files:${repository?.id}:${revision}:${decided && !large}`,
   );
   const landed = inventory?.state === 'ready' && inventory.value.state === 'available' ? inventory.value.files : noFiles;
@@ -69,8 +73,15 @@ export function LandedMap({
 
   let body;
   if (!repository) body = null;
-  else if (impact) body = <ImpactPathMap selection={impact} comparison={impactReport?.comparison} onSelectEdge={onSelectEdge} />;
-  else if (revision && packageMap) {
+  else if (impact) body = <><button type="button" className="map-proof-return" onClick={() => {
+    workspaceStore().getState().setImpactSelection(undefined);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.map-nav-trigger')?.focus());
+  }}>Back to map</button><ImpactPathMap selection={impact} comparison={impactReport?.comparison} onSelectEdge={onSelectEdge} /></>;
+  else if (revision && large && merge && !packageMap) {
+    body = highlighted?.state === 'error'
+      ? <Notice title="PR package highlights unavailable">The changed packages could not be loaded. Use the report below to inspect this PR.</Notice>
+      : <Skeleton label="Reading PR package changes…" rows={5} />;
+  } else if (revision && packageMap) {
     body = (
       <PackageMapView
         repository={repository}
@@ -88,17 +99,23 @@ export function LandedMap({
     );
   } else if (!revision || !repositoryFiles || repositoryFiles.state === 'loading') {
     body = <Skeleton label="Reading the repository tree…" rows={5} />;
-  } else if (!repositoryFiles.value.length && !files.length) {
-    body = <p role="status">The default branch has no files to map.</p>;
+  } else if (!repositoryFiles.value.files.length && !files.length) {
+    const sample = repositoryFiles.value;
+    if (sample.unreadDirectories || sample.unvisitedDirectories || sample.omittedEntries || sample.fileLimitReached) {
+      body = <Notice title="No files in this map sample">Some folders were not read. Use Explorer to open a folder directly.</Notice>;
+    } else {
+      body = <p role="status">The default branch has no files to map.</p>;
+    }
   } else {
     const open = merge ? onOpenDiff : onSelectPath;
     body = (
-      <Map3dView
+      <Map3dView key={repository.id + ':' + revision + ':' + (merge?.number ?? '')} visit={visit}
         repository={repository}
         merge={merge}
         revision={revision}
         files={files}
-        repositoryFiles={repositoryFiles.value}
+        repositoryFiles={repositoryFiles.value.files}
+        sample={repositoryFiles.value}
         impact={impactReport}
         selectedPath={selectedPath}
         onSelectPath={impactReport ? onSelectPath : open}

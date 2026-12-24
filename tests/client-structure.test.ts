@@ -39,12 +39,12 @@ test("the Diff comparison shows short revisions only", () => {
   }
 });
 
-test("the 3D scene adds a bloom pass and stays dark in both themes", () => {
-  const canvas = read("panels/map-3d-canvas.tsx");
-  assert.match(canvas, /UnrealBloomPass/);
-  assert.match(canvas, /EffectComposer/);
-  assert.match(canvas, /attach="background"/);
-  assert.match(read("style.css"), /\[data-theme='light'\] \.map3d \{[^}]*--background: oklch\(0\.145 0 0\)/);
+test("both workspace projections use the themed, unbloomed surface and matching legend", () => {
+  const canvas = read("panels/map-3d-canvas.tsx"), panel = read("panels/map-3d.tsx");
+  assert.match(canvas, /args=\{\[spatialInk\[props.theme \?\? 'light'\]\.background\]\}/);
+  assert.match(canvas, /<CountDrawnFrames \/>/);
+  assert.doesNotMatch(canvas, /EffectComposer|UnrealBloomPass/);
+  assert.match(panel, /spatialInk\[theme\]\[status\]/);
 });
 
 test("unfinished easing snaps to its targets after a deadline so the frame loop can go idle", () => {

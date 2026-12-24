@@ -1,0 +1,20 @@
+.map-file-sheet:not([open]) { display:none; }
+.map-file-sheet::backdrop {background:rgb(12 15 18 / .32);}
+.workspace-enter .map3d .map-file-sheet:modal {
+  position:fixed; inset:auto 8px max(8px,env(safe-area-inset-bottom)); margin:0; box-sizing:border-box;
+  inline-size:calc(100vw - 16px); max-inline-size:none; max-block-size:min(70dvh,30rem);
+  overflow:auto; overscroll-behavior:contain; padding:0; color:var(--shell-ink);
+  background:var(--shell-field,var(--card)); border:1px solid var(--shell-rule,var(--border)); border-radius:8px;
+}
+.workspace-enter .map3d .map-file-sheet .map3d-card {
+  position:static; inset:auto; inline-size:100%; max-inline-size:none; border:0; border-radius:0; padding:12px;
+  background:transparent; display:flex; flex-direction:column; gap:8px; animation:none;
+}
+.workspace-enter .map3d .map-file-sheet .map3d-card-head {display:flex;align-items:center;justify-content:space-between;gap:6px;}
+.workspace-enter .map3d .map-file-sheet .map3d-card-head code {min-inline-size:0;overflow-wrap:anywhere;}
+.workspace-enter .map3d .map-file-sheet .map3d-card-meta {align-self:flex-start;}
+.workspace-enter .map3d .map-file-sheet .map3d-close {flex:none;}
+.workspace-enter .map3d .map-file-sheet .map3d-card-actions {display:flex; flex-wrap:wrap;gap:4px;}
+.map-inspect-file {position:absolute;bottom:8px;left:8px;max-width:calc(100% - 110px);min-height:44px;
+ display:inline-flex;gap:5px;align-items:center;background:var(--shell-field);color:var(--shell-ink);border:1px solid var(--shell-rule);border-radius:6px;}
+.map-inspect-file span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}

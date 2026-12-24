@@ -38,8 +38,10 @@ export function PackageMapView({
     <div className="repository-map package-map">
       <p className="package-map-summary" role="status">
         {plural(map.totalPackages, 'package')}, {plural(map.totalFiles, 'file')}
-        {mergeNumber !== undefined && `. PR #${mergeNumber} changes ${plural(changed, 'package')}; ${plural(dependents, 'package')} depend on them`}
-        {map.aggregated && `. The ${plural(map.aggregated.packages, 'smallest package')} are grouped into one block`}
+        {mergeNumber !== undefined && (map.aggregated
+          ? `. Among the individually shown packages, ${changed} changed in PR #${mergeNumber} and ${dependents} reference a changed package`
+          : `. PR #${mergeNumber} changes ${plural(changed, 'package')}; ${plural(dependents, 'package')} depend on them`)}
+        {map.aggregated && `. The ${plural(map.aggregated.packages, 'remaining package')} are grouped into one block`}
         {map.partial && `. ${map.partial}`}
       </p>
       <ul className="tree-blocks" aria-label={`Packages of ${repository.name}`}>

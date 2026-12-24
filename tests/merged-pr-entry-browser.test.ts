@@ -390,11 +390,12 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     const box = await dock.boundingBox();
     const mapBox = await map.boundingBox();
     ok(box && mapBox && box.y - mapBox.y >= 96, 'the map has visible room above the report');
-    strictEqual(box.height, 320, 'the bottom dock keeps its original default height');
+    const initialDock = Math.min(320, Math.max(168, page.viewportSize()!.height * 35 / 100));
+    strictEqual(box.height, initialDock, 'the initial desktop dock leaves room for the map');
     const resize = dock.getByRole('separator', { name: 'Resize report' });
     await resize.focus();
     await page.keyboard.press('ArrowUp');
-    strictEqual((await dock.boundingBox())?.height, 344, 'keyboard resizing adds 24px');
+    strictEqual((await dock.boundingBox())?.height, initialDock + 24, 'keyboard resizing adds 24px to the visible height');
     const handle = await resize.boundingBox();
     ok(handle);
     const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
@@ -402,7 +403,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await page.mouse.down();
     await page.mouse.move(x, y + 60, { steps: 3 });
     await page.mouse.up();
-    ok(((await dock.boundingBox())?.height ?? Infinity) < 320, 'dragging down shrinks the dock');
+    ok(((await dock.boundingBox())?.height ?? Infinity) < initialDock, 'dragging down shrinks the dock below its initial height');
     await dock.getByRole('tab', { name: 'Impact' }).click();
     strictEqual(page.url(), `${origin}/r/acme/app/pull/7/impact`);
     await dock.getByRole('tab', { name: 'Diff' }).click();

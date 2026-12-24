@@ -1,0 +1,68 @@
+.workspace-enter .map-nav { position: relative; }
+.workspace-enter .map3d-top .map-nav-trigger { display: flex; align-items: center; border: 1px solid var(--shell-rule); background: var(--shell-field); }
+.workspace-enter .map-nav-panel {
+  position: absolute; z-index: 5; inset: calc(100% + 5px) auto auto 0; inline-size: min(20rem, 90vw);
+  display: flex; flex-direction: column; gap: 5px; max-block-size: min(24rem, 100% + 20rem);
+  padding: 10px; border: 1px solid var(--shell-rule); border-radius: 6px;
+  background: var(--shell-field); color: var(--shell-ink); box-shadow: 0 5px 16px #0002;
+  overflow-y: auto; overscroll-behavior: contain; pointer-events: auto;
+}
+.workspace-enter .map-nav-head, .workspace-enter .map-nav-layout { display:flex; gap:4px; align-items:center; }
+.workspace-enter .map-nav-head strong, .workspace-enter .map-nav-layout > span { margin-inline-end:auto; }
+.workspace-enter .map-nav-panel .map-nav-head button { margin-inline-start:auto; }
+.workspace-enter .map-nav-panel button { min-height:28px; }
+.workspace-enter .map-nav-search { display:flex; align-items:center; gap:5px; border:1px solid var(--shell-rule); padding:5px; border-radius:4px; }
+.workspace-enter .map-nav-search input { background:transparent; color:inherit; border:0; min-width:0; flex:1; font: inherit; }
+.workspace-enter .map-nav-search:focus-within { outline:2px solid var(--shell-ink); outline-offset:1px; }
+.workspace-enter .map-nav-search input:focus-visible { outline:none; }
+.workspace-enter .map-nav-count, .workspace-enter .map-nav-hint { margin:0; color:var(--shell-quiet); line-height:1.4; font-size:.8rem; }
+.workspace-enter .map-nav-results { list-style:none; padding:0; margin:0; overflow-y:auto; min-height:64px; max-height:9rem; }
+.workspace-enter .map-nav-results button { display:flex; align-items:center; justify-content:flex-start; inline-size:100%; text-align:start; }
+.workspace-enter .map-nav-results span { font-family:var(--workspace-mono); font-size:.8rem; overflow-wrap:anywhere; }
+.workspace-enter .map-nav-results svg { flex:none; }
+.workspace-enter .map-nav-crumbs { display:flex; align-items:center; flex-wrap:wrap; }
+.workspace-enter .map-nav-crumbs span { display:inline-flex; align-items:center; min-width:0; }
+.workspace-enter .map-nav-crumbs button { overflow-wrap:anywhere; }
+.workspace-enter .map-nav-layout { border-top:1px solid var(--shell-rule); padding-top:4px; }
+.workspace-enter .map-nav-fit { align-self:flex-start; display:flex; align-items:center; }
+.workspace-enter .map3d-scope { position:absolute; bottom:8px; left:8px; z-index:1; max-width:65%; }
+.workspace-enter .map3d-scope button { display:flex; align-items:center; gap:5px; padding:4px 6px; color:var(--shell-ink); background:var(--shell-field); border:1px solid var(--shell-rule); border-radius:6px; max-width:100%; }
+.workspace-enter .map3d-scope span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.workspace-enter .map3d-scope svg { flex:none; }
+@media (max-width: 550px) {
+  .workspace-enter .map-nav { position:static; }
+  .workspace-enter .map-nav-trigger span { display:none; }
+  .workspace-enter .map-nav-panel { inset:calc(var(--workspace-control-height,32px) + 12px) 0 auto; inline-size:100%; max-block-size:calc(100% - var(--workspace-control-height,32px) - 12px); }
+}
+@media (pointer:coarse) {
+  .workspace-enter .map-nav-trigger, .workspace-enter .map-nav-panel button, .workspace-enter .map3d-scope button { min-height:44px; min-width:44px; }
+}
+.workspace-enter .map3d { container-type:size; }
+.workspace-enter .map-nav-panel { max-block-size:min(24rem,calc(100cqh - 60px)); }
+.workspace-enter .map3d-card .map3d-source, .workspace-enter .map-proof-return { font:550 .8rem/1.4 var(--workspace-sans); color:var(--shell-ink); border:1px solid var(--shell-rule); border-radius:6px; background:var(--shell-field); padding:4px 7px; text-decoration:none; }
+.workspace-enter .map-proof-return { align-self:flex-start; margin:4px 8px; }
+.workspace-enter .map3d-source:focus-visible, .workspace-enter .map-proof-return:focus-visible, .workspace-enter .map3d-scope button:focus-visible { outline:2px solid var(--shell-ink); outline-offset:1px; }
+@media (pointer:coarse) { .workspace-enter .map3d-source, .workspace-enter .map-proof-return { display:inline-flex; align-items:center; min-height:44px; } }
+@media (min-width:551px) {
+  .workspace-enter .map-nav { position:static; }
+  .workspace-enter .map-nav-panel { inset:calc(100% + 5px) 0 auto auto; inline-size:min(20rem,calc(100cqw - 16px)); }
+}
+.workspace-enter dialog.map-nav-panel { margin:0; }
+.workspace-enter dialog.map-nav-panel:not([open]) { display:none; }
+@media(max-width:550px) {
+  .workspace-enter .map-nav-panel:modal {
+    position:fixed; inset:auto 8px max(8px,env(safe-area-inset-bottom));
+    inline-size:calc(100% - 16px); max-inline-size:none;
+    max-block-size: min(76dvh, 32rem); padding:12px;
+  }
+  .map-nav-panel::backdrop { background:rgb(0 0 0 / .35); }
+  .workspace-enter .map-nav-panel:modal .map-nav-results { min-height:4rem; max-height: min(30dvh, 14rem); }
+}
+/* Use the instrument's actual width. Side panes can leave a compact canvas even on a laptop. */
+@container (min-width:551px) and (max-width:880px) {
+  .workspace-enter .map3d-top { flex-wrap:nowrap; }
+  .workspace-enter .map3d .map3d-top > button.map3d-compact-context { flex:none; display:inline-flex; align-items:center; align-self:center; border-color:var(--shell-rule); background:var(--shell-field); }
+  .workspace-enter .map3d-top .map3d-banner { display:none; }
+  .workspace-enter .map3d-top[data-compact-panel='context'] .map3d-banner { display:flex; position:absolute; z-index:4; inset:calc(100% + 3px) auto auto 0; flex-direction:column; align-items:flex-start; max-inline-size:min(24rem,85cqw); }
+  .workspace-enter .map3d-top[data-compact-panel='context'] .map3d-banner-title { white-space:normal; }
+}

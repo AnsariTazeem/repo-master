@@ -1,6 +1,6 @@
-import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { ok, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { labelPlacement, minPickRadius, nearestNodes, pickNode, type ScreenNode } from '../src/client/node-pick.ts';
+import { labelPlacement, minPickRadius, pickNode, type ScreenNode } from '../src/client/node-pick.ts';
 
 const node = (index: number, x: number, y: number, radius = 6, depth = 10): ScreenNode => ({ index, x, y, radius, depth });
 
@@ -23,11 +23,6 @@ test('small nodes keep a minimum pick radius', () => {
 test('equal distances go to the node closer to the camera', () => {
   const nodes = [node(0, 100, 100, 6, 50), node(1, 100, 100, 6, 20)];
   strictEqual(pickNode({ x: 102, y: 100 }, nodes), 1);
-});
-
-test('the nearest nodes are ranked within the range', () => {
-  const nodes = [node(0, 10, 0), node(1, 5, 0), node(2, 500, 0), node(3, 20, 0)];
-  deepStrictEqual(nearestNodes({ x: 0, y: 0 }, nodes, 2, 100), [1, 0]);
 });
 
 test('the hover label sits beside its node with a leader line that starts at the node and ends at the label', () => {

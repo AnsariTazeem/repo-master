@@ -254,6 +254,7 @@
   .report.dock .dock-toggle { right: 4px; }
   .report.dock [role='tablist'] { padding-inline-end: 96px; }
   .report.dock .dock-handle { height: 16px; }
+  .report.dock.is-open :is(.dock-close,.dock-toggle) { top: 16px; }
   .report.dock .dock-handle::after { top: 6px; }
   .report.dock:not(.is-open) :is(.dock-close,.dock-toggle) { top: 0; }
 }

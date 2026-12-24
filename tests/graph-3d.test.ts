@@ -163,7 +163,7 @@ test('WebGL is reported unavailable outside a browser', () => {
 });
 
 import { filterNodeIds, highlightedIds, languageOf, presentStatuses } from '../src/client/graph-3d.ts';
-import { collectRepositoryFiles } from '../src/client/repository-graph.ts';
+import { collectRepositorySample } from '../src/client/repository-graph.ts';
 
 const repoFiles = ['README.md', 'apps/meteor/client/room.ts', 'apps/meteor/server/boot.ts', 'packages/core/index.ts', 'packages/ui/panel.tsx', 'packages/ui/theme.css'];
 
@@ -203,10 +203,10 @@ test('the repository crawl reads folders breadth first within its limits', async
     a: [{ path: 'a/b', kind: 'directory' }, { path: 'a/one.ts', kind: 'file' }],
     'a/b': [{ path: 'a/b/two.ts', kind: 'file' }],
   };
-  const read = async (directory: string) => tree[directory];
-  deepStrictEqual(await collectRepositoryFiles(read), ['a/b/two.ts', 'a/one.ts', 'z.md']);
-  deepStrictEqual(await collectRepositoryFiles(read, { requests: 2, files: 10, parallel: 1 }), ['a/one.ts', 'z.md']);
-  deepStrictEqual(await collectRepositoryFiles(read, { requests: 9, files: 1, parallel: 1 }), ['z.md']);
+  const read = async (directory: string) => ({ entries: tree[directory], omitted: 0 });
+  deepStrictEqual((await collectRepositorySample(read)).files, ['a/b/two.ts', 'a/one.ts', 'z.md']);
+  deepStrictEqual((await collectRepositorySample(read, { requests: 2, files: 10, parallel: 1 })).files, ['a/one.ts', 'z.md']);
+  deepStrictEqual((await collectRepositorySample(read, { requests: 9, files: 1, parallel: 1 })).files, ['z.md']);
 });
 
 test('the frame key changes once the highlighted files are known', async () => {

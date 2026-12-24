@@ -1,10 +1,4 @@
-import { Color } from 'three';
 import type { Graph3d, Graph3dEdge } from './graph-3d.ts';
-
-/** Colour of each kind of edge at full brightness. */
-export const edgeColors = { parent: '#64748b', impact: '#f59e0b' } as const;
-/** Brightness of an edge outside the focus or the highlighted set, and of the two kinds inside it. */
-export const edgeLevels = { dim: 0.14, parent: 0.55, impact: 1 } as const;
 
 /**
  * The strongest edges, at most `limit`. Impact edges come before folder edges; within a kind the edges between
@@ -20,19 +14,6 @@ export function strongestEdges(graph: Pick<Graph3d, 'nodes'>, edges: readonly Gr
     .slice(0, limit)
     .sort((left, right) => left.order - right.order)
     .map(({ edge }) => edge);
-}
-
-/** Brightness of one edge: bright when it is inside the focus and touches the highlighted set, dim otherwise. */
-export const edgeLevel = (kind: Graph3dEdge['kind'], near: boolean): number => (near ? edgeLevels[kind] : edgeLevels.dim);
-
-/** Writes the two vertex colours of every edge; returns the number of floats written. */
-export function writeEdgeColors(target: Float32Array, edges: readonly Graph3dEdge[], near: (edge: Graph3dEdge) => boolean): number {
-  const paint = new Color();
-  edges.forEach((edge, index) => {
-    paint.set(edgeColors[edge.kind]).multiplyScalar(edgeLevel(edge.kind, near(edge)));
-    for (const vertex of [0, 1]) target.set([paint.r, paint.g, paint.b], (index * 2 + vertex) * 3);
-  });
-  return edges.length * 6;
 }
 
 /**

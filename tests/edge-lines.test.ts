@@ -1,6 +1,6 @@
-import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, ok } from 'node:assert/strict';
 import { test } from 'node:test';
-import { edgeLevels, strongestEdges, writeEdgeColors, writeEdgePositions } from '../src/client/edge-lines.ts';
+import { strongestEdges, writeEdgePositions } from '../src/client/edge-lines.ts';
 import type { Graph3dEdge, Graph3dNode } from '../src/client/graph-3d.ts';
 
 const node = (id: string, size: number) => ({ id, size }) as Graph3dNode;
@@ -16,17 +16,6 @@ test('the strongest edges survive a limit: impact edges first, then edges betwee
   const edges = [edge('a', 'b'), edge('c', 'd'), edge('a', 'e'), edge('b', 'e', 'impact'), edge('a', 'c')];
   deepStrictEqual(strongestEdges({ nodes }, edges, 3), [edge('c', 'd'), edge('b', 'e', 'impact'), edge('a', 'c')]);
   deepStrictEqual(strongestEdges({ nodes }, edges, 1), [edge('b', 'e', 'impact')]);
-});
-
-test('edge colours cover both vertices and dim the edges outside the focus', () => {
-  const edges = [edge('a', 'b'), edge('b', 'c', 'impact')];
-  const colours = new Float32Array(edges.length * 6);
-  strictEqual(writeEdgeColors(colours, edges, () => true), 12);
-  deepStrictEqual([...colours.slice(0, 3)], [...colours.slice(3, 6)]);
-  const bright = colours[6];
-  writeEdgeColors(colours, edges, (item) => item.kind === 'parent');
-  ok(colours[6] < bright && colours[6] > 0);
-  ok(Math.abs(colours[6] / bright - edgeLevels.dim / edgeLevels.impact) < 1e-3);
 });
 
 test('edge positions follow the nodes and grow with progress', () => {

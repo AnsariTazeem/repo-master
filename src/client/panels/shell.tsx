@@ -279,7 +279,13 @@ export function MapBar({
             : <span className="map-bar-repo">{repository.id}</span>}
           {merge && (
             <>
-              <span className="map-bar-pr">#{merge.number}</span>
+              <button key={merge.number} type="button" className="map-bar-pr" aria-label={`Details for PR #${merge.number}`}
+                popoverTarget="map-selected-pr" title="Pull request details">#{merge.number}<ChevronDown size={12} aria-hidden="true" /></button>
+              <div key={`details-${merge.number}`} id="map-selected-pr" className="map-pr-details" popover="auto" role="status" aria-label="Pull request summary">
+                <strong>#{merge.number} {merge.title}</strong>
+                <p>{[merge.author, merge.mergedAt && new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(merge.mergedAt))].filter(Boolean).join(' · ')}</p>
+                {onReturn && <button type="button" onClick={onReturn}>Back to repository</button>}
+              </div>
               {merge.title && <span className="map-bar-title">{merge.title}</span>}
               {reportClosed && (
                 <button type="button" className="show-report" onClick={onShowReport}>
