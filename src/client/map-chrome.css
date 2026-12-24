@@ -313,3 +313,43 @@
   }
   .workspace-enter .map3d-compact-context svg { flex: none; }
 }
+
+/* Selected PR metadata belongs to the workspace strip, not to a second card
+   floating over the same PR's graph. Native popover handles dismissal and focus. */
+.workspace-enter .map-bar button.map-bar-pr {
+  display:inline-flex; align-items:center; gap:2px; min-height:26px; padding:1px 4px;
+  border:1px solid transparent; border-radius:6px; background:transparent; color:var(--shell-ink);
+  anchor-name:--map-pr-trigger;
+}
+.workspace-enter .map-bar button.map-bar-pr:is(:hover,:focus-visible) {border-color:var(--shell-rule); background:var(--shell-wash);}
+.workspace-enter .map-pr-details {
+  margin:0; position:fixed; inset:5rem auto auto max(8px,calc((100vw - min(22rem,96vw))/2));
+  width:min(22rem,calc(100vw - 16px)); padding:10px 12px; box-sizing:border-box; white-space:normal;
+  border:1px solid var(--shell-rule); border-radius:6px; background:var(--shell-field); color:var(--shell-ink);
+  box-shadow:0 4px 18px rgb(0 0 0 / .10); font:500 .85rem/1.45 var(--workspace-sans,system-ui,sans-serif);
+}
+@supports (top:anchor(bottom)) {
+  .workspace-enter .map-pr-details {position-anchor:--map-pr-trigger; top:calc(anchor(bottom) + 4px); left:clamp(8px,anchor(left),calc(100vw - min(22rem,calc(100vw - 16px)) - 8px));}
+}
+.workspace-enter .map-pr-details p {margin:.3rem 0; color:var(--shell-quiet);}
+.workspace-enter .map-pr-details button {min-height:28px; border:0; padding:0; background:transparent; color:var(--shell-ink); font:inherit; text-decoration:underline; text-underline-offset:3px;}
+.workspace-enter .map3d .map3d-top {justify-content:flex-end;}
+.workspace-enter .map3d .map3d-top .map3d-controls {margin:0; padding:0; gap:3px;}
+@container (max-width: 820px) {
+  .workspace-enter .map3d .map3d-top .map3d-compact-layers {display:inline-flex;}
+  .workspace-enter .map3d .map3d-top .map3d-layer-options { display:none; }
+  .workspace-enter .map3d .map3d-top[data-compact-panel='layers'] .map3d-layer-options {
+    display:inline-flex; position:absolute; inset:calc(var(--workspace-control-height,32px) + 5px) 0 auto auto;
+    max-height:calc(100cqh - 3rem); overflow:auto; z-index:4;
+  }
+}
+@media(min-width:1100px) {
+  /* A reader's manual split is never overridden. The map and report always
+     use the same default height, so shrinking the dock never leaves a gap. */
+  .workspace-enter .center.dock-open:not([data-dock-sized]) { --map-initial-report: clamp(168px, 35dvh, var(--dock-height)); }
+  .workspace-enter .center.dock-open:not([data-dock-sized]) > .report.dock.is-open { height:var(--map-initial-report); }
+  .workspace-enter .center.dock-open:not([data-dock-sized]) > .map-area { padding-bottom:calc(var(--map-initial-report) + .8rem); }
+}
+@media(pointer:coarse) {
+  .workspace-enter .map-bar button.map-bar-pr, .workspace-enter .map-pr-details button {min-height:44px; min-width:44px;}
+}

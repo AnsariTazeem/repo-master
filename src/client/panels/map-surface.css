@@ -1,0 +1,8 @@
+/* Both projections use one theme surface and one visual key. */
+/* The backing surface also sits below the DOM label layer while WebGL starts. */
+.workspace-enter .map3d:is([data-layout='refined'],[data-layout='folders']) { background:var(--spatial-bg); }
+.map-refined-hover .map3d-hover-leader line { stroke:var(--spatial-label); }
+.map-refined-hover .map3d-hover-name {
+  background:var(--shell-field,var(--card)); color:var(--spatial-ink); border-color:var(--shell-rule,var(--border));
+  font-family:var(--font-mono,monospace); font-size:.75rem; border-radius:4px;
+}

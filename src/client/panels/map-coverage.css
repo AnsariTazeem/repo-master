@@ -1,0 +1,31 @@
+.map-edge-key { width: .8rem; height: 0; border-top: 2px solid; }
+.map-edge-key-folder { border-color: #64748b; }
+.map-edge-key-reference { border-color: #f59e0b; }
+.workspace-enter .map3d-guide {
+  position:absolute; inset:auto 0 calc(100% + 5px) auto; box-sizing:border-box;
+  width:min(19rem,calc(100cqw - 18px)); max-height:calc(100cqh - 3.75rem);
+  overflow:auto; overscroll-behavior:contain; padding:12px; border:1px solid var(--shell-rule);
+  border-radius:var(--workspace-control-radius,6px); color:var(--shell-ink);
+  background:var(--shell-field); box-shadow:0 4px 18px rgb(0 0 0 / .10);
+  line-height:1.45; font:500 .8125rem/1.5 var(--workspace-sans,system-ui,sans-serif);
+}
+.workspace-enter .map3d-guide p { margin:.25rem 0; }
+.workspace-enter .map3d .map3d-guide .map3d-legend-card {
+  position:static; display:flex; flex-wrap:wrap; gap:3px 10px; list-style:none;
+  padding:3px 0; border:0; box-shadow:none; background:transparent; margin:3px 0; font:inherit;
+}
+.workspace-enter .map-coverage-note {border-top:1px solid var(--shell-rule); margin:7px 0 0; padding:7px 0 0;}
+.workspace-enter .map-coverage-note ul {padding-left:1.2rem; margin:3px 0;}
+.workspace-enter .map3d .map3d-legend { z-index:4; }
+.workspace-enter .map3d .map3d-legend-toggle, .workspace-enter .map-inspect-file {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; width:auto;
+  min-height:30px; height:auto; padding:3px 8px; border:1px solid var(--shell-rule); border-radius:6px;
+  background:var(--shell-field); color:var(--shell-quiet); font:550 .8rem/1.3 var(--workspace-sans,system-ui,sans-serif);
+}
+.workspace-enter .map3d .map3d-legend-toggle:is(:hover,:focus-visible), .workspace-enter .map-inspect-file:is(:hover,:focus-visible) { color:var(--shell-ink); border-color:var(--shell-edge); }
+.workspace-enter .map3d-legend-toggle:focus-visible, .workspace-enter .map-inspect-file:focus-visible { outline:2px solid var(--shell-ink); outline-offset:1px; }
+.workspace-enter .map-inspect-file { max-width:calc(100% - 9rem); }
+.workspace-enter .map-inspect-file span { font-family:var(--workspace-mono,ui-monospace,monospace); }
+@media (pointer:coarse) {
+ .workspace-enter .map3d .map3d-legend-toggle, .workspace-enter .map-inspect-file {min-width:44px; min-height:44px;}
+}

@@ -1,0 +1,50 @@
+/* The one map explorer trigger exposes the current layout. Keep the camera and file
+ * selection intact; layout controls are first in the dialog rather than a second toolbar. */
+.workspace-enter .map-nav-trigger .map-layout-current { display:inline; white-space:nowrap; }
+.workspace-enter .map3d-top .map-nav-trigger { min-inline-size:0; gap:3px; }
+.workspace-enter .map-nav-panel .map-layout {
+  display:grid; flex:none; gap:4px; padding-block-end:6px;
+  border-block-end:1px solid var(--shell-rule);
+}
+.workspace-enter .map-layout-label { color:var(--shell-quiet); font-size:.78rem; font-weight:600; }
+.workspace-enter .map-layout-options { display:flex; flex-wrap:wrap; gap:2px; }
+.workspace-enter .map-nav-panel .map-layout-options button {
+  min-height:26px; padding:3px 6px; font-size:.82rem;
+  color:var(--shell-quiet); border:1px solid transparent; white-space:nowrap;
+}
+.workspace-enter .map-nav-panel .map-layout-options button[aria-pressed='true'] {
+  color:var(--shell-ink); font-weight:650; border-color:var(--shell-rule);
+  background:var(--shell-wash);
+}
+.workspace-enter .map-layout-options button:focus-visible { outline:2px solid var(--shell-ink); outline-offset:1px; }
+@media (hover:hover) {
+  .workspace-enter .map-nav-panel .map-layout-options button:hover { color:var(--shell-ink); background:var(--shell-wash); }
+}
+@media(pointer:coarse) {
+  .workspace-enter .map-nav-panel .map-layout-options button { min-height:44px; }
+}
+@media(max-width:550px) {
+  .workspace-enter .map3d-top .map-nav-trigger { padding-inline:4px; font-size:.78rem; }
+  .workspace-enter .map-nav-trigger .map-layout-current { display:inline; }
+}
+
+.workspace-enter .map3d .map3d-top .map-layout-icon { display:none; }
+/* On the smallest canvases, six readable text buttons do not fit in one row.
+   Keep the action names available to assistive technology and 44px touch targets. */
+@container (max-width:380px) {
+  .workspace-enter .map3d .map3d-top { justify-content:space-between; }
+  .workspace-enter .map3d .map3d-top .map3d-controls { margin-inline-start:0; gap:1px; flex:none; }
+  .workspace-enter .map3d .map3d-top :is(.map-nav-trigger,.map3d-compact-layers,button[aria-controls='map3d-filter']) {
+    position:relative; inline-size:44px; min-inline-size:44px; min-block-size:44px; padding-inline:0; gap:0;
+  }
+  .workspace-enter .map3d .map3d-top :is(.map-nav-trigger,.map3d-compact-layers) svg:last-child,
+  .workspace-enter .map3d .map3d-top .map-layout-current { display:none; }
+  .workspace-enter .map3d .map3d-top .map-layout-icon,
+  .workspace-enter .map3d .map3d-top button[aria-controls='map3d-filter'] > svg { display:block; width:17px; height:17px; }
+  .workspace-enter .map3d .map3d-top :is(.map-layout-compact-word,.map3d-count) {
+    position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+  }
+  .workspace-enter .map3d .map3d-top button:has(.map3d-count)::after {
+    content:''; position:absolute; inset:6px 6px auto auto; width:5px; height:5px; border-radius:50%; background:currentColor;
+  }
+}

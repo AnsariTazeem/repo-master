@@ -1,0 +1,31 @@
+.map-refined-label {
+  position:absolute; left:0; top:0; pointer-events:none; white-space:nowrap;
+  max-inline-size:min(190px,42%); overflow:hidden; text-overflow:ellipsis;
+  font:550 12px/1.35 var(--font-sans,'Instrument Sans',sans-serif);
+  letter-spacing:.006em; color:#bccbd1;
+  text-shadow:0 1px 2px var(--spatial-bg,#0a0a0a),0 0 3px var(--spatial-bg,#0a0a0a);
+}
+[data-theme='light'] .map-refined-label {
+  color:#344653; text-shadow:0 1px 2px #faf9f7,0 0 3px #faf9f7;
+}
+.map-refined-label[data-role='selected'] {
+  font-family:var(--font-mono,'JetBrains Mono',monospace);font-size:11px;letter-spacing:-.025em;
+}
+.map-refined-label[data-role='selected'] {
+  font-weight:650; padding:1px 3px; background:var(--spatial-bg,#0a0a0a); border-radius:1px; text-shadow:none;
+}
+[data-theme='light'] .map-refined-label[data-role='selected'] {background:#f6f5f1;}
+/* Semantic zoom labels use the same palette as landmarks. Exact sizes match
+   cached text metrics; file names use the workspace's code face. */
+.map-detail-label, [data-theme='light'] .map-detail-label {
+  letter-spacing:0;
+  /* An ink halo, not a badge: close glyphs cannot wash the filename out. */
+  text-shadow:1px 0 var(--spatial-bg), -1px 0 var(--spatial-bg),
+    0 1px var(--spatial-bg), 0 -1px var(--spatial-bg);
+}
+.map-detail-label[data-kind='file'] {
+  font:550 11px/15px var(--font-mono,'JetBrains Mono',monospace);
+}
+.map-detail-label[data-kind='directory'] {
+  font:550 12px/17px var(--font-sans,'Instrument Sans',sans-serif);
+}

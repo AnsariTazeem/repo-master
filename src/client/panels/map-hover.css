@@ -1,0 +1,20 @@
+/* One annotation for the pointed item; no persistent inspector on hover. */
+.map3d .map-hover-card {
+  position:absolute; left:0; top:0; width:max-content; max-width:min(260px,calc(100% - 14px));
+  box-sizing:border-box; padding:5px 8px; border:1px solid var(--shell-rule,var(--border));
+  border-radius:6px; background:var(--shell-field,var(--card)); color:var(--foreground);
+  box-shadow:0 2px 6px rgb(0 0 0/.1); line-height:1.25;
+}
+.map3d .map-hover-card .map3d-hover-name {
+  position:static; display:block; padding:0; border:0; border-radius:0; color:inherit; background:none;
+  font:600 12px/1.3 var(--font-sans,sans-serif); white-space:normal; overflow-wrap:anywhere;
+}
+.map-hover-detail,.map-hover-path {display:block; overflow-wrap:anywhere}
+.map-hover-detail {margin-top:2px; font:500 11px/1.25 var(--font-sans,sans-serif);color:var(--muted-foreground,var(--foreground))}
+.map-hover-path {margin-top:3px; font:400 10.5px/1.3 var(--font-mono,monospace)}
+.map-hover-path:empty {display:none}
+.map3d .map3d-hover-leader line {stroke:var(--spatial-label,var(--foreground)); stroke-width:1; opacity:.75}
+@media (prefers-reduced-motion:no-preference) {
+  .map3d-hover:not([hidden]) .map-hover-card {animation:map-hover-in 115ms ease-out both}
+  @keyframes map-hover-in {from{opacity:0} to{opacity:1}}
+}

@@ -1,5 +1,8 @@
 import type { ChangedPath } from '../server/git/landed-changes.ts';
 
+import type { MapLayout, WorkspaceMapLayout } from './map-layouts.ts';
+import { layoutFolderAtlas } from './map-folder-layout.ts';
+
 export type NodeStatus = 'changed' | 'added' | 'deleted' | 'impacted' | 'other';
 export type StatusFilter = Exclude<NodeStatus, 'other'>;
 export type Vec3 = readonly [number, number, number];
@@ -32,19 +35,34 @@ export interface Graph3dCluster {
   /** Lighter tint of `color` for the cluster name, readable on the dark scene. */
   labelColor: string;
   center: Vec3;
+  /** Actual top-level folder region on the alternative atlas. */
+  bounds?: { left: number; right: number; top: number; bottom: number };
   /** Circle around the cluster's nodes in the flat layout. */
   ring: { center: Vec3; radius: number };
 }
 
+export interface MapCoverage {
+  /** Unique paths known to this inventory/report; changed takes precedence over potential impact. */
+  changed: { shown: number; total: number };
+  dependents: { shown: number; total: number };
+  /** Neutral files in the collected tree sample, not a count for the entire repository. */
+  context: { shown: number; total: number };
+  /** Unique cross-file reference pairs from the evidence, not symbols or paths. */
+  references: { shown: number; total: number };
+}
+
 export interface Graph3d {
+  layout?: MapLayout;
   nodes: Graph3dNode[];
   edges: Graph3dEdge[];
   clusters: Graph3dCluster[];
   /** Landed files left out because the graph is bounded. */
   omittedFiles: number;
+  coverage: MapCoverage;
 }
 
 export interface Graph3dInput {
+  layout?: MapLayout;
   files: readonly ChangedPath[];
   /** Files that depend on changed code; shown as impacted when they did not change themselves. */
   impacted?: readonly string[];
@@ -71,7 +89,7 @@ export const statusNames: Record<StatusFilter, string> = {
   changed: 'Changed',
   added: 'Added',
   deleted: 'Deleted',
-  impacted: 'Impacted',
+  impacted: 'May be affected',
 };
 
 const goldenAngle = Math.PI * (3 - Math.sqrt(5));
@@ -124,23 +142,24 @@ function discPoint(index: number, count: number): [number, number, number] {
 
 const topLevel = (path: string) => (path.includes('/') ? path.slice(0, path.indexOf('/')) : '');
 
-/** Builds the bounded graph and lays it out. The same input always gives the same positions. */
-export function buildGraph3d(input: Graph3dInput): Graph3d {
+/** The inventory is independent of the chosen layout. */
+function buildInventory(input: Graph3dInput): Graph3d {
   const { files, impacted = [], impactEdges = [], lines, repositoryFiles = [] } = input;
   const changed = new Map<string, ChangedPath>();
   for (const file of files) changed.set(file.path, file);
   const changedPaths = [...changed.keys()].sort(byName);
-  const impactedOnly = [...new Set(impacted)].filter((path) => !changed.has(path)).sort(byName);
+  const dependentPaths = new Set(impacted);
+  const impactedOnly = [...dependentPaths].filter((path) => !changed.has(path)).sort(byName);
 
   const entries: Array<{ path: string; status: NodeStatus }> = [];
   for (const path of changedPaths.slice(0, graph3dLimits.files)) {
     entries.push({ path, status: statusOf(changed.get(path)!.status) });
   }
   for (const path of impactedOnly.slice(0, graph3dLimits.impacted)) entries.push({ path, status: 'impacted' });
-  const listed = new Set(entries.map((entry) => entry.path));
-  for (const path of [...new Set(repositoryFiles)].sort(byName)) {
-    if (!listed.has(path)) entries.push({ path, status: 'other' });
-  }
+  // The complete inventories decide status; presentation limits decide whether a file is drawn.
+  // An out-of-budget change or dependent must never re-enter the graph as a neutral context file.
+  const contextPaths = [...new Set(repositoryFiles)].filter((path) => !changed.has(path) && !dependentPaths.has(path)).sort(byName);
+  for (const path of contextPaths) entries.push({ path, status: 'other' });
 
   const directories = new Set<string>();
   const included: typeof entries = [];
@@ -152,7 +171,8 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
       const path = segments.slice(0, depth).join('/');
       if (!directories.has(path)) needed.push(path);
     }
-    if (directories.size + included.length + needed.length + 1 > graph3dLimits.nodes) break;
+    if (directories.size + included.length >= graph3dLimits.nodes) break;
+    if (directories.size + included.length + needed.length + 1 > graph3dLimits.nodes) continue;
     for (const path of needed) directories.add(path);
     included.push(entry);
   }
@@ -160,7 +180,7 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
   // Placement follows the path order, so the same file keeps its place whichever files are highlighted.
   included.sort((left, right) => byName(left.path, right.path));
 
-  const clusterNames = [...new Set([...directories, ...included.map((entry) => entry.path)].map(topLevel))].sort(byName);
+  const clusterNames = [...new Set(included.map((entry) => topLevel(entry.path)))].sort(byName);
   const clusterRadius = Math.min(graph3dLimits.radius * 0.55, 12 + 5 * Math.sqrt(clusterNames.length));
   const clusters: Graph3dCluster[] = clusterNames.map((name, index) => {
     const [x, y, z] = spherePoint(index, clusterNames.length);
@@ -182,7 +202,7 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
       path,
       label: path.slice(path.lastIndexOf('/') + 1),
       status: 'other' as const,
-      cluster: clusterIndex.get(topLevel(path))!,
+      cluster: clusterIndex.get(path.split('/', 1)[0])!,
       position: [0, 0, 0] as Vec3,
       flat: [0, 0, 0] as Vec3,
       size: 0.45,
@@ -206,20 +226,65 @@ export function buildGraph3d(input: Graph3dInput): Graph3d {
     if (slash > 0) edges.push({ from: directoryId(node.path.slice(0, slash)), to: node.id, kind: 'parent' });
   }
   const known = new Set(nodes.map((node) => node.id));
-  const seen = new Set<string>();
+  const seen = new Map<string, Set<string>>();
+  let totalReferences = 0;
+  let shownReferences = 0;
   for (const edge of impactEdges) {
     const from = fileId(edge.from);
     const to = fileId(edge.to);
-    const key = `${from}>${to}`;
-    if (from === to || !known.has(from) || !known.has(to) || seen.has(key)) continue;
-    seen.add(key);
+    if (from === to) continue;
+    const targets = seen.get(from) ?? new Set<string>();
+    if (targets.has(to)) continue;
+    if (!seen.has(from)) seen.set(from, targets);
+    targets.add(to);
+    totalReferences++;
+    if (edges.length >= graph3dLimits.edges || !known.has(from) || !known.has(to)) continue;
+    shownReferences++;
     edges.push({ from, to, kind: 'impact' });
   }
 
-  layout(nodes, edges, clusters, false);
-  layout(nodes, edges, clusters, true);
-  ringClusters(nodes, clusters);
-  return { nodes, edges, clusters, omittedFiles: changedPaths.length - shownChangedCount };
+  return { nodes, edges, clusters, omittedFiles: changedPaths.length - shownChangedCount, coverage: {
+    changed: { shown: shownChangedCount, total: changedPaths.length },
+    dependents: { shown: included.filter((entry) => entry.status === 'impacted').length, total: impactedOnly.length },
+    context: { shown: included.filter((entry) => entry.status === 'other').length, total: contextPaths.length },
+    references: { shown: shownReferences, total: totalReferences },
+  } };
+}
+
+function positionGraph(graph: Graph3d, mode: MapLayout): Graph3d {
+  const { nodes, edges, clusters } = graph;
+  if (mode === 'folders') {
+    layoutFolderAtlas(nodes, clusters);
+  } else {
+    layout(nodes, edges, clusters, false);
+    layout(nodes, edges, clusters, true);
+    ringClusters(nodes, clusters);
+  }
+  return { ...graph, layout: mode };
+}
+
+/** The same input always gives the same positions. */
+export function buildGraph3d(input: Graph3dInput): Graph3d {
+  return positionGraph(buildInventory(input), input.layout ?? 'refined');
+}
+
+/** One bounded inventory per workspace. Produce a set of coordinates only on
+ * first use of that layout. Returning to it reuses those coordinates rather
+ * than running force relaxation again. Only the current layout is rendered. */
+export function workspaceGraphLayouts(input: Omit<Graph3dInput, 'layout'>) {
+  const source = buildInventory(input);
+  const views = new Map<WorkspaceMapLayout, Graph3d>();
+  return (mode: WorkspaceMapLayout): Graph3d => {
+    const existing = views.get(mode);
+    if (existing) return existing;
+    const view = positionGraph({
+      ...source,
+      nodes: source.nodes.map(node => ({ ...node })),
+      clusters: source.clusters.map(cluster => ({ ...cluster, ring: { ...cluster.ring } })),
+    }, mode);
+    views.set(mode, view);
+    return view;
+  };
 }
 
 const iterations = 30;
