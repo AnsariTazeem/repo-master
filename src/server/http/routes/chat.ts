@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { AppError } from '../../errors.ts';
 import { buildImpactReport } from '../../analysis/index.ts';
-import { answerQuestion, asksForRepositoryOverview, runChat, type HistoryTurn } from '../../chat/index.ts';
+import { answerQuestion, asksForRepositoryOverview, redactByRules, runChat, type HistoryTurn } from '../../chat/index.ts';
 import { securityHeaders } from '../security.ts';
 import { isTreePath } from '../../git/index.ts';
 import { isUsable, localGitPath } from '../../merges/index.ts';
@@ -19,7 +19,7 @@ function parseHistory(value: unknown): HistoryTurn[] | undefined {
   const turns: HistoryTurn[] = [];
   for (const entry of value as { role?: unknown; content?: unknown }[]) {
     if ((entry?.role !== 'user' && entry?.role !== 'assistant') || typeof entry.content !== 'string') return undefined;
-    turns.push({ role: entry.role, content: entry.content.slice(0, maxMessageChars) });
+    turns.push({ role: entry.role, content: redactByRules(entry.content).slice(0, maxMessageChars) });
   }
   return turns;
 }

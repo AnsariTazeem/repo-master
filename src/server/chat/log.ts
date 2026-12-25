@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { ActionStep, ChatAnswer } from './answer.ts';
+import { redactByRules } from './screen.ts';
 
 export interface ChatLog {
   id: string;
   createdAt: string;
   durationMs: number;
+  /** Compatibility field. The action trace never keeps the submitted question. */
   question: string;
   /** Repository, pinned revision, and the merge and file when the question was narrowed to them. */
   scope: ChatAnswer['scope'];
@@ -22,17 +24,21 @@ export function createChatLogs() {
   const entries = new Map<string, { log: ChatLog; visitorId?: string }>();
   return {
     record(answer: ChatAnswer, durationMs: number, visitorId?: string): ChatLog {
+      const { path, ...baseScope } = answer.scope;
+      // A requested path is free text until a citation verifies it. Keep real source locators exact.
+      const verifiedPath = path && answer.citations.some((citation) => citation.path === path);
       const log: ChatLog = {
         id: randomUUID(),
         createdAt: new Date().toISOString(),
         durationMs,
-        question: answer.question,
-        scope: answer.scope,
+        question: '[question omitted]',
+        scope: verifiedPath ? { ...baseScope, path } : baseScope,
         retrieval: answer.candidates,
-        ranker: answer.ranker,
-        actions: answer.actions,
+        ranker: answer.ranker.reason ? { ...answer.ranker, reason: redactByRules(answer.ranker.reason) } : answer.ranker,
+        // A tool label may quote a query or other free text. Only the live response needs those details.
+        actions: answer.actions.map(({ step, outcome }) => ({ step, outcome: step === 'tool' ? 'Tool call' : redactByRules(outcome) })),
         citations: answer.citations,
-        unverified: answer.unverified,
+        unverified: answer.unverified.map(redactByRules),
       };
       entries.set(log.id, { log, visitorId });
       if (entries.size > maxEntries) entries.delete(entries.keys().next().value!);

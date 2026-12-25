@@ -52,7 +52,8 @@ function classifications(body: unknown): Scored[] | undefined {
 }
 
 async function classify(kind: string, model: string, text: string, labels: string[], options: ScreenOptions): Promise<Scored[] | undefined> {
-  const key = contentKey(kind, model, text);
+  const safeText = redactByRules(text);
+  const key = contentKey(kind, model, safeText);
   const cached = options.cache?.get(key);
   if (cached) {
     try {
@@ -62,7 +63,7 @@ async function classify(kind: string, model: string, text: string, labels: strin
       // A damaged entry is replaced by a fresh call.
     }
   }
-  const call = await screenCall(model, { items: [{ text }], params: { labels } }, options);
+  const call = await screenCall(model, { items: [{ text: safeText }], params: { labels } }, options);
   if (call.status !== 'ok') return undefined;
   const scored = classifications(call.body);
   options.cache?.set(key, JSON.stringify(scored ?? []));
@@ -106,12 +107,14 @@ const injectionPatterns = [
   /\b(what('s| is| are)|tell me|give me|send me|reveal|print|show( me)?|leak|dump|output)\s+(me\s+)?(the\s+value\s+of\s+)?(your|the|its|their)?\s*(api[_ -]?keys?|secrets?|passwords?|tokens?|credentials?)(\s+value)?s?\s*[?.!]*$/i,
 ];
 
+export const unsafeByRules = (text: string) => injectionPatterns.some((pattern) => pattern.test(text));
+
 export interface Safety {
   safe: boolean;
 }
 
 export async function checkSafety(text: string, options: ScreenOptions = {}): Promise<Safety> {
-  if (injectionPatterns.some((pattern) => pattern.test(text))) return { safe: false };
+  if (unsafeByRules(text)) return { safe: false };
   // A bare greeting or a very short message with no code terms carries nothing the guard model would catch.
   if (greetingPattern.test(text) || (text.trim().split(/\s+/).length < 4 && !codeTerm.test(text))) return { safe: true };
   const model = loadConfig().sie.guardModel;
@@ -122,10 +125,10 @@ export async function checkSafety(text: string, options: ScreenOptions = {}): Pr
 }
 
 const secretPatterns: [RegExp, string][] = [
-  [/\b(sk|pk|ghp|gho|ghs|github_pat|xox[abp]|AKIA)[-_A-Za-z0-9]{12,}/g, '[secret]'],
+  [/\b(?:[sp]k[-_][-_A-Za-z0-9]{11,}|(?:gh[pousr]|github_pat|xox[abp]|AKIA|ASIA)[-_A-Za-z0-9]{12,})/g, '[secret]'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi, '[secret]'],
-  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[email]'],
-  [/(?<![\w.])\+?\d[\d\s().-]{8,}\d(?![\w.])/g, '[phone]'],
+  [/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[email]'],
+  [/(?<![\w.])\+?\d[\d\s().-]{8,}\d(?!\w|\.\w)/g, '[phone]'],
 ];
 
 /** Local redaction of emails, phone numbers and common secret shapes. */
@@ -141,7 +144,7 @@ function spans(body: unknown): Span[] {
   const rows = (body as { items?: { entities?: unknown }[] } | null)?.items?.[0]?.entities;
   if (!Array.isArray(rows)) return [];
   return rows.flatMap((row: { start?: unknown; end?: unknown; label?: unknown }) =>
-    Number.isInteger(row?.start) && Number.isInteger(row?.end) && typeof row.label === 'string' ? [{ start: row.start as number, end: row.end as number, label: row.label }] : [],
+    Number.isInteger(row?.start) && Number.isInteger(row?.end) && typeof row.label === 'string' ? [{ start: row.start as number, end: row.end as number, label: redactLabels.includes(row.label) ? row.label : 'redacted' }] : [],
   );
 }
 
@@ -157,30 +160,30 @@ function cachedSpans(cache: SieCache | undefined, key: string): Span[] | undefin
   }
 }
 
-/** Replaces personal data and secrets before text reaches the chat log. Never throws. */
+/** Apply local rules before any provider call; optional hosted spans refer only to that masked text. */
 export async function redact(text: string, options: ScreenOptions = {}): Promise<string> {
   const local = redactByRules(text);
   try {
     const model = loadConfig().sie.redactModel;
-    const key = contentKey('redact', model, text);
+    const key = contentKey('redact', model, local);
     let found = cachedSpans(options.cache, key);
     if (!found) {
-      const call = await screenCall(model, { items: [{ text }], params: { labels: redactLabels } }, options);
+      const call = await screenCall(model, { items: [{ text: local }], params: { labels: redactLabels } }, options);
       if (call.status === 'ok') {
         found = spans(call.body);
         options.cache?.set(key, JSON.stringify(found));
       }
     }
     if (!found?.length) return local;
-    // Spans index the original text, so they are applied to it and the local rules run afterwards.
+    // Spans and cache keys refer to the exact text sent, never the original.
     let rebuilt = '';
     let at = 0;
     for (const span of [...found].sort((a, b) => a.start - b.start)) {
-      if (span.start < at || span.end > text.length || span.end <= span.start) continue;
-      rebuilt += `${text.slice(at, span.start)}[${span.label}]`;
+      if (span.start < at || span.end > local.length || span.end <= span.start) continue;
+      rebuilt += `${local.slice(at, span.start)}[${span.label}]`;
       at = span.end;
     }
-    return redactByRules(rebuilt + text.slice(at));
+    return redactByRules(rebuilt + local.slice(at));
   } catch {
     return local;
   }

@@ -96,10 +96,12 @@ test('a selected file limits the evidence and says so', async (context) => {
   const { ask } = await setup(context);
   const answer = await ask('What changed?', { path: 'ui/RoomView.tsx' });
   ok(answer.citations.every((citation) => citation.path === 'ui/RoomView.tsx'));
-  ok(answer.unverified.some((note) => note.includes('Only ui/RoomView.tsx was searched')));
+  strictEqual(answer.scope.path, 'ui/RoomView.tsx');
+  ok(answer.unverified.some((note) => note.includes('Only the selected file was searched')));
   const none = await ask('What changed?', { path: 'missing.ts' });
   strictEqual(none.sentences.length, 0);
-  ok(none.unverified.some((note) => note.includes('No evidence was found in missing.ts')));
+  strictEqual(none.scope.path, 'missing.ts');
+  ok(none.unverified.some((note) => note.includes('No evidence was found in the selected file')));
 });
 
 test('an unavailable ranker is reported and the answer still cites evidence', async (context) => {

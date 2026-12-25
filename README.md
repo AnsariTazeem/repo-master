@@ -42,7 +42,7 @@ Analysis is static. Repository code is never run, so runtime wiring such as dyna
 4. **Impact.** The impact step walks the dependency graph from each changed symbol up to a fixed depth. Each dependent keeps the path that reaches it.
 5. **Cached views.** The overview, impact and summary of a merge are stored by revision, so later opens read a stored row.
 
-Chat ranks evidence for a question with exact matches, keyword matches and graph neighbours. With a SIE key it also searches by embeddings and reranks the result.
+Chat ranks evidence for a question with exact matches, keyword matches and graph neighbours. With a SIE key it also searches by embeddings and reranks the result. Chat masks recognized email addresses, phone numbers and common token formats locally before sending text to the hosted service. Other text and relevant source excerpts can still be sent; do not submit confidential information. The visitor’s action log records the steps and citations, not the question text.
 
 See [docs/architecture.md](docs/architecture.md) for processes, job priorities and budgets.
 
