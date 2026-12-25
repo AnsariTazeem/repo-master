@@ -37,6 +37,7 @@ test('tracked size follows fetches and drops when a repository is removed', asyn
   const work = mkdtempSync(join(tmpdir(), 'repo-master-size-'));
   const store = openStore(':memory:', []);
   const { fetch } = mockGithubFetch({
+    '/repos/acme/widgets': { owner: { login: 'acme' }, name: 'widgets', private: false, default_branch: 'main' },
     '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1': [],
     ...remote.routes('acme', 'widgets'),
   });

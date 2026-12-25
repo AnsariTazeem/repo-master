@@ -1,5 +1,6 @@
 import { rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { RetryableAppError } from '../errors.ts';
 import { localRepositoryPath } from '../merges/index.ts';
 import { forgetWorkspaces } from '../packages/index.ts';
 import { type GithubClient, GithubError, RequestError, findRepository, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
@@ -89,36 +90,9 @@ export function createImportService({
     throw error;
   };
 
-  const resetTime = () => {
-    const resetAt = github.status?.().resetAt;
-    return resetAt ? Math.max(now(), resetAt * 1000) : now() + 60_000;
-  };
-  const queueUntilReset = (ref: { owner: string; name: string }, branch: string | undefined, visitorId: string | undefined) => {
-    const known = findRepository(store, ref.owner, ref.name);
-    if (!known) {
-      if (maxRepositories && store.repositories().length >= maxRepositories) {
-        throw new RequestError(`This server already holds its limit of ${maxRepositories} repositories. Try again later.`, 'storage-full');
-      }
-      if (visitorId && maxPerVisitor && store.members(visitorId).size >= maxPerVisitor) {
-        throw new RequestError(`Your collection already holds ${maxPerVisitor} repositories. Remove one to add another.`, 'forbidden');
-      }
-      const at = resetTime();
-      store.enqueueImport(
-        {
-          owner: ref.owner,
-          name: ref.name,
-          defaultBranch: '',
-          branch,
-          visitorId,
-          runAfter: at,
-          reason: `The GitHub API rate limit was reached. Retrying after ${new Date(at).toISOString()}.`,
-        },
-        now(),
-      );
-    }
-    if (visitorId) store.add(visitorId, ref.owner, ref.name);
-    importer.kick();
-    return summarize(findRepository(store, ref.owner, ref.name)!);
+  const retryAfter = (error: GithubError) => {
+    const reset = error.resetAt ?? github.status?.().resetAt;
+    return reset && Number.isFinite(reset) ? Math.min(86_400, Math.max(1, Math.ceil(reset - now() / 1000))) : 60;
   };
 
   const summarize = (repository: NonNullable<ReturnType<typeof findRepository>>): ImportSummary => {
@@ -157,15 +131,23 @@ export function createImportService({
         throw new RequestError('Enter a positive PR number without a separate branch.');
       }
       checkOwner(ref.owner);
-      const identity = await github.repository(ref.owner, ref.name).catch((error: unknown) => {
-        // When the shared GitHub API budget is spent, the import waits in the queue instead of failing.
-        if (error instanceof GithubError && error.status === 429) {
-          if (pullNumber !== undefined) throw new RequestError(error.message, 'rate-limited');
-          return undefined;
+      let identity: Awaited<ReturnType<GithubClient['repository']>>;
+      try {
+        identity = await github.repository(ref.owner, ref.name);
+      } catch (error) {
+        if (!(error instanceof GithubError)) throw error;
+        if (error.status === 404) throw new RequestError('Not found on GitHub. The repository must be public.', 'not-found');
+        if (error.status === 429) {
+          // An existing member may reopen their own workspace, but an unknown visibility
+          // decision cannot create membership, select a branch, or queue a new import.
+          if (visitorId && !branch && pullNumber === undefined && store.members(visitorId).has(repositoryId(ref))) {
+            const held = findRepository(store, ref.owner, ref.name);
+            if (held) return summarize(held);
+          }
+          throw new RetryableAppError('rate-limited', 'The GitHub API rate limit was reached. Try again later to verify the repository is public.', retryAfter(error));
         }
-        return unavailable(error);
-      });
-      if (!identity) return queueUntilReset(ref, branch, visitorId);
+        throw new RetryableAppError('unavailable', 'GitHub could not confirm that the repository is public. Try again later.', 60);
+      }
       checkOwner(identity.owner);
       if (maxRepositories) {
         const known = store.repositories();

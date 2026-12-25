@@ -9,7 +9,7 @@ import { openStore } from '../src/server/store/store.ts';
 import { visitorCookieName } from '../src/server/visitors/index.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
 
-const repoRoute = (owner: string, name: string) => ({ name, default_branch: 'main', owner: { login: owner } });
+const repoRoute = (owner: string, name: string) => ({ name, private: false, default_branch: 'main', owner: { login: owner } });
 
 function setup(context: { after(fn: () => void): void }, { maxPerVisitor = 20, limits }: { maxPerVisitor?: number; limits?: { importPerHour?: number } } = {}) {
   const store = openStore(':memory:', []);

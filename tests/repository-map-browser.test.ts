@@ -98,7 +98,7 @@ test('a cold PR link waits for the package overlay rather than painting a neutra
   const fixture = createMergeRepo(t, { 'packages/core/index.ts': 'export const value = 1;' }, { 'packages/core/index.ts': 'export const value = 2;' });
   const store = openStore(':memory:', [fixture.repository([[7, 0, 1]])]);
   const github = createGithubClient({ token: '', fetch: mockGithubFetch({
-    '/repos/acme/app': { name: 'app', default_branch: 'main', owner: { login: 'acme' } },
+    '/repos/acme/app': { name: 'app', private: false, default_branch: 'main', owner: { login: 'acme' } },
   }).fetch });
   const imports = createImportService({ store, github, importer: { kick() {} }, gitRoot: fixture.root });
   const server = createApp({ store, github, imports, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph, visitors: store, backgroundIndexing: true });

@@ -63,6 +63,7 @@ export interface CommitInfo {
 }
 
 export interface GithubClient {
+  /** Resolves only when GitHub explicitly identifies the repository as public. */
   repository(owner: string, name: string): Promise<GithubRepository>;
   branchExists(owner: string, name: string, branch: string): Promise<boolean>;
   mergedPulls(owner: string, name: string, branch: string, limit: number, window?: MergedPullWindow): Promise<MergedPull[]>;
@@ -85,12 +86,14 @@ export interface GithubClientOptions {
 }
 
 const bad = () => new GithubError('GitHub returned an unexpected response.', 502, false);
-const object = (value: unknown): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw bad();
+const missing = () => new GithubError('Not found on GitHub. The repository must be public.', 404, false);
+const unverified = () => new GithubError('GitHub could not confirm the repository details. Try again later.', 502, true);
+const object = (value: unknown, invalid = bad): Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalid();
   return value as Record<string, unknown>;
 };
-const text = (value: unknown) => {
-  if (typeof value !== 'string' || !value) throw bad();
+const text = (value: unknown, invalid = bad) => {
+  if (typeof value !== 'string' || !value) throw invalid();
   return value;
 };
 const commitId = (value: unknown) => {
@@ -117,7 +120,7 @@ export function createGithubClient({
   timeoutMs = 15_000,
   budget = createRateBudget(),
 }: GithubClientOptions = {}): GithubClient {
-  async function get(path: string, signal?: AbortSignal): Promise<unknown> {
+  async function get(path: string, signal?: AbortSignal, invalidJson = bad): Promise<unknown> {
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
@@ -139,7 +142,7 @@ export function createGithubClient({
       try {
         return await response.json();
       } catch {
-        throw bad();
+        throw invalidJson();
       }
     }
     const limited =
@@ -150,7 +153,7 @@ export function createGithubClient({
       const resetAt = reset > 0 ? reset : wait > 0 ? Math.ceil(Date.now() / 1000) + wait : undefined;
       throw new GithubError('The GitHub API rate limit was reached.', 429, true, resetAt);
     }
-    if (response.status === 404) throw new GithubError('Not found on GitHub. The repository must be public.', 404, false);
+    if (response.status === 404) throw missing();
     throw new GithubError(`GitHub request failed (${response.status}).`, response.status, response.status >= 500);
   }
 
@@ -160,9 +163,14 @@ export function createGithubClient({
     status: () => ({ authenticated: !!token, ...budget.status() }),
 
     async repository(owner, name) {
-      const body = object(await get(repo(owner, name)));
-      if (body.private === true) throw new GithubError('Not found on GitHub. The repository must be public.', 404, false);
-      return { owner: text(object(body.owner).login), name: text(body.name), defaultBranch: text(body.default_branch) };
+      const body = object(await get(repo(owner, name), undefined, unverified), unverified);
+      if (body.private === true || body.visibility === 'private' || body.visibility === 'internal') throw missing();
+      if (body.private !== false || (Object.hasOwn(body, 'visibility') && body.visibility !== 'public')) throw unverified();
+      return {
+        owner: text(object(body.owner, unverified).login, unverified),
+        name: text(body.name, unverified),
+        defaultBranch: text(body.default_branch, unverified),
+      };
     },
 
     async branchExists(owner, name, branch) {

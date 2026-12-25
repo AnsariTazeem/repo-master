@@ -34,7 +34,7 @@ export async function buildClient(): Promise<{ directory: string; remove(): void
 export async function startWorkflowApp(clientRoot: string, gitRoot: string): Promise<WorkflowApp> {
   const store = openStore(':memory:', fixtureCatalog);
   const { fetch } = mockGithubFetch({
-    '/repos/RocketChat/Rocket.Chat': { name: 'Rocket.Chat', default_branch: 'develop', owner: { login: 'RocketChat' } },
+    '/repos/RocketChat/Rocket.Chat': { name: 'Rocket.Chat', private: false, default_branch: 'develop', owner: { login: 'RocketChat' } },
   });
   const importer = { kick() {}, start() {}, stop() {}, idle: async () => {} } as unknown as Importer;
   const github = createGithubClient({ fetch });

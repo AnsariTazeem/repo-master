@@ -29,3 +29,12 @@ export class AppError extends Error {
     return httpStatusByCode[this.code];
   }
 }
+
+/** A temporary failure with a server-selected minimum delay before retrying. */
+export class RetryableAppError extends AppError {
+  readonly retryAfterSeconds: number;
+  constructor(code: 'unavailable' | 'rate-limited', message: string, retryAfterSeconds: number) {
+    super(code, message);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}

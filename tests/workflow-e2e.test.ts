@@ -1,6 +1,7 @@
 // Browser check of the whole workflow against the public Rocket.Chat #40991 fixture. Populate it with `npm run fixture:fetch`.
-import { fixtureGitRoot } from './support/repository-fixtures.ts';
+import { fixtureCatalog, fixtureGitRoot } from './support/repository-fixtures.ts';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -19,6 +20,9 @@ const entryHeading = 'Understand a GitHub repository or the impact of a merged p
 const repositoryUrl = '/r/RocketChat/Rocket.Chat';
 const pullRequestUrl = `${repositoryUrl}/pull/40991`;
 const hash = /\b[0-9a-f]{8,40}\b/;
+// Verified in both map dimensions against the pinned Rocket.Chat tree: this is
+// a tracked patch filename, not an internal revision printed by Repo Master.
+const patchPath = '.yarn/patches/@react-aria-i18n-npm-3.12.5-435edff786.patch';
 const placeholders = /lorem|undefined|\bnull\b|NaN|\[object|TODO|placeholder/i;
 
 /** Moves over the map until a node is under the cursor; returns that point. */
@@ -65,9 +69,28 @@ async function settle(page: any) {
 let app: WorkflowApp;
 let removeClient: () => void;
 let browser: any;
+let hashNamedFiles: string[];
+/** Ground label exceptions in the real pinned Git trees, never in rendered data alone. */
+function pinnedHashNamedFiles() {
+  const repository = fixtureCatalog.find(repo => repo.owner === 'RocketChat' && repo.name === 'Rocket.Chat')!;
+  const path = join(gitRoot, repository.owner, repository.name + '.git');
+  const revisions = new Set(repository.merges.flatMap(merge => [merge.before, merge.landed]));
+  const found = new Set<string>();
+  for (const revision of revisions) {
+    const files = execFileSync('git', ['--git-dir', path, 'ls-tree', '-r', '-z', '--name-only', revision], {
+      encoding: 'utf8', env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, maxBuffer: 8 * 1024 * 1024,
+    });
+    for (const file of files.split('\0')) {
+      const name = file.slice(file.lastIndexOf('/') + 1);
+      if (hash.test(name) && !/^[0-9a-f]{8,40}$/.test(name)) found.add(file);
+    }
+  }
+  return [...found];
+}
 const hostedKey = process.env.SIE_API_KEY;
 before(async () => {
   delete process.env.SIE_API_KEY;
+  hashNamedFiles = pinnedHashNamedFiles();
   const client = await buildClient();
   removeClient = client.remove;
   app = await startWorkflowApp(client.directory, gitRoot);
@@ -78,6 +101,55 @@ after(async () => {
   await browser?.close();
   await app?.close();
   removeClient?.();
+});
+
+async function interfaceText(page: Page) {
+  return page.evaluate(knownFiles => {
+    // Source code may contain any word; do not mistake those tokens for UI text.
+    const copy = document.body.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('code, .hunk, .line-text, .chat-question').forEach(node => node.remove());
+    document.body.append(copy);
+    const text = copy.innerText;
+    // A leaf map label may display a known Git filename with a fingerprint in
+    // it. Any raw revision, even that same fingerprint elsewhere, must fail.
+    const files = new Set(knownFiles);
+    for (const label of copy.querySelectorAll<HTMLElement>('.map-refined-label[data-path]')) {
+      const path = label.dataset.path!;
+      if (files.has(path) && label.dataset.nodeId === `file:${path}`
+          && !label.childElementCount && label.textContent === path.slice(path.lastIndexOf('/') + 1)) {
+        label.textContent = '';
+      }
+    }
+    const revisionText = copy.innerText;
+    copy.remove();
+    return { text, revisionText };
+  }, hashNamedFiles);
+}
+
+test('the screen hash check accepts a pinned patch caption, not a raw revision', async () => {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    ok(hashNamedFiles.includes(patchPath), 'the regression filename is in the pinned Git inventory');
+    const filename = patchPath.split('/').pop()!;
+    const fingerprint = '435edff786';
+    await page.setContent(`<span class="map-refined-label" data-path="${patchPath}" data-node-id="file:${patchPath}">${filename}</span>`);
+    const { text, revisionText } = await interfaceText(page);
+    strictEqual(text, filename, 'the normal text guard still sees the filename');
+    strictEqual(hash.test(revisionText), false, 'the exact tracked filename is not a revision leak');
+    for (const markup of [
+      `<p>${fingerprint}</p>`,
+      `<span class="map-refined-label" data-path="${patchPath}" data-node-id="file:${patchPath}">${fingerprint}</span>`,
+      `<span class="map-refined-label" data-path="unverified.patch" data-node-id="file:unverified.patch">${filename}</span>`,
+      `<p>${filename}</p>`,
+    ]) {
+      await page.evaluate((html: string) => document.body.insertAdjacentHTML('beforeend', html), markup);
+      strictEqual(hash.test((await interfaceText(page)).revisionText), true);
+      await page.evaluate(() => document.body.lastElementChild?.remove());
+    }
+  } finally {
+    await context.close();
+  }
 });
 
 /** A visitor's browser window that records console errors and checks the screen after every step. */
@@ -95,16 +167,8 @@ async function visitor(viewport = { width: 1440, height: 900 }, options: Record<
       ...(await overlappingControls(page)),
       ...(contrast ? await lowContrastText(page) : []),
     ];
-    // Source code and file names may contain any word, so only the interface text is checked for placeholders.
-    const text: string = await page.evaluate(() => {
-      const copy = document.body.cloneNode(true) as HTMLElement;
-      copy.querySelectorAll('code, .hunk, .line-text, .chat-question').forEach((node) => node.remove());
-      document.body.append(copy);
-      const visible = copy.innerText;
-      copy.remove();
-      return visible;
-    });
-    if (hash.test(text)) problems.push(`raw hash on screen: ${hash.exec(text)![0]}`);
+    const { text, revisionText } = await interfaceText(page);
+    if (hash.test(revisionText)) problems.push(`raw hash on screen: ${hash.exec(revisionText)![0]}`);
     if (placeholders.test(text)) problems.push(`placeholder text on screen: ${placeholders.exec(text)![0]}`);
     if (shots) {
       mkdirSync(shots, { recursive: true });

@@ -47,7 +47,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
   catalog.merges.find(merge => merge.number === 17)!.basis = 'submitted-patch';
   const store = openStore(':memory:', [catalog]);
   const mocked = mockGithubFetch({
-    '/repos/acme/app': { name: 'app', default_branch: 'main', owner: { login: 'acme' } },
+    '/repos/acme/app': { name: 'app', private: false, default_branch: 'main', owner: { login: 'acme' } },
     '/repos/acme/app/pulls/8': { number: 8, state: 'open', merged_at: null },
   });
   const github = createGithubClient({ fetch: mocked.fetch, token: '' });

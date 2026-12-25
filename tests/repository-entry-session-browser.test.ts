@@ -21,7 +21,7 @@ test('an immediate PR open keeps its collection when startup responses finish la
   const repo = createMergeRepo(t, { 'app.ts': 'export const value = 1;' }, { 'app.ts': 'export const value = 2;' });
   const store = openStore(':memory:', [repo.repository([[7, 0, 1]])]);
   const github = createGithubClient({ fetch: mockGithubFetch({
-    '/repos/acme/app': { name: 'app', default_branch: 'main', owner: { login: 'acme' } },
+    '/repos/acme/app': { name: 'app', private: false, default_branch: 'main', owner: { login: 'acme' } },
   }).fetch, token: '' });
   const imports = createImportService({ store, github, importer: { kick() {} }, gitRoot: repo.root });
   const client = await buildClient();

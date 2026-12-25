@@ -140,7 +140,7 @@ Every variable is optional. Invalid numbers fall back to the default, except `PO
 ## Limits
 
 - Only public GitHub repositories can be imported.
-- Imports share the GitHub API rate limit. When few calls are left, imports wait in the queue and resume after the reset. The page shows "Waiting for GitHub until HH:MM".
+- GitHub must confirm a repository is public before it can be added to a collection. If GitHub is unavailable or its rate limit is reached, try adding it again later. Imports already in the queue wait for the rate limit to reset and then resume.
 - Generation shares a daily budget of 2,000,000 input and 200,000 output tokens per UTC day. At either limit the page shows "Daily AI limit reached; showing source evidence" until 00:00 UTC. Computed overviews and cited evidence stay available.
 - Embedding has its own budget of 200,000 input tokens per UTC day. When it is used up, search uses keyword ranking until the next UTC day.
 - For one merge, at most 4,000 files and 64 MiB of file contents are fetched. Files left out are listed in the merge's coverage.
