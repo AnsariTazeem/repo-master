@@ -37,7 +37,7 @@ test('queues indexing for every merge an import makes usable', async (context) =
     rmSync(work, { recursive: true, force: true });
   });
   const routes = {
-    '/repos/acme/widgets': { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } },
+    '/repos/acme/widgets': { name: 'widgets', private: false, default_branch: 'main', owner: { login: 'acme' } },
     '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1': Object.values(remote.pulls).map(
       (pull) => ({ number: pull.number, merged_at: `2026-02-0${pull.number}T00:00:00Z` }),
     ),

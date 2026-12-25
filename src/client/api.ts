@@ -3,6 +3,7 @@ import type { FilePatch, PatchHunk, PatchLine } from '../server/merges/file-patc
 import type { CoverageLimit, ImpactDependent, ImpactFinding, ImpactNodeRef, ImpactReport, ImpactResult, ImpactStep } from '../server/analysis/impact/report.ts';
 import type { MergeInventory } from '../server/merges/inventory.ts';
 import { headRevision } from './explorer-source.ts';
+import { repositoryFailureMessage } from './start-failure.ts';
 import { failureMessage, RequestFailure } from './limits.ts';
 import { isIndexingState, type IndexingState } from './indexing.ts';
 import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
@@ -167,7 +168,7 @@ export async function addRepository(url: string, branch: string, pullNumber?: nu
     const body = (await response.json().catch(() => ({}))) as { error?: string; repository?: RepositorySummary };
     if (!response.ok || !body.repository) {
       throw new Error(
-        failureMessage(response.status, response.headers.get('retry-after'), body.error, `The repository could not be added (${response.status}).`),
+        repositoryFailureMessage(response.status, response.headers.get('retry-after'), body.error),
       );
     }
     return body.repository;

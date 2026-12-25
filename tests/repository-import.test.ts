@@ -17,7 +17,7 @@ function setup(context: { after(fn: () => void): void }, overrides: Record<strin
   const remote = createLandingRemote();
   const work = mkdtempSync(join(tmpdir(), 'repo-master-import-'));
   const routes: Record<string, unknown> = {
-    '/repos/acme/widgets': { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } },
+    '/repos/acme/widgets': { name: 'widgets', private: false, default_branch: 'main', owner: { login: 'acme' } },
     '/repos/acme/widgets/branches/release': {},
     '/repos/acme/widgets/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1': Object.values(remote.pulls).map(
       (pull) => ({ number: pull.number, merged_at: `2026-02-0${pull.number}T00:00:00Z` }),

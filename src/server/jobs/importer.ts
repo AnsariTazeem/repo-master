@@ -140,16 +140,8 @@ export function createImporter({
     for (const repository of store.unmeasuredRepositories()) await measure(repository.id, localRepositoryPath(gitRoot, repository));
   }
 
-  async function importJob(claimed: ImportJob): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor?: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
-    let job = claimed;
+  async function importJob(job: ImportJob, startedAt: number): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor?: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
     const { owner, name, repositoryId } = job;
-    const startedAt = performance.now();
-    if (!job.branch) {
-      // Queued while the GitHub API budget was spent, before the repository's default branch was known.
-      const identity = await github.repository(owner, name);
-      store.setDefaultBranch(job, identity.defaultBranch);
-      job = { ...job, branch: identity.defaultBranch };
-    }
     const gitPath = localRepositoryPath(gitRoot, job);
     const remote = remoteUrl(owner, name);
     await prepareRepository(gitPath, remote);
@@ -420,7 +412,19 @@ export function createImporter({
 
   async function processJob(job: ImportJob) {
     try {
-      const outcome = await importJob(job);
+      const startedAt = performance.now();
+      // A queued job can outlive admission. Verify its original identity before any Git or PR work.
+      const identity = await github.repository(job.owner, job.name);
+      if (identity.owner.toLowerCase() !== job.owner.toLowerCase() || identity.name.toLowerCase() !== job.name.toLowerCase()) {
+        throw new GithubError('The repository has moved. Open its current GitHub URL to import it.', 404, false);
+      }
+      if (!store.extendLease(job, now(), leaseMs)) return;
+      if (!job.branch) {
+        // Older queued jobs may not yet have a default branch; use the same proof, not a second request.
+        store.setDefaultBranch(job, identity.defaultBranch);
+        job = { ...job, branch: identity.defaultBranch };
+      }
+      const outcome = await importJob(job, startedAt);
       if (typeof outcome === 'object' && outcome.outcome === 'rate-limited') {
         retry(job, outcome.reason, outcome.retryAfterMs, outcome.reason);
       } else if (outcome === 'retry') {

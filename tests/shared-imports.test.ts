@@ -51,8 +51,8 @@ function smallRoutes(name: string) {
 }
 
 function setup(limits: { maxGitBytes?: number } = {}) {
-  const routes: Record<string, unknown> = { '/repos/acme/mono': { name: 'mono', default_branch: 'main', owner: { login: 'acme' } }, ...mono.routes('acme', 'mono') };
-  for (const name of smallNames) Object.assign(routes, { [`/repos/acme/${name}`]: { name, default_branch: 'main', owner: { login: 'acme' } } }, smallRoutes(name));
+  const routes: Record<string, unknown> = { '/repos/acme/mono': { name: 'mono', private: false, default_branch: 'main', owner: { login: 'acme' } }, ...mono.routes('acme', 'mono') };
+  for (const name of smallNames) Object.assign(routes, { [`/repos/acme/${name}`]: { name, private: false, default_branch: 'main', owner: { login: 'acme' } } }, smallRoutes(name));
   const { fetch, calls } = mockGithubFetch(routes);
   const store = openStore(':memory:', []);
   const github = createGithubClient({ fetch });
@@ -163,7 +163,7 @@ test('five visitors importing at once share one fetch per repository, a fair ord
 test('the Git data budget evicts the repository nobody opened for longest and fetches it again on the next open', async (context) => {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-evict-'));
   const routes: Record<string, unknown> = {};
-  for (const name of ['b1', 'c1', 'd1', 'e1']) Object.assign(routes, { [`/repos/acme/${name}`]: { name, default_branch: 'main', owner: { login: 'acme' } } }, smallRoutes(name));
+  for (const name of ['b1', 'c1', 'd1', 'e1']) Object.assign(routes, { [`/repos/acme/${name}`]: { name, private: false, default_branch: 'main', owner: { login: 'acme' } } }, smallRoutes(name));
   const { fetch, calls } = mockGithubFetch(routes);
   const store = openStore(':memory:', []);
   const github = createGithubClient({ fetch });
@@ -203,29 +203,32 @@ test('the Git data budget evicts the repository nobody opened for longest and fe
   strictEqual(store.repositories().find((repository) => repository.name === 'b1')?.merges.length, 2);
 });
 
-test('when the GitHub API budget is spent an import waits in the queue with its resume time', async (context) => {
-  const resetAt = Math.floor(Date.now() / 1000) + 600;
+test('an import without public confirmation returns a retry time without occupying the queue', async (context) => {
+  const now = Date.now();
+  const resetAt = Math.floor(now / 1000) + 600;
   const { fetch } = mockGithubFetch({
     '/repos/acme/widgets': { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(resetAt) }, body: { message: 'API rate limit exceeded' } },
   });
   const store = openStore(':memory:', []);
   const github = createGithubClient({ fetch });
-  const importer = { kick() {} };
-  const app = createApp({ store, github, visitors: store, imports: createImportService({ store, github, importer }) });
+  let kicks = 0;
+  const importer = { kick() { kicks++; } };
+  const app = createApp({ store, github, visitors: store, imports: createImportService({ store, github, importer, now: () => now }) });
   context.after(async () => (await app.close(), store.close()));
   const response = await app.inject({ method: 'POST', url: '/api/repositories', payload: { url: 'https://github.com/acme/widgets' } });
-  strictEqual(response.statusCode, 202, response.body);
-  const { repository } = response.json();
-  strictEqual(repository.status, 'queued');
-  ok(repository.failureReason.includes(new Date(resetAt * 1000).toISOString()), repository.failureReason);
-  // Nothing runs before the reset.
-  strictEqual(store.claimJob(Date.now(), 1000), undefined);
-  ok(store.claimJob(resetAt * 1000 + 1, 1000));
+  strictEqual(response.statusCode, 429, response.body);
+  strictEqual(response.headers['retry-after'], '600');
+  strictEqual(response.headers['cache-control'], 'private, no-store');
+  deepStrictEqual(Object.keys(response.json()), ['error']);
+  deepStrictEqual(store.repositories(), []);
+  strictEqual(store.visitorCount(), 0);
+  strictEqual(store.claimJob(resetAt * 1000 + 1, 1000), undefined);
+  strictEqual(kicks, 0);
 });
 
 test('an import that reaches its time limit ends as partial with the reason and resumes on the next open', async (context) => {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-budget-'));
-  const { fetch } = mockGithubFetch({ '/repos/acme/b1': { name: 'b1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('b1') });
+  const { fetch } = mockGithubFetch({ '/repos/acme/b1': { name: 'b1', private: false, default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('b1') });
   const store = openStore(':memory:', []);
   const github = createGithubClient({ fetch });
   let budget = { repositoryMs: 1 };
@@ -261,7 +264,7 @@ const runningGit = (directory: string) => {
 test('a merge that takes longer than its limit is reported with the reason instead of hanging', async () => {
   for (let round = 0; round < 20; round += 1) {
     const root = mkdtempSync(join(tmpdir(), 'repo-master-merge-budget-'));
-    const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
+    const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', private: false, default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
     const store = openStore(':memory:', []);
     const github = createGithubClient({ fetch });
     const importer = createImporter({ store, github, gitRoot: root, remoteUrl: () => small.path, retryDelayMs: 0, budget: { mergeMs: 1 } });
@@ -282,7 +285,7 @@ test('a merge that takes longer than its limit is reported with the reason inste
 
 test('a queued merge receives its own full time budget after acquiring a slot', async (context) => {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-slot-budget-'));
-  const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
+  const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', private: false, default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
   const store = openStore(':memory:', []);
   const real = createGithubClient({ fetch });
   let first = true;
@@ -310,7 +313,7 @@ test('a queued merge receives its own full time budget after acquiring a slot', 
 
 test('an import does not go idle until the work aborted at a merge limit has ended', async () => {
   const root = mkdtempSync(join(tmpdir(), 'repo-master-merge-abort-'));
-  const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
+  const { fetch } = mockGithubFetch({ '/repos/acme/c1': { name: 'c1', private: false, default_branch: 'main', owner: { login: 'acme' } }, ...smallRoutes('c1') });
   const store = openStore(':memory:', []);
   const real = createGithubClient({ fetch });
   let aborted = 0;

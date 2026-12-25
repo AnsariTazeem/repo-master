@@ -1,3 +1,5 @@
+import { failureMessage, formatWait } from './limits.ts';
+
 export type StartFailureKind = 'not-found' | 'private' | 'pull-request' | 'rate-limit' | 'size-limit' | 'other';
 
 export interface StartFailure {
@@ -6,9 +8,29 @@ export interface StartFailure {
   detail: string;
 }
 
+const verificationQuota = 'GitHub reached its request limit while verifying public access.';
+const unverifiedPublicAccess = 'GitHub could not confirm that the repository is public.';
+
+/** Keep a visibility-check outage distinct from quota exhaustion and honor its retry delay. */
+export function repositoryFailureMessage(status: number, retryAfter: string | null, error: string | undefined): string {
+  if (status === 429 && typeof error === 'string' && error.includes('verify the repository is public')) {
+    return failureMessage(status, retryAfter, verificationQuota, verificationQuota);
+  }
+  if (status === 503 && typeof error === 'string' && error.startsWith(unverifiedPublicAccess) && retryAfter && /^\d{1,9}$/.test(retryAfter)) {
+    return `${unverifiedPublicAccess} Try again in ${formatWait(Number(retryAfter))}.`;
+  }
+  return failureMessage(status, retryAfter, error, `The repository could not be added (${status}).`);
+}
+
 /** Turns the text of a failed add or import into a headline and advice a person can act on. */
 export function classifyStartFailure(message: string | undefined, pullNumber?: number): StartFailure {
   const text = message?.trim() || 'The repository could not be opened.';
+  if (text.startsWith(verificationQuota)) {
+    return { kind: 'rate-limit', title: 'Could not verify public access', detail: text };
+  }
+  if (text.startsWith(unverifiedPublicAccess)) {
+    return { kind: 'other', title: 'Could not verify public access', detail: text };
+  }
   if (/rate limit|too many|try again (in|later)/i.test(text)) {
     return { kind: 'rate-limit', title: 'GitHub or this service is rate limiting requests', detail: `${text} Wait a moment, then retry.` };
   }

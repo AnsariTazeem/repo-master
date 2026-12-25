@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
-import { AppError } from '../errors.ts';
+import { AppError, RetryableAppError } from '../errors.ts';
 import { maxBodyBytes } from './security.ts';
 
 /** Reports every error as `{ error }`: application errors with their mapped status, client errors as sent, anything else as a 500. */
 export function registerErrorHandler(app: FastifyInstance) {
   app.setErrorHandler((error: Error & { statusCode?: number; code?: string }, request, reply) => {
+    if (error instanceof RetryableAppError) reply.header('retry-after', String(error.retryAfterSeconds));
     if (error instanceof AppError) return reply.code(error.status).send({ error: error.message });
     const status = error.statusCode;
     if (status && status >= 400 && status < 500) {

@@ -77,8 +77,34 @@ test('reads identity, default branch and recent merged pulls from the GitHub API
   strictEqual(calls[0].headers.authorization, 'Bearer secret-token');
 });
 
+test('repository metadata must affirm public visibility', async () => {
+  const identity = { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } };
+  const lookup = (body: unknown) =>
+    createGithubClient({ fetch: mockGithubFetch({ '/repos/acme/widgets': { body } }).fetch }).repository('acme', 'widgets');
+  for (const flags of [{ private: false }, { private: false, visibility: 'public' }]) {
+    deepStrictEqual(await lookup({ ...identity, ...flags }), { owner: 'acme', name: 'widgets', defaultBranch: 'main' });
+  }
+  // Explicitly non-public repositories are indistinguishable from a missing one.
+  for (const flags of [
+    { private: true }, { private: true, visibility: 'public' },
+    { private: false, visibility: 'private' }, { private: false, visibility: 'internal' },
+  ]) {
+    await rejects(lookup({ ...identity, ...flags }), (e: unknown) => e instanceof GithubError && e.status === 404 && !e.retryable);
+  }
+  // Missing or unfamiliar evidence must not be treated as either public or definitively deleted.
+  for (const body of [
+    [], {}, { ...identity }, { ...identity, visibility: 'public' }, { ...identity, private: null },
+    { ...identity, private: 'false' }, { ...identity, private: false, visibility: null },
+    { ...identity, private: false, visibility: 'unknown' }, { ...identity, private: false, owner: null },
+  ]) {
+    await rejects(lookup(body), (e: unknown) => e instanceof GithubError && e.status === 502 && e.retryable);
+  }
+  const unreadable = createGithubClient({ fetch: async () => new Response('not JSON', { status: 200 }) });
+  await rejects(unreadable.repository('acme', 'widgets'), (e: unknown) => e instanceof GithubError && e.status === 502 && e.retryable);
+});
+
 test('sends no authorization header without a token and keeps tokens out of errors', async () => {
-  const { fetch, calls } = mockGithubFetch({ '/repos/acme/widgets': { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } } });
+  const { fetch, calls } = mockGithubFetch({ '/repos/acme/widgets': { name: 'widgets', private: false, default_branch: 'main', owner: { login: 'acme' } } });
   await createGithubClient({ fetch, token: undefined }).repository('acme', 'widgets');
   strictEqual('authorization' in calls[0].headers, false);
 

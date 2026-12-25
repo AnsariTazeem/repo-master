@@ -19,7 +19,7 @@ function setup(context: { after(fn: () => void): void }) {
   const remote = createLandingRemote();
   const work = mkdtempSync(join(tmpdir(), 'repo-master-history-'));
   const { fetch } = mockGithubFetch({
-    '/repos/acme/widgets': { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } },
+    '/repos/acme/widgets': { name: 'widgets', private: false, default_branch: 'main', owner: { login: 'acme' } },
     ...remote.routes('acme', 'widgets'),
   });
   const real = createGithubClient({ fetch });

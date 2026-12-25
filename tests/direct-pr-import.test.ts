@@ -18,7 +18,7 @@ test('direct intake queues only the requested historical PR and preserves the no
   const prefix = '/repos/acme/widgets';
   const routes = remote.routes('acme', 'widgets');
   Object.assign(routes, {
-    [prefix]: { name: 'widgets', default_branch: 'main', owner: { login: 'acme' } },
+    [prefix]: { name: 'widgets', private: false, default_branch: 'main', owner: { login: 'acme' } },
     [`${prefix}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=10&page=1`]: [
       { number: 3, merged_at: '2026-02-03T00:00:00Z' },
     ],
@@ -106,7 +106,10 @@ test('retrying the last failed listed PR reconciles coverage without clearing an
   const root = mkdtempSync(join(tmpdir(), 'rm-listed-retry-'));
   const store = openStore(':memory:', []);
   t.after(() => { store.close(); remote.cleanup(); rmSync(root, { recursive: true, force: true }); });
-  const routes = remote.routes('acme', 'widgets');
+  const routes = {
+    ...remote.routes('acme', 'widgets'),
+    '/repos/acme/widgets': { name: 'widgets', private: false, default_branch: 'main', owner: { login: 'acme' } },
+  };
   const github = createGithubClient({ fetch: mockGithubFetch(routes).fetch });
   const worker = createImporter({ store, github, gitRoot: root, remoteUrl: () => remote.path });
   const repo = { owner: 'acme', name: 'widgets', defaultBranch: 'main' };
