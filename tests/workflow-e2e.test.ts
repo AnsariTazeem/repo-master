@@ -143,7 +143,7 @@ test('the screen hash check accepts a pinned patch caption, not a raw revision',
       `<span class="map-refined-label" data-path="unverified.patch" data-node-id="file:unverified.patch">${filename}</span>`,
       `<p>${filename}</p>`,
     ]) {
-      await page.evaluate(html => document.body.insertAdjacentHTML('beforeend', html), markup);
+      await page.evaluate((html: string) => document.body.insertAdjacentHTML('beforeend', html), markup);
       strictEqual(hash.test((await interfaceText(page)).revisionText), true);
       await page.evaluate(() => document.body.lastElementChild?.remove());
     }
