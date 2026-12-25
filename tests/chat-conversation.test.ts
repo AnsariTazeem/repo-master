@@ -234,13 +234,16 @@ test('caches screening results by content', async (context) => {
   strictEqual(model.extracts.length, calls);
 });
 
-test('redacts personal data before the question is logged', async (context) => {
+test('does not retain the question or tool arguments in the action trace', async (context) => {
   const { ask, app } = setup(context);
-  const { events } = await ask('Why does jane.doe@example.com see loadRoom fail with sk-abcdef1234567890abcd?');
+  const query = 'private-fixture-search';
+  model.script = [{ toolCalls: [{ name: 'search_code', arguments: { query } }] }, { text: 'No matching evidence.' }];
+  const { events } = await ask(`Where is loadRoom for jane.doe@example.com, sk-abcdef1234567890abcd and ${query}?`);
   const log = (await app.inject(`/api/chat/${events.at(-1)!.id}/log`)).json();
-  ok(!log.question.includes('jane.doe'));
-  ok(!log.question.includes('sk-abcdef'));
-  ok(log.question.includes('[email]'));
+  strictEqual(log.question, '[question omitted]');
+  ok(events.some((event) => event.type === 'tool' && event.label.includes(query)));
+  ok(log.actions.some((entry: { step: string }) => entry.step === 'tool'));
+  for (const text of [query, 'jane.doe', 'sk-abcdef']) ok(!JSON.stringify(log).includes(text));
 });
 
 test('falls back to the evidence answer with one line when the model call fails', async (context) => {
@@ -349,7 +352,8 @@ test('keeps personal data and keys out of every logged tool step', async (contex
   const logged = JSON.stringify((await app.inject(`/api/chat/${events.at(-1)!.id}/log`)).json());
   ok(!logged.includes('jane.doe'));
   ok(!logged.includes('sk-abcdef'));
-  ok(logged.includes('Searched code for'));
+  ok(logged.includes('Tool call'));
+  ok(!logged.includes('Searched code for'));
 });
 
 test('treats a damaged cache row as a miss and still completes the stream', async (context) => {

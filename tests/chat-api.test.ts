@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
+import { createChatLogs } from '../src/server/chat/index.ts';
 import { createApp } from '../src/server/app.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
@@ -67,7 +68,7 @@ test('answers a merge question with citations and a retrievable action log', asy
 
   const log = (await app.inject(body.log)).json();
   strictEqual(log.id, body.id);
-  strictEqual(log.question, 'What depends on loadRoom?');
+  strictEqual(log.question, '[question omitted]');
   deepStrictEqual(log.scope, body.scope);
   strictEqual(log.retrieval.retrieved, body.candidates.retrieved);
   ok(log.retrieval.retrieved >= log.retrieval.ranked && log.retrieval.ranked > 0);
@@ -86,10 +87,15 @@ test('only the visitor who asked can read an answer log', async (context) => {
   };
   const owner = addVisitor();
   const other = addVisitor();
-  const answer = await chat({}, owner);
+  const question = 'Where is loadRoom for private-fixture-project and visitor@example.test?';
+  const answer = await chat({ question }, owner);
   strictEqual(answer.statusCode, 200);
   const url = answer.json().log;
-  strictEqual((await app.inject({ url, headers: { cookie: owner } })).statusCode, 200);
+  const trace = await app.inject({ url, headers: { cookie: owner } });
+  strictEqual(trace.statusCode, 200);
+  strictEqual(trace.json().question, '[question omitted]');
+  ok(!trace.body.includes('private-fixture-project'));
+  ok(!trace.body.includes('visitor@example.test'));
   strictEqual((await app.inject({ url, headers: { cookie: other } })).statusCode, 404);
   strictEqual((await app.inject(url)).statusCode, 404);
 });
@@ -127,4 +133,33 @@ test('chat rejects a blank question and an unknown ranker', async (context) => {
   strictEqual((await chat({ question: '  ' })).statusCode, 400);
   strictEqual((await chat({ question: 'x'.repeat(1001) })).statusCode, 400);
   strictEqual((await chat({ ranker: 'other' })).statusCode, 400);
+});
+
+test('an action trace records a requested path only when a citation verifies the file', async (context) => {
+  const { app, chat } = setup(context);
+  const missing = 'private-fixture-name/example.ts';
+  const answer = (await chat({ path: missing })).json();
+  strictEqual(answer.scope.path, missing);
+  const log = (await app.inject(answer.log)).json();
+  strictEqual(log.scope.path, undefined);
+  ok(!JSON.stringify(log).includes(missing));
+  const path = 'lib/util.ts';
+  const verified = (await chat({ path })).json();
+  const trace = (await app.inject(verified.log)).json();
+  strictEqual(trace.scope.path, path);
+  deepStrictEqual(trace.citations, verified.citations);
+});
+
+test('omitting an unverified selector does not hide independent coverage limits', () => {
+  const path = 'private-fixture-name/example.ts';
+  const caveat = 'Impact analysis was unavailable, so dependents of this merge are unverified.';
+  const log = createChatLogs().record({
+    question: 'Where is it?', scope: { repository: 'acme/app', revision: 'fixture', path },
+    sentences: [], citations: [], actions: [], candidates: { retrieved: 0, ranked: 0 },
+    ranker: { requested: 'baseline', used: 'baseline', status: 'ok' },
+    unverified: [caveat, 'No evidence was found in the selected file, and nothing outside that file was searched.'],
+  }, 1);
+  ok(log.unverified.includes(caveat));
+  ok(log.unverified.some((note) => note.includes('the selected file')));
+  ok(!JSON.stringify(log).includes(path));
 });

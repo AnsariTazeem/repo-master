@@ -33,3 +33,19 @@ test('the HTTP layer answers an application error with its mapped status and mes
   deepStrictEqual(broken.json(), { error: 'Internal server error' });
   await app.close();
 });
+
+test('unexpected chat errors record an event without exception text or a request body', async (context) => {
+  const lines: string[] = [];
+  const app = fastify({ logger: { level: 'error', stream: { write: (line: string) => { lines.push(line); } } } });
+  context.after(() => app.close());
+  registerErrorHandler(app);
+  app.post<{ Body: { question: string } }>('/api/chat', (request) => {
+    throw new Error(request.body.question);
+  });
+  const question = 'private diagnostic fixture';
+  const response = await app.inject({ method: 'POST', url: '/api/chat', payload: { question } });
+  strictEqual(response.statusCode, 500);
+  deepStrictEqual(response.json(), { error: 'Internal server error' });
+  ok(lines.some((line) => JSON.parse(line).msg === 'Chat request failed'));
+  ok(!lines.join('').includes(question));
+});

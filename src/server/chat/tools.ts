@@ -108,7 +108,10 @@ export async function snippetText(repositoryPath: string | undefined, citation: 
   return source.state === 'ok' ? redactByRules(source.lines.map((line) => line.text).join('\n')) : undefined;
 }
 
-const cap = (text: string) => (text.length > maxResultChars ? `${text.slice(0, maxResultChars)}\n…(truncated)` : text);
+const cap = (text: string) => {
+  const safe = redactByRules(text);
+  return safe.length > maxResultChars ? `${safe.slice(0, maxResultChars)}\n…(truncated)` : safe;
+};
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const short = (text: string, length = 48) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 
@@ -121,6 +124,29 @@ export interface ToolOutcome {
 
 const asInteger = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) ? value : typeof value === 'string' && /^\d{1,9}$/.test(value) ? Number(value) : undefined);
 
+/** Only echo supported arguments; decode strings before masking, even when the incoming JSON used escapes. */
+export function toolTranscriptArguments(name: string, raw: string): string {
+  const spec = toolSpecs.find((tool) => tool.function.name === name);
+  if (!spec) return '{}';
+  try {
+    const args: unknown = JSON.parse(raw);
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return '{}';
+    const allowed = (spec.function.parameters as { properties: Record<string, { type: string }> }).properties;
+    const safe: Record<string, string | number> = {};
+    for (const [key, { type }] of Object.entries(allowed)) {
+      const value: unknown = (args as Record<string, unknown>)[key];
+      if (typeof value === 'string') safe[key] = redactByRules(value);
+      else if (type === 'integer' && typeof value === 'number' && Number.isSafeInteger(value)) {
+        // These fields are PR and line indices. Do not forward out-of-range numeric values.
+        if (value > 0 && value < 1_000_000_000) safe[key] = value;
+      }
+    }
+    return JSON.stringify(safe);
+  } catch {
+    return '{}';
+  }
+}
+
 /** Runs one tool call. Unknown tools and bad arguments come back as text for the model, never as exceptions. */
 export async function runTool(name: string, rawArguments: string, scope: ToolScope, citations: CitationList): Promise<ToolOutcome> {
   let args: Record<string, unknown> = {};
@@ -130,17 +156,17 @@ export async function runTool(name: string, rawArguments: string, scope: ToolSco
   } catch {
     return { label: `Could not run ${name}`, content: 'The tool arguments were not valid JSON.' };
   }
-  const text = (key: string) => (typeof args[key] === 'string' ? (args[key] as string).trim().slice(0, 300) : '');
+  const queryText = () => (typeof args.query === 'string' ? redactByRules(args.query).trim().slice(0, 300) : '');
 
   if (name === 'find_files') {
-    const query = text('query');
+    const query = queryText();
     const options = scope.repositoryPath && query ? { repositoryPath: scope.repositoryPath, revision: scope.revision, question: query, focusPath: scope.path } : undefined;
     const matches = options ? await findChatFiles(options) : [];
     return { label: `Looked for files about ${short(query || 'this repository')}`, content: matches.map(({ path, line }) => `- ${path}${line ? ` near line ${line}` : ''}`).join('\n') || 'No matching files were found.' };
   }
 
   if (name === 'search_code') {
-    const query = text('query');
+    const query = queryText();
     if (!query) return { label: 'Searched code', content: 'A query is required.' };
     const result = await answerQuestion({
       graph: scope.graph, repository: scope.repositoryId, repositoryPath: scope.repositoryPath, question: query, revision: scope.revision,
@@ -157,7 +183,7 @@ export async function runTool(name: string, rawArguments: string, scope: ToolSco
   }
 
   if (name === 'read_source') {
-    const path = text('path');
+    const path = typeof args.path === 'string' && args.path.length <= 300 ? args.path.trim() : '';
     const start = asInteger(args.start_line);
     const requestedEnd = asInteger(args.end_line);
     if (!path || !isChatSourcePath(path) || !start || !requestedEnd || requestedEnd < start) {
@@ -189,7 +215,7 @@ export async function runTool(name: string, rawArguments: string, scope: ToolSco
   }
 
   if (name === 'list_merges') {
-    const query = text('query').toLowerCase();
+    const query = queryText().toLowerCase();
     const found = scope.repository.merges
       .filter((merge) => !query || `#${merge.number} ${merge.title ?? ''} ${merge.author ?? ''}`.toLowerCase().includes(query.replace(/^#/, '#')) || String(merge.number) === query.replace(/^#/, ''))
       .slice(-10)

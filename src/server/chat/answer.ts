@@ -3,6 +3,7 @@ import { type GraphStore, fileKind, fileKindNames, indexRevision } from '../inde
 import { type ImpactResult, sourceLanguage } from '../analysis/index.ts';
 import type { SemanticSearch } from '../embeddings/index.ts';
 import { type RankOptions, type RankerChoice, type RankerReport, baselineOrder, maxCandidates, rank, reciprocalRankFusion, semanticFor, terms } from '../retrieval/index.ts';
+import { redactByRules } from './screen.ts';
 import { collectEvidence, type ChatEvidence } from './evidence.ts';
 import { chatSearchWords, isChatSourcePath, isRepositoryOverview, repositoryFileEvidence } from './files.ts';
 
@@ -136,7 +137,9 @@ export const isGreeting = (question: string) => greeting.test(question);
  * that were re-read from the pinned revision; limits on what was verified are listed separately.
  */
 export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer> {
-  const { repository, repositoryPath, question, revision, merge, path, impact, ranker: requested = 'auto' } = options;
+  const { repository, repositoryPath, revision, merge, path, impact, ranker: requested = 'auto' } = options;
+  // Every entry point (stream, JSON and tool follow-up) can initiate a hosted search.
+  const question = redactByRules(options.question);
   const scope: ChatScope = { repository, revision, ...(merge ? { merge } : {}), ...(path ? { path } : {}) };
   if (isGreeting(question)) {
     const text = 'Hello. Ask about a file, a symbol or what a merge changed, and I will answer from the source with cited lines.';
@@ -185,14 +188,19 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
   const anchors = ordered.filter((id) => byId.get(id)!.role === 'changed').slice(0, maxAnchors);
   const discovery = files.slice(0, isRepositoryOverview(question) ? 4 : 2).map((item) => item.id);
   const shortlist = [...new Set([...anchors, ...discovery, ...ordered])].slice(0, maxCandidates);
-  const ranked = await rank(shortlist.map((id) => byId.get(id)!), question, { ranker: requested, describe: (item) => label(item).text, rerank: options.rerank });
+  // Graph IDs can embed literal paths. The provider only needs a response correlation ID,
+  // not our identifiers. Keep original objects locally for exact, revision-pinned citations.
+  const candidates = shortlist.map((id, index) => ({ id: String(index), evidence: byId.get(id)! }));
+  const ranked = await rank(candidates, question, {
+    ranker: requested, describe: ({ evidence }) => redactByRules(label(evidence).text), rerank: options.rerank,
+  });
   actions.push({ step: 'rank', outcome: `${ranked.ranker.used} ${ranked.ranker.status}${ranked.ranker.reason ? `: ${ranked.ranker.reason}` : ''}` });
   if (ranked.ranker.status === 'unavailable') {
     unverified.push(`The ${ranked.ranker.requested} ranker was unavailable (${ranked.ranker.reason}); evidence is ordered by keyword match.`);
   }
 
   // Evidence on a verified impact path precedes keyword matches; the ranker orders each part.
-  const rankedItems = ranked.items;
+  const rankedItems = ranked.items.map(({ evidence }) => evidence);
   const groups = new Map<string, ChatEvidence[]>();
   for (const item of [...rankedItems.filter((item) => item.impact), ...rankedItems.filter((item) => !item.impact)]) {
     groups.set(item.path, [...(groups.get(item.path) ?? []), item]);
@@ -235,11 +243,11 @@ export async function answerQuestion(options: AnswerOptions): Promise<ChatAnswer
   if (!sentences.length && !poolReason) {
     unverified.push(
       path
-        ? `No evidence was found in ${path}, and nothing outside that file was searched.`
+        ? 'No evidence was found in the selected file, and nothing outside that file was searched.'
         : 'No source evidence matched this question in the indexed scope, so it cannot be answered from the source.',
     );
   }
-  if (sentences.length && path) unverified.push(`Only ${path} was searched; code outside the selected file is not covered.`);
+  if (sentences.length && path) unverified.push('Only the selected file was searched; code outside it is not covered.');
 
   return {
     scope,

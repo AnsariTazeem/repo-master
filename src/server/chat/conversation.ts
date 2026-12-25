@@ -8,8 +8,8 @@ import { loadConfig } from '../config/index.ts';
 import { chatCompletion, type ChatCallOptions, type ChatMessage, type SieBudget, type SieCache, type SieUsageSink, type TokenLimits } from '../sie/index.ts';
 import { answerQuestion, type ActionStep, type AnswerOptions, type ChatAnswer, type ChatScope, type Citation } from './answer.ts';
 import { isRepositoryOverview } from './files.ts';
-import { checkSafety, redact, redactByRules, routeByRules, routeMessage, type Route } from './screen.ts';
-import { createCitations, maxToolRounds, runTool, snippetText, toolSpecs, type ToolScope } from './tools.ts';
+import { checkSafety, redact, redactByRules, routeByRules, routeMessage, unsafeByRules, type Route } from './screen.ts';
+import { createCitations, maxToolRounds, runTool, snippetText, toolSpecs, toolTranscriptArguments, type ToolScope } from './tools.ts';
 
 export const limits = { historyTurns: 12, turnChars: 1500, promptChars: 15_000, evidenceChars: 7000, toolChars: 2200 };
 export const dailyLimitNotice = 'Daily AI limit reached; showing source evidence';
@@ -63,7 +63,7 @@ export interface AgentOutcome {
 
 /** The last turns of the conversation, each size-capped, oldest first. */
 export function trimHistory(history: HistoryTurn[]): HistoryTurn[] {
-  return history.slice(-limits.historyTurns).map((turn) => ({ role: turn.role, content: turn.content.slice(0, limits.turnChars) }));
+  return history.slice(-limits.historyTurns).map((turn) => ({ role: turn.role, content: redactByRules(turn.content).slice(0, limits.turnChars) }));
 }
 
 const siteName = (id: string) => id;
@@ -142,16 +142,33 @@ function evidenceMarkdown(answer: ChatAnswer): string {
 function searchQuestion(question: string, history: HistoryTurn[]): string {
   if (!/\b(?:it|they|that|those|them|this|there)\b/i.test(question) && !/^\s*(?:and|also|what about)\b/i.test(question)) return question;
   const previous = [...history].reverse().find((turn) => turn.role === 'user');
-  return previous ? `${question}\nEarlier question: ${redactByRules(previous.content.slice(0, 320))}` : question;
+  return previous ? `${question}\nEarlier question: ${previous.content.slice(0, 320)}` : question;
 }
 
-/** Runs one message to completion, sending events as they happen. Never throws. The returned log has personal data and secrets removed from every string. */
+/** Runs one message to completion, sending events as they happen. Never throws. Applies local masking before hosted processing; returns an action trace, not a transcript. */
 export async function runChat(input: ChatInput, services: ChatServices, emit: (event: ChatEvent) => void, signal?: AbortSignal): Promise<AgentOutcome> {
+  try {
+    return await screenedChat(input, services, emit, signal);
+  } catch {
+    // The HTTP stream has already started. Fail closed without another provider call
+    // or returning any input text if preparing a masked message unexpectedly fails.
+    emit({ type: 'error', message: 'The question could not be answered.' });
+    return {
+      mode: 'evidence',
+      answer: {
+        scope: { repository: input.repositoryId, revision: input.revision }, question: '', actions: [], citations: [],
+        sentences: [], unverified: [], candidates: { retrieved: 0, ranked: 0 }, ranker: { requested: 'auto', used: 'baseline', status: 'ok' },
+      },
+    };
+  }
+}
+
+async function screenedChat(input: ChatInput, services: ChatServices, emit: (event: ChatEvent) => void, signal?: AbortSignal): Promise<AgentOutcome> {
   const outcome = await runSteps(input, services, emit, signal);
   const screen = { usage: services.usage, cache: services.cache, tokens: services.budget, ...services.call };
   const { answer } = outcome;
-  // One redaction call covers every logged string; each is kept on one line so the result splits back.
-  const texts = [...answer.actions.map((action) => action.outcome), ...answer.unverified, answer.ranker.reason ?? ''].map((text) => text.replace(/\s+/g, ' '));
+  // Never send detailed tool labels through the optional trace redactor. They may quote user queries.
+  const texts = [...answer.actions.map((action) => action.step === 'tool' ? 'Tool call' : action.outcome), ...answer.unverified, answer.ranker.reason ?? ''].map((text) => text.replace(/\s+/g, ' '));
   let cleaned: string[];
   try {
     cleaned = (await redact(texts.join('\n'), screen)).split('\n');
@@ -185,16 +202,17 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
   };
 
   try {
-    const safety = await checkSafety(question, screen);
+    const safety = unsafeByRules(question) ? { safe: false } : await checkSafety(started.question, screen);
     actions.push({ step: 'screen', outcome: safety.safe ? 'safe' : 'refused' });
     if (!safety.safe) return direct('refused', 'refused');
-    const route = await routeMessage(question, screen);
+    const route = await routeMessage(started.question, screen);
     actions.push({ step: 'route', outcome: route });
     if (route === 'greeting' || route === 'off-topic') return direct(route, 'direct');
 
     // Retrieval and reranking run first; their evidence seeds the model's context and the citation numbers.
     const repositoryWide = asksForRepositoryOverview(question);
-    const retrievalQuestion = searchQuestion(started.question, input.history);
+    const history = trimHistory(input.history);
+    const retrievalQuestion = searchQuestion(started.question, history);
     const answer = await answerQuestion({
       graph: input.graph, repository: repositoryId, repositoryPath: input.repositoryPath, question: retrievalQuestion, revision,
       merge: repositoryWide ? undefined : merge?.number, before: merge?.before, focusPath: path, discoverFiles: true,
@@ -227,10 +245,9 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
       const text = await snippetText(input.repositoryPath, citation, 30);
       if (!text || evidenceChars + text.length > limits.evidenceChars) continue;
       evidenceChars += text.length;
-      evidence.push({ id: citation.id, label: `${citation.path}:${citation.startLine}-${citation.endLine} (${citation.symbol})`, text });
+      evidence.push({ id: citation.id, label: redactByRules(`${citation.path}:${citation.startLine}-${citation.endLine} (${citation.symbol})`), text });
     }
-    const history = trimHistory(input.history).map((turn) => ({ ...turn, content: redactByRules(turn.content) }));
-    const fitted = fitPrompt({ system: systemPrompt(repositoryId, scope), evidence, history, question: started.question });
+    const fitted = fitPrompt({ system: redactByRules(systemPrompt(repositoryId, scope)), evidence, history, question: started.question });
     const messages = fitted.messages;
     const [initialSystem, ...initialTurns] = messages;
     const answerOnly: ChatMessage = {
@@ -278,18 +295,20 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
         emit({ type: 'done', mode: 'model', unverified: answer.unverified, ranker: answer.ranker });
         return outcome('model', { ...answer, scope, question: started.question, sentences: [], citations: citations.list });
       }
-      const calls = reply.toolCalls.slice(0, remainingTools);
+      // Tool call IDs only correlate two messages in this transcript. Keep them
+      // unique without echoing arbitrary identifiers from the remote service.
+      const calls = reply.toolCalls.slice(0, remainingTools).map((call, index) => ({ ...call, id: `tool_${round}_${index}` }));
       remainingTools -= calls.length;
       messages.push({
         role: 'assistant',
-        content: reply.text || null,
-        tool_calls: calls.map((toolCall) => ({ id: toolCall.id, type: 'function', function: { name: toolCall.name, arguments: toolCall.arguments } })),
+        content: reply.text ? redactByRules(reply.text) : null,
+        tool_calls: calls.map((toolCall) => ({ id: toolCall.id, type: 'function', function: { name: redactByRules(toolCall.name), arguments: toolTranscriptArguments(toolCall.name, toolCall.arguments) } })),
       });
       for (const toolCall of calls) {
         const result = await runTool(toolCall.name, toolCall.arguments, toolScope, citations).catch(() => ({ label: `Could not run ${toolCall.name}`, content: 'The tool failed.' }));
         actions.push({ step: 'tool', outcome: result.label });
         emit({ type: 'tool', id: toolCall.id, label: result.label });
-        messages.push({ role: 'tool', tool_call_id: toolCall.id, content: result.content.slice(0, limits.toolChars) });
+        messages.push({ role: 'tool', tool_call_id: toolCall.id, content: redactByRules(result.content).slice(0, limits.toolChars) });
       }
       trimTools(messages);
     }
