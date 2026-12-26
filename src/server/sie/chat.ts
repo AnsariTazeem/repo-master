@@ -1,5 +1,6 @@
 // Chat completions on SIE Serverless (chat-completions API, streaming). The key goes only into the request header.
 // Failures come back as `unavailable` with a reason that never holds the key, the reply body or user text.
+import { assertProviderFence, currentRepositoryFence } from '../repositories/operation-scope.ts';
 import { loadConfig } from '../config/index.ts';
 import { credits, wait, type SieUsageSink } from './transport.ts';
 
@@ -96,6 +97,7 @@ interface Delta {
 
 /** Sends one chat completion request and reads its streamed reply. */
 export async function chatCompletion(request: ChatRequest, options: ChatCallOptions = {}): Promise<ChatResult> {
+  assertProviderFence();
   const { sie } = loadConfig();
   if (!sie.apiKey) return { status: 'unavailable', reason: 'The language model is not configured', text: '' };
   const model = request.model ?? sie.chatModel;
@@ -123,16 +125,24 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
   let input = 0;
   let output = 0;
   let counted = false;
+  let usageCounted = false;
   const finish = <T extends ChatResult>(result: T): T => {
-    options.usage?.record({ model, operation: 'chat', latencyMs: Date.now() - began, creditsCharged, ok: result.status === 'ok' });
+    if (!usageCounted) {
+      usageCounted = true;
+      options.usage?.record({ model, operation: 'chat', latencyMs: Date.now() - began, creditsCharged, ok: result.status === 'ok' });
+    }
+    assertProviderFence();
     return result;
   };
   const fail = (reason: string): ChatResult => finish({ status: 'unavailable', reason, text });
 
   for (let attempt = 0; ; attempt += 1) {
+    assertProviderFence();
     if (remaining() <= 0) return fail('The language model timed out');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), remaining());
+    const scopeSignal = currentRepositoryFence()?.signal;
+    const signal = scopeSignal ? AbortSignal.any([controller.signal, scopeSignal]) : controller.signal;
     const onAbort = () => controller.abort(request.signal?.reason);
     request.signal?.addEventListener('abort', onAbort, { once: true });
     try {
@@ -142,8 +152,10 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
         redirect: 'error',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', Authorization: `Bearer ${sie.apiKey}` },
         body,
-        signal: controller.signal,
+        signal,
       });
+      creditsCharged = credits(undefined, response.headers);
+      assertProviderFence();
       if (retryStatuses.has(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         const header = response.headers.get('Retry-After') ?? '';
@@ -151,6 +163,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
         if (attempt >= maxRetries || delay >= remaining()) return fail(`The language model responded with status ${response.status}`);
         clearTimeout(timer);
         await sleep(delay);
+        assertProviderFence();
         continue;
       }
       if (!response.ok) {
@@ -160,6 +173,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
       creditsCharged = credits(undefined, response.headers);
       const calls = new Map<number, ChatToolCall>();
       const emit = (piece: string) => {
+        assertProviderFence();
         const visible = toolMarkup.push(filter.push(piece));
         if (!visible) return;
         text += visible;
@@ -207,6 +221,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
       };
       for (;;) {
         const { done, value } = await reader.read();
+        assertProviderFence();
         if (done) break;
         const piece = decoder.decode(value, { stream: true });
         if (json) {
@@ -217,6 +232,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
         const lines = pending.split('\n');
         pending = lines.pop() ?? '';
         lines.forEach(line);
+        assertProviderFence();
       }
       if (json) {
         try {
@@ -225,6 +241,7 @@ export async function chatCompletion(request: ChatRequest, options: ChatCallOpti
           return fail('The language model returned an unreadable reply');
         }
       } else line(pending);
+      assertProviderFence();
       const rest = toolMarkup.push(filter.flush()) + toolMarkup.flush();
       if (rest) {
         text += rest;

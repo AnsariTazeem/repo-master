@@ -1,3 +1,4 @@
+import { assertRepositoryFence, scopedRepositoryKey } from '../repositories/operation-scope.ts';
 // One view of a merged pull request: status, changed files, overview, impact and the written summary. The parts
 // that depend only on the pinned revisions are computed once, shared between concurrent requests and cached.
 import { buildImpactReport, buildOverviewReport } from '../analysis/index.ts';
@@ -90,10 +91,12 @@ export function createViewService(options: ViewServiceOptions) {
         };
 
   async function compute(repository: RepositoryRecord, merge: MergeRecord, key: ViewKey) {
+    assertRepositoryFence();
     const began = performance.now();
     const waiting = awaitingIndex(repository, merge);
     if (waiting) {
       const files = await readMergeInventory(gitRoot, repository, merge);
+      assertRepositoryFence();
       const parts: ViewParts = { status: indexStatusBody(repository, merge), files, overview: waiting, impact: waiting };
       return { parts, pinned: false, source: 'computed' as const, ms: performance.now() - began };
     }
@@ -106,6 +109,7 @@ export function createViewService(options: ViewServiceOptions) {
       }
     }
     const { files, overview, impact, partMs } = await read(repository, merge);
+    assertRepositoryFence();
     const parts: ViewParts = { status: indexStatusBody(repository, merge), files, overview, impact };
     const whole = [parts.files, parts.overview, parts.impact].every((part) => (part as { state?: string }).state === 'available');
     if (whole) cache.put(key, JSON.stringify(parts));
@@ -121,13 +125,15 @@ export function createViewService(options: ViewServiceOptions) {
 
   /** Writes the summary, or joins the write already running for the same revision. */
   function write(repository: RepositoryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<SummaryOutcome> {
+    assertRepositoryFence();
     const key = summaries!.cacheKey(request(repository, merge));
     const running = writing.get(key);
-    if (running) return running;
+    if (running) return running.then(outcome => { assertRepositoryFence(); return outcome; });
     const work = summaries!
       .summarize({ ...request(repository, merge), prepare: summaryInput(repository, merge, { gitRoot, graph, patchLimit }), takeVisitorCap })
       .catch((): SummaryOutcome => unavailableOutcome)
       .then((outcome) => {
+        assertRepositoryFence();
         if (outcome.state === 'fallback' && outcome.reason !== 'visitor-cap') failed.set(key, { outcome, until: now() + failureHoldMs });
         return outcome;
       })
@@ -143,6 +149,7 @@ export function createViewService(options: ViewServiceOptions) {
   }
 
   async function summaryOf(repository: RepositoryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<ViewSummary> {
+    assertRepositoryFence();
     if (!summaries) return unavailable;
     const stored = storedSummary(repository, merge);
     if (stored) return stored;
@@ -152,13 +159,14 @@ export function createViewService(options: ViewServiceOptions) {
     const work = write(repository, merge, takeVisitorCap);
     // A refusal such as an exhausted budget settles at once; a model call is still pending after one turn of the loop.
     const outcome = await Promise.race([work, new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)))]);
+    assertRepositoryFence();
     if (!outcome) return { state: 'pending' };
     if (outcome.state !== 'ready') return outcome;
     return storedSummary(repository, merge) ?? { state: 'pending' };
   }
 
   async function getParts(repository: RepositoryRecord, merge: MergeRecord) {
-    const key: ViewKey = { repository: repositoryId(repository), merge: merge.number, before: merge.before, landed: merge.landed };
+    const key: ViewKey = { repository: scopedRepositoryKey(repositoryId(repository)), merge: merge.number, before: merge.before, landed: merge.landed };
     const id = `${key.repository}#${key.merge}#${key.before}#${key.landed}`;
     let work = computing.get(id);
     const shared = Boolean(work);
@@ -167,6 +175,7 @@ export function createViewService(options: ViewServiceOptions) {
       computing.set(id, work);
     }
     const done = await work;
+    assertRepositoryFence();
     return { done, shared };
   }
 
@@ -186,6 +195,7 @@ export function createViewService(options: ViewServiceOptions) {
       else stats.misses += 1;
       const indexing = (done.parts.overview as { state?: string }).state === 'indexing';
       const summary: ViewSummary = indexing ? { state: 'pending' } : await summaryOf(repository, merge, takeVisitorCap);
+      assertRepositoryFence();
       return {
         view: { state: 'available', repository: repositoryId(repository), merge: merge.number, ...done.parts, summary },
         // Pinned only when every part comes from stored, revision-keyed data.

@@ -1,6 +1,7 @@
 // The one place that talks to SIE Serverless: bearer key, timeout, one retry after a 429 or 503 reply,
 // and a usage record per call. Failures come back as `unavailable` with a reason that never holds the key,
 // the reply body or user text.
+import { assertProviderFence, currentRepositoryFence } from '../repositories/operation-scope.ts';
 import { loadConfig } from '../config/index.ts';
 
 const retryStatuses = new Set([429, 503]);
@@ -60,6 +61,7 @@ export async function callSie(
   payload: unknown,
   options: SieCallOptions = {},
 ): Promise<SieCallResult> {
+  assertProviderFence();
   const { sie } = loadConfig();
   const key = sie.apiKey;
   if (!key) return { status: 'unavailable', reason: 'SIE_API_KEY is not set' };
@@ -75,14 +77,18 @@ export async function callSie(
   const finish = (result: SieCallResult, creditsCharged = 0): SieCallResult => {
     const tokens = result.status === 'ok' ? tokenUsage(result.body) : undefined;
     options.usage?.record({ model, operation, latencyMs: Date.now() - began, creditsCharged, ok: result.status === 'ok', ...tokens });
+    assertProviderFence();
     return result;
   };
 
   for (let attempt = 0; ; attempt += 1) {
+    assertProviderFence();
     if (remaining() <= 0) return finish({ status: 'unavailable', reason: 'SIE request timed out' });
     let response: Response;
     let reply: unknown;
     const controller = new AbortController();
+    const scopeSignal = currentRepositoryFence()?.signal;
+    const signal = scopeSignal ? AbortSignal.any([controller.signal, scopeSignal]) : controller.signal;
     const timer = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), remaining());
     try {
       response = await send(url, {
@@ -90,9 +96,9 @@ export async function callSie(
         redirect: 'error',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${key}` },
         body,
-        signal: controller.signal,
+        signal,
       });
-      // The reply body is read under the same deadline.
+      // The reply body is read under the same deadline. No retry or result can outlive the original grant.
       if (response.ok) reply = await response.json().catch(() => undefined);
     } catch (error) {
       const timedOut = (error as { name?: string })?.name === 'TimeoutError' || (error as { name?: string })?.name === 'AbortError';
@@ -102,12 +108,14 @@ export async function callSie(
     }
 
     if (retryStatuses.has(response.status)) {
+      assertProviderFence();
       const header = response.headers.get('Retry-After') ?? '';
       const delay = /^\d{1,4}$/.test(header) ? Number(header) * 1000 : 1000;
       if (attempt >= maxRetries || delay >= remaining()) {
         return finish({ status: 'unavailable', reason: `SIE responded with status ${response.status}` });
       }
       await sleep(delay);
+      assertProviderFence();
       continue;
     }
     if (!response.ok) return finish({ status: 'unavailable', reason: `SIE responded with status ${response.status}` });

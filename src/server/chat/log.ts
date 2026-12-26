@@ -17,13 +17,15 @@ export interface ChatLog {
   unverified: string[];
 }
 
+export interface ChatLogAccess { artifactKey: string; membershipEpoch: number }
+
 const maxEntries = 200;
 
 /** Keeps the action logs of the most recent answers in memory. */
 export function createChatLogs() {
-  const entries = new Map<string, { log: ChatLog; visitorId?: string }>();
+  const entries = new Map<string, { log: ChatLog; visitorId?: string; access?: ChatLogAccess }>();
   return {
-    record(answer: ChatAnswer, durationMs: number, visitorId?: string): ChatLog {
+    record(answer: ChatAnswer, durationMs: number, visitorId?: string, access?: ChatLogAccess): ChatLog {
       const { path, ...baseScope } = answer.scope;
       // A requested path is free text until a citation verifies it. Keep real source locators exact.
       const verifiedPath = path && answer.citations.some((citation) => citation.path === path);
@@ -40,9 +42,14 @@ export function createChatLogs() {
         citations: answer.citations,
         unverified: answer.unverified.map(redactByRules),
       };
-      entries.set(log.id, { log, visitorId });
+      entries.set(log.id, { log, visitorId, access });
       if (entries.size > maxEntries) entries.delete(entries.keys().next().value!);
       return log;
+    },
+    matchesAccess(id: string, visitorId: string | undefined, scope: ChatLogAccess): boolean {
+      const entry = entries.get(id);
+      return !!entry && entry.visitorId === visitorId && entry.access?.artifactKey === scope.artifactKey &&
+        entry.access.membershipEpoch === scope.membershipEpoch;
     },
     read(id: string, visitorId?: string): ChatLog | undefined {
       const entry = entries.get(id);

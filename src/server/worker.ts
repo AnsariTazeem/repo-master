@@ -6,9 +6,14 @@ import { createSemanticService, dailyEmbedBudget, embedSettings } from './embedd
 import { createSummaryService } from './summary/index.ts';
 import { createViewService, summaryJobWriter } from './views/index.ts';
 import { openStore } from './store/index.ts';
+import { createPublicGithubClient } from './repositories/index.ts';
+import { createRepositoryProofChecker } from './jobs/repository-visibility.ts';
+import { enableRepositoryFences } from './repositories/operation-scope.ts';
 
 const config = loadConfig();
 const store = openStore(config.databasePath, []);
+const repositoryProof = createRepositoryProofChecker({ store, github: createPublicGithubClient() });
+enableRepositoryFences(config.gitRoot);
 const usage = { record: (entry: SieUsageEntry) => store.sieUsage.record(entry) };
 const semantic = createSemanticService({
   embeddings: store.embeddings,
@@ -16,13 +21,14 @@ const semantic = createSemanticService({
   settings: embedSettings(config, usage, dailyEmbedBudget(store, config.embeddings.dailyTokens)),
   chunkCap: config.embeddings.chunkCap,
 });
-const embedWorker = createEmbedWorker({ store, gitRoot: config.gitRoot, embed: semantic.embed, dailyTokens: config.embeddings.dailyTokens });
-const worker = createIndexWorker({ store, gitRoot: config.gitRoot, concurrency: Math.max(1, config.workers), perVisitor: config.queue.indexJobsPerVisitor });
+const embedWorker = createEmbedWorker({ store, proof: repositoryProof, gitRoot: config.gitRoot, embed: semantic.embed, dailyTokens: config.embeddings.dailyTokens });
+const worker = createIndexWorker({ store, proof: repositoryProof, gitRoot: config.gitRoot, concurrency: Math.max(1, config.workers), perVisitor: config.queue.indexJobsPerVisitor });
 const summaries = createSummaryService({ store: store.summaries, usage: store.sieUsage, sie: { usage } });
 const summaryViews = createViewService({ gitRoot: config.gitRoot, graph: store.graph, cache: store.viewCache, summaries, awaitingIndex: () => undefined });
-const viewWorker = createViewWorker({ store, source: store, views: summaryViews });
+const viewWorker = createViewWorker({ store, proof: repositoryProof, source: store, views: summaryViews });
 const summaryWorker = createSummaryWorker({
   store,
+  proof: repositoryProof,
   write: summaryJobWriter(store, summaryViews),
   exhausted: () => summaries.exhausted(),
   perRepositoryDaily: config.summaries.perRepositoryDaily,

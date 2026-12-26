@@ -187,11 +187,14 @@ export function createEmbeddingStore(db: DatabaseSync): EmbeddingStore {
 
     removeRepository(repository) {
       inTransaction(() => {
+        // Only collect vectors belonging to this explicit eviction. An unrelated
+        // unreferenced vector may belong to retained historical data.
+        db.prepare(
+          "DELETE FROM embedding_vectors WHERE kind = 'code' AND content_hash IN (SELECT content_hash FROM embedding_units WHERE repository = ?) " +
+          "AND NOT EXISTS (SELECT 1 FROM embedding_units u WHERE u.content_hash = embedding_vectors.content_hash AND u.repository <> ?)",
+        ).run(repository, repository);
         db.prepare('DELETE FROM embedding_units WHERE repository = ?').run(repository);
         db.prepare('DELETE FROM embedding_progress WHERE repository = ?').run(repository);
-        db.exec(
-          `DELETE FROM embedding_vectors WHERE kind = 'code' AND content_hash NOT IN (SELECT content_hash FROM embedding_units)`,
-        );
       });
     },
   };

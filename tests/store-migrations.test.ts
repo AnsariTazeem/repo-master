@@ -44,9 +44,12 @@ function assertUpgraded(path: string, visitorId: string | null) {
   strictEqual(schemaVersion(path), migrations.length);
   const db = new DatabaseSync(path);
   try {
-    deepStrictEqual(rows(db, 'SELECT owner, name FROM repositories'), [{ owner: 'acme', name: 'widgets' }]);
+    deepStrictEqual(rows(db, 'SELECT id,owner,name,identity_blocked FROM repositories'), [{ id:1, owner:'@retired',name:'1',identity_blocked:1 }]);
+    deepStrictEqual(rows(db,'SELECT repository_id,owner,name FROM retired_repository_addresses'),[{repository_id:1,owner:'acme',name:'widgets'}]);
+    deepStrictEqual(rows(db,'PRAGMA foreign_key_check'),[]);
+    deepStrictEqual(rows(db,'PRAGMA integrity_check'),[{integrity_check:'ok'}]);
     deepStrictEqual(rows(db, 'SELECT id FROM visitors'), [{ id: 'visitor-1' }]);
-    deepStrictEqual(rows(db, 'SELECT status, visitor_id, priority FROM import_jobs'), [{ status: 'queued', visitor_id: visitorId, priority: 0 }]);
+    deepStrictEqual(rows(db, 'SELECT status, visitor_id, priority FROM import_jobs'), [{ status: 'failed', visitor_id: visitorId, priority: 0 }]);
     for (const column of ['git_bytes', 'head_revision']) ok(columns(db, 'repositories').includes(column), column);
     for (const column of ['priority', 'visitor_id', 'claimed_at']) ok(columns(db, 'import_jobs').includes(column), column);
     ok(columns(db, 'embed_usage').includes('tokens'));

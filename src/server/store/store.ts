@@ -1,4 +1,7 @@
-import { deleteFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
+import { archiveFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
+import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIdentity, type AccessMemberIdentity, type SavedRepositoryAddress, type VisibilityReservation } from './repository-lifecycle.ts';
+import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from '../repositories/scoped-data.ts';
+import { assertRepositoryFence } from '../repositories/operation-scope.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -156,6 +159,7 @@ export const migrations = [
    CREATE TRIGGER repository_blocked_requeue BEFORE UPDATE OF status ON import_jobs
      WHEN NEW.status IN ('queued','running') AND EXISTS(SELECT 1 FROM repositories WHERE id=NEW.repository_id AND identity_blocked=1)
      BEGIN SELECT RAISE(ABORT,'Repository access changed'); END;`,
+  repositoryLifecycleMigration,
 ];
 
 export const defaultMergeLimit = 30;
@@ -177,6 +181,8 @@ export interface ImportRequest {
   upstreamId?: number;
   /** Exact legacy row observed at admission. Does not grant or create a new binding. */
   expectedLegacyId?: number;
+  expectedRepositoryId?: number;
+  expectedArtifactKey?: string;
   owner: string;
   name: string;
   defaultBranch: string;
@@ -342,6 +348,7 @@ export interface ViewJob {
 }
 
 type JobLease = Pick<ImportJob, 'id' | 'token'>;
+type BoundJobLease = JobLease & Pick<ImportJob, 'repositoryId' | 'artifactKey' | 'upstreamId'>;
 
 export const defaultIndexAttempts = 3;
 /** Merges of a new repository indexed up front, newest first; later ones wait until opened or until the queue is idle. */
@@ -380,6 +387,14 @@ export interface Store extends CatalogSource, VisitorCollections {
   legacyImportId(owner:string,name:string):number|undefined;
   importIdentity(owner:string,name:string):{repositoryId:number;upstreamId:number;artifactKey:string;blocked:boolean}|undefined;
   blockImportIdentity(repositoryId:number,artifactKey:string):void;
+  accessIdentity(owner:string,name:string):AccessIdentity|undefined;
+  memberIdentity(visitorId:string,owner:string,name:string):AccessMemberIdentity|undefined;
+  savedAddresses(visitorId:string):SavedRepositoryAddress[];
+  addBound(visitorId:string,binding:AccessIdentity):boolean;
+  retireIdentity(repositoryId:number,artifactKey:string):boolean;
+  reserveVisibilityCheck(nowMs:number,maxChecksPerHour:number):VisibilityReservation;
+  pauseVisibilityChecks(untilMs:number):void;
+  ownsCurrentJob(job:BoundJobLease,now:number):boolean;
   /** Stores the repository as queued and adds one import job unless one is already pending. */
   enqueueImport(request: ImportRequest, now: number): { repositoryId: number; jobId: number; created: boolean };
   /** Leases the next due job; a job whose lease expired is taken over with a new token. */
@@ -487,6 +502,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     throw error;
   }
 
+  const lifecycle = createRepositoryLifecycle(db);
   const graph = createGraphStore(db);
   const embeddings = createEmbeddingStore(db);
   const summaries = createSummaryStore(db);
@@ -534,30 +550,30 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       throw error;
     }
   };
+  const scopedTransaction = <T>(work:()=>T):T => db.isTransaction ? work() : transaction(work);
   const atAddress=db.prepare(`SELECT id,owner,name,upstream_id,artifact_key,identity_blocked FROM repositories
     WHERE owner=? COLLATE NOCASE AND name=? COLLATE NOCASE ORDER BY identity_blocked DESC,id LIMIT 2`);
   // Run under the caller's write transaction. A newly bound identity must not
   // inherit any slug-keyed derived data left by a deleted legacy catalog entry.
-  const clearDerived = (repository:string, includeAliases=false) => {
-    if(includeAliases){
-      // Qualified enrollment uses the provider's canonical spelling. Clear all
-      // spelling variants only after the caller proves that no catalog slot exists.
-      let embeddingsRemoved=false;
-      for(const table of orphanDerivedTables){
-        const changed=deleteFoldedRepository(db,table,repository);
-        if(table==='embedding_units'&&changed)embeddingsRemoved=true;
-      }
-      if(embeddingsRemoved)db.exec("DELETE FROM embedding_vectors WHERE kind='code' AND content_hash NOT IN (SELECT content_hash FROM embedding_units)");
-      return;
-    }
+  const archiveOrphans = (repository:string) => {
+    const batch=randomUUID();
+    for(const table of orphanDerivedTables)archiveFoldedRepository(db,table,repository,batch);
+  };
+  const clearDerived = (repository:string) => {
     db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(repository);
     graph.removeParses(repository);
-    embeddings.removeRepository(repository);
+    // Eviction can discard this current generation's own unshared vectors,
+    // never globally sweep retained/orphan historical vectors.
+    db.prepare("DELETE FROM embedding_vectors WHERE kind='code' AND content_hash IN "+
+      "(SELECT content_hash FROM embedding_units WHERE repository=?) AND NOT EXISTS "+
+      "(SELECT 1 FROM embedding_units u WHERE u.content_hash=embedding_vectors.content_hash AND u.repository<>?)")
+      .run(repository,repository);
+    db.prepare('DELETE FROM embedding_units WHERE repository=?').run(repository);
+    db.prepare('DELETE FROM embedding_progress WHERE repository=?').run(repository);
     summaries.removeRepository(repository);
     viewCache.removeRepository(repository);
   };
   const conflict=()=>new AppError('conflict','Repository identity changed or could not be confirmed. Its saved contents were not reused.');
-  const block=db.prepare('UPDATE repositories SET identity_blocked=1 WHERE id=? AND artifact_key=? AND identity_blocked=0');
   const jobArtifact=(r:Record<string,unknown>)=> r.artifact_key==null?{}:{artifactKey:String(r.artifact_key),upstreamId:Number(r.upstream_id)};
   const toJob = (row: Record<string, unknown>, token: string): ImportJob => ({
     id: Number(row.id),
@@ -580,7 +596,13 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   };
   const owned = "id = ? AND status = 'running' AND attempt_token = ?";
 
-  const ownsJob = (job: JobLease) => Boolean(db.prepare(`SELECT id FROM import_jobs WHERE ${owned}`).get(job.id, job.token));
+  const ownsJob = (job: JobLease) => {
+    assertRepositoryFence();
+    return Boolean(db.prepare("SELECT id FROM import_jobs WHERE "+owned).get(job.id,job.token));
+  };
+  const currentJob = db.prepare("SELECT 1 FROM import_jobs j JOIN repositories r ON r.id=j.repository_id "+
+    "WHERE j.id=? AND j.attempt_token=? AND j.status='running' AND j.lease_expires_at>? AND j.claimed_at<=? "+
+    "AND r.id=? AND r.artifact_key=? AND r.upstream_id=? AND r.identity_blocked=0");
   const enqueueIndex = (repositoryId: number, number: number, now: number, maxAttempts = defaultIndexAttempts, visitorId: string | null = null, priority = 0) => {
     const known = db
       .prepare(
@@ -758,14 +780,22 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       const r=rows[0];
       return !r||r.artifact_key===null?undefined:{repositoryId:Number(r.id),upstreamId:Number(r.upstream_id),artifactKey:String(r.artifact_key),blocked:r.identity_blocked===1};
     },
-    blockImportIdentity(repositoryId,artifactKey){block.run(repositoryId,artifactKey);},
-    graph,
+    blockImportIdentity(repositoryId,artifactKey){transaction(()=>lifecycle.retire(repositoryId,artifactKey,Date.now()));},
+    accessIdentity: lifecycle.accessIdentity,
+    memberIdentity: lifecycle.memberIdentity,
+    savedAddresses: lifecycle.savedAddresses,
+    retireIdentity: (repositoryId,artifactKey)=>transaction(()=>lifecycle.retire(repositoryId,artifactKey,Date.now())),
+    reserveVisibilityCheck: (nowMs,maxChecksPerHour)=>transaction(()=>lifecycle.reserveVisibilityCheck(nowMs,maxChecksPerHour)),
+    pauseVisibilityChecks: untilMs=>transaction(()=>lifecycle.pauseVisibilityChecks(untilMs)),
+    ownsCurrentJob: (job,now)=>!!job.artifactKey && Number.isSafeInteger(job.upstreamId) && Number.isSafeInteger(now) &&
+      !!currentJob.get(job.id,job.token,now,now,job.repositoryId,job.artifactKey,job.upstreamId!),
+    graph: scopeGraphStore(graph,scopedTransaction),
     sieUsage: sharedUsage,
     sieBudget: sharedBudget,
-    sieCache: createSieCache(db),
-    embeddings,
-    summaries,
-    viewCache,
+    sieCache: scopeSieCache(createSieCache(db),scopedTransaction),
+    embeddings: scopeEmbeddingStore(embeddings,scopedTransaction),
+    summaries: scopeSummaryStore(summaries,scopedTransaction),
+    viewCache: scopeViewCache(viewCache,scopedTransaction),
     hasRequestedImport: (owner, name, number) => Boolean(db.prepare(
       `SELECT 1 FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
        WHERE r.owner = ? AND r.name = ? AND j.kind = 'import' AND j.merge_number = ? AND j.status IN ('queued','running') LIMIT 1`,
@@ -819,7 +849,8 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       db
         .prepare(
           `DELETE FROM visitors WHERE COALESCE(active_at, created_at) <= ?
-           AND NOT EXISTS (SELECT 1 FROM collection_entries e WHERE e.visitor_id = visitors.id)`,
+           AND NOT EXISTS (SELECT 1 FROM collection_entries e WHERE e.visitor_id = visitors.id)
+           AND NOT EXISTS (SELECT 1 FROM visitor_saved_repository_addresses s WHERE s.visitor_id=visitors.id)`,
         )
         .run(now - maxAgeMs).changes as number,
 
@@ -843,18 +874,23 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         db.prepare('INSERT OR IGNORE INTO visitors (id, created_at, active_at) VALUES (?, ?, ?)').run(visitorId, now, now);
         db.prepare('UPDATE visitors SET active_at = ? WHERE id = ?').run(now, visitorId);
         db.prepare('INSERT OR IGNORE INTO collection_entries (visitor_id, repository_id, added_at) VALUES (?, ?, ?)').run(visitorId, repository.id, now);
-        return true;
+        return lifecycle.save(visitorId,owner,name,now);
       }),
+
+    addBound: (visitorId,binding) => transaction(()=>{
+      const current=lifecycle.accessIdentity(binding.owner,binding.name);
+      if(!current || current.repositoryId!==binding.repositoryId || current.artifactKey!==binding.artifactKey ||
+        current.upstreamId!==binding.upstreamId || current.owner!==binding.owner || current.name!==binding.name || binding.blocked) return false;
+      const now=Date.now();
+      db.prepare('INSERT OR IGNORE INTO visitors (id,created_at,active_at) VALUES(?,?,?)').run(visitorId,now,now);
+      db.prepare('UPDATE visitors SET active_at=? WHERE id=?').run(now,visitorId);
+      db.prepare('INSERT OR IGNORE INTO collection_entries(visitor_id,repository_id,added_at) VALUES(?,?,?)').run(visitorId,current.repositoryId,now);
+      return lifecycle.save(visitorId,current.owner,current.name,now);
+    }),
 
     remove: (visitorId, owner, name) =>
       transaction(() => {
-        const removed =
-          db
-            .prepare(
-              `DELETE FROM collection_entries WHERE visitor_id = ?
-               AND repository_id = (SELECT id FROM repositories WHERE owner = ? AND name = ?)`,
-            )
-            .run(visitorId, owner, name).changes > 0;
+        const removed=lifecycle.remove(visitorId,owner,name);
         if (removed) db.prepare('UPDATE visitors SET active_at = ? WHERE id = ?').run(Date.now(), visitorId);
         return removed;
       }),
@@ -865,12 +901,17 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         const matching=atAddress.all(request.owner,request.name);
         const saved=matching[0];
         if(matching.length>1||saved?.identity_blocked===1)return undefined;
+        if(!saved && request.upstreamId===undefined && lifecycle.wasRetired(request.owner,request.name))return undefined;
+        if(request.expectedRepositoryId!==undefined || request.expectedArtifactKey!==undefined){
+          if(!Number.isSafeInteger(request.expectedRepositoryId)||!request.expectedArtifactKey||!saved||
+             saved.id!==request.expectedRepositoryId||saved.artifact_key!==request.expectedArtifactKey)return undefined;
+        }
         if(request.expectedLegacyId!==undefined && (!Number.isSafeInteger(request.expectedLegacyId)||
           request.expectedLegacyId<=0||saved?.id!==request.expectedLegacyId||saved.artifact_key!==null||request.upstreamId!==undefined))return undefined;
         if(saved && request.upstreamId!==undefined){
           if(saved.artifact_key===null)return undefined; // A slug-only cache has no trustworthy identity.
           if(saved.upstream_id!==request.upstreamId){
-            block.run(saved.id,saved.artifact_key);
+            lifecycle.retire(Number(saved.id),String(saved.artifact_key),now);
             return undefined; // Commit the fence before reporting conflict.
           }
         }
@@ -882,7 +923,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         }
         if(saved) db.prepare('UPDATE repositories SET default_branch=?,branch=? WHERE id=?').run(request.defaultBranch,branch,saved.id);
         else {
-          if(request.upstreamId!==undefined)clearDerived(request.owner+'/'+request.name,true);
+          if(request.upstreamId!==undefined)archiveOrphans(request.owner+'/'+request.name);
           db.prepare(`INSERT INTO repositories(owner,name,default_branch,branch,status,upstream_id,artifact_key)
             VALUES(?,?,?,?,'queued',?,?)`).run(request.owner,request.name,request.defaultBranch,branch,request.upstreamId??null,
             request.upstreamId===undefined?null:randomUUID());
@@ -959,21 +1000,23 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     extendLease: (job, now, leaseMs) =>
       db.prepare(`UPDATE import_jobs SET lease_expires_at = ? WHERE ${owned}`).run(now + leaseMs, job.id, job.token).changes > 0,
 
-    completeJob: (job) =>
-      db.prepare(`UPDATE import_jobs SET status = 'done', attempt_token = NULL, lease_expires_at = NULL WHERE ${owned}`).run(job.id, job.token)
-        .changes > 0,
+    completeJob: (job) => scopedTransaction(()=>{
+      if (!ownsJob(job)) return false;
+      return db.prepare("UPDATE import_jobs SET status='done',attempt_token=NULL,lease_expires_at=NULL WHERE "+owned)
+        .run(job.id,job.token).changes>0;
+    }),
 
-    retryJob: (job, reason, runAfter) =>
-      db
-        .prepare(
-          `UPDATE import_jobs SET status = 'queued', run_after = ?, failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL WHERE ${owned}`,
-        )
-        .run(runAfter, reason, job.id, job.token).changes > 0,
+    retryJob: (job,reason,runAfter) => scopedTransaction(()=>{
+      if (!ownsJob(job)) return false;
+      return db.prepare("UPDATE import_jobs SET status='queued',run_after=?,failure_reason=?,attempt_token=NULL,lease_expires_at=NULL WHERE "+owned)
+        .run(runAfter,reason,job.id,job.token).changes>0;
+    }),
 
-    failJob: (job, reason) =>
-      db
-        .prepare(`UPDATE import_jobs SET status = 'failed', failure_reason = ?, attempt_token = NULL, lease_expires_at = NULL WHERE ${owned}`)
-        .run(reason, job.id, job.token).changes > 0,
+    failJob: (job,reason) => scopedTransaction(()=>{
+      if (!ownsJob(job)) return false;
+      return db.prepare("UPDATE import_jobs SET status='failed',failure_reason=?,attempt_token=NULL,lease_expires_at=NULL WHERE "+owned)
+        .run(reason,job.id,job.token).changes>0;
+    }),
 
     releaseJob: (job, runAfter) =>
       transaction(() => {
@@ -989,6 +1032,9 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       transaction(() => {
         if (!ownsJob(job)) return false;
         write();
+        // Some import transactions intentionally consume the attempt token.
+        // Completion/retry/failure validate the fence before that mutation.
+        if (db.prepare('SELECT 1 FROM import_jobs WHERE '+owned).get(job.id,job.token)) assertRepositoryFence();
         return true;
       }),
 
@@ -1048,6 +1094,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       transaction(() => {
         if (!ownsJob(job)) return false;
         for (const snapshot of snapshots) graph.publishSnapshot(snapshot);
+        assertRepositoryFence();
         db.prepare(
           `UPDATE import_jobs SET status = 'done', outcome = ?, index_version = ?, failure_reason = NULL, progress_done = progress_total,
            attempt_token = NULL, lease_expires_at = NULL WHERE id = ?`,
@@ -1375,11 +1422,11 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         if(matching.length>1)return false;
         const row=matching[0];
         if(!row){
-          if(expectedArtifactKey===undefined)clearDerived(owner+'/'+name);
+          if(expectedArtifactKey===undefined&&!lifecycle.wasRetired(owner,name))clearDerived(owner+'/'+name);
           return false;
         }
         if(row.owner!==owner||row.name!==name||row.identity_blocked===1||(row.artifact_key??undefined)!==expectedArtifactKey)return false;
-        clearDerived(owner+'/'+name);
+        clearDerived(row.artifact_key!=null?'artifact:'+String(row.artifact_key):owner+'/'+name);
         return db.prepare('DELETE FROM repositories WHERE id=?').run(row.id).changes===1;
       }),
 
@@ -1460,7 +1507,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
     unmeasuredRepositories: () =>
       db
-        .prepare('SELECT id, owner, name, artifact_key FROM repositories WHERE git_bytes IS NULL AND identity_blocked=0 ORDER BY id')
+        .prepare('SELECT r.id,COALESCE(a.owner,r.owner) owner,COALESCE(a.name,r.name) name,r.artifact_key FROM repositories r LEFT JOIN retired_repository_addresses a ON a.repository_id=r.id WHERE r.git_bytes IS NULL AND (r.identity_blocked=0 OR a.repository_id IS NOT NULL) ORDER BY r.id')
         .all()
         .map((row) => ({ id: Number(row.id), owner: String(row.owner), name: String(row.name), ...(row.artifact_key!=null && {artifactKey:String(row.artifact_key)}) })),
 

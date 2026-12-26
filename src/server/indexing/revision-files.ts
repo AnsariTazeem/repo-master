@@ -1,6 +1,5 @@
-import { spawn } from 'node:child_process';
-import { inheritedEnvironment } from '../config/index.ts';
-import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs, readOnlyPolicy } from '../git/index.ts';
+import { spawnScopedGitRead } from '../git/scoped-read-process.ts';
+import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
 import { isSourcePath, sourceExtensions } from './source-paths.ts';
 
 export const maxBlobBytes = 1024 * 1024;
@@ -61,22 +60,24 @@ export async function readBlobsById(repository: string, files: ReadonlyArray<{ p
 
 async function readBlobBatch(repository: string, specs: string[], paths: string[]): Promise<RevisionBlob[]> {
   if (paths.length === 0) return [];
-  const child = spawn('git', ['--literal-pathspecs', '-C', repository, 'cat-file', '--batch'], {
-    env: { ...inheritedEnvironment(), ...readOnlyPolicy.env },
-    stdio: ['pipe', 'pipe', 'pipe'],
+  const {child,wait,stop}=await spawnScopedGitRead(repository,['cat-file','--batch'],{timeoutMs:120_000});
+  const chunks:Buffer[]=[];
+  let failure='', bytes=0,overflow=false;
+  // Preserve ordinary batches but bound the stream if a single local object is
+  // unexpectedly huge. Do not publish a truncated/incomplete parse.
+  const maxBatchBytes=128*1024*1024;
+  child.stdout.on('data',(chunk:Buffer)=>{
+    if(overflow)return;
+    bytes+=chunk.length;
+    if(bytes>maxBatchBytes){overflow=true;stop();return;}
+    chunks.push(chunk);
   });
-  const chunks: Buffer[] = [];
-  let failure = '';
-  child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-  child.stderr.on('data', (chunk: Buffer) => (failure += chunk.toString('utf8')));
-  const closed = new Promise<number | null>((done, fail) => {
-    child.on('error', fail);
-    child.on('close', done);
-  });
-  child.stdin.on('error', () => {});
-  child.stdin.end(specs.map((spec) => `${spec}\n`).join(''));
-  const code = await closed;
-  if (code !== 0) throw new Error(`Git could not read revision files: ${failure.trim() || `exit ${code}`}`);
+  child.stderr.on('data',(chunk:Buffer)=>{if(failure.length<65536)failure+=chunk.toString('utf8').slice(0,65536-failure.length);});
+  child.stdin.on('error',()=>{});
+  child.stdin.end(specs.map(spec=>spec+'\n').join(''));
+  const code=await wait;
+  if(overflow)throw new Error('Git revision batch exceeded its byte limit.');
+  if(code!==0)throw new Error('Git could not read revision files: '+(failure.trim()||'exit '+code));
 
   const output = Buffer.concat(chunks);
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });

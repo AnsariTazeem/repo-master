@@ -1,4 +1,5 @@
 import fastify from 'fastify';
+import { registerRepositoryAccess, type RepositoryAccessOptions } from './http/repository-access.ts';
 import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
@@ -54,6 +55,8 @@ export interface AppOptions {
   limits?: RateLimitSettings;
   /** Gives each visitor a private collection of repositories; without it every request sees every repository. */
   visitors?: VisitorCollections;
+  /** Required by the production app; test fixtures can opt into the grant policy. */
+  repositoryAccess?: RepositoryAccessOptions;
   /** Stores computed merge views; without it they are kept in memory for this process only. */
   viewCache?: ViewCache;
 }
@@ -81,6 +84,7 @@ export function createApp({
   limits,
   visitors,
   viewCache,
+  repositoryAccess,
 }: AppOptions = {}) {
   const app = fastify({ bodyLimit: maxBodyBytes });
   applySecurity(app, originSecret);
@@ -88,6 +92,8 @@ export function createApp({
   const metrics = createRouteMetrics();
   applyTiming(app, metrics);
   if (visitors) registerVisitors(app);
+  if (repositoryAccess && !visitors) throw new Error('Repository access requires collections.');
+  const access = repositoryAccess ? registerRepositoryAccess(app, repositoryAccess) : undefined;
   const source: CatalogSource = store ?? { repositories: () => catalog };
 
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
@@ -127,11 +133,16 @@ export function createApp({
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
     visitors,
+    access,
     views,
     metrics,
     find: (request, owner, name) => {
-      if (visitors && !(request.visitorId && visitors.members(request.visitorId).has(`${owner}/${name}`))) return undefined;
-      return useRepository(source, owner, name);
+      const scoped = access?.capture(request, owner, name);
+      const canonicalOwner = scoped?.member.owner ?? owner, canonicalName = scoped?.member.name ?? name;
+      if (!access && visitors && !(request.visitorId && visitors.members(request.visitorId).has(`${owner}/${name}`))) return undefined;
+      const record = useRepository(source, canonicalOwner, canonicalName);
+      if (access && record && !access.matchesArtifact(request, record)) return undefined;
+      return record;
     },
     awaitingIndex,
   });

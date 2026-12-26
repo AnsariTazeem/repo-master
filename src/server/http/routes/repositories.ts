@@ -23,7 +23,7 @@ function chatTokens(budget: NonNullable<RouteContext['chat']>['budget'] & object
   return { inputToday: used.input, outputToday: used.output, inputRemaining: left.input, outputRemaining: left.output, resetsAt: new Date(Math.floor(Date.now() / 86_400_000 + 1) * 86_400_000).toISOString() };
 }
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, chat, queue, metrics, views }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, chat, queue, metrics, views, access }: RouteContext) {
   const summarize = (repository: RepositoryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -55,8 +55,20 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
   });
 
   app.get('/api/repositories', (request) => {
+    if (access) {
+      const {visible,intents} = access.list(request);
+      return {
+        repositories: listRepositories(source).filter(repository => visible.has(repositoryId(repository)) && access.matchesArtifact(request,repository)).map(repository => ({...summarize(repository),...visible.get(repositoryId(repository))})),
+        savedAddresses: intents,
+      };
+    }
     const members = visitors ? (request.visitorId ? visitors.members(request.visitorId) : new Set<string>()) : undefined;
     return { repositories: listRepositories(source).filter((repository) => !members || members.has(repositoryId(repository))).map(summarize) };
+  });
+
+  if (access) app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/access', { preHandler: limiter.guard('import') }, async (request) => {
+    await access.verify(request, request.params.owner, request.params.name);
+    return { state: 'verified' };
   });
 
   app.delete<{ Params: RepositoryParams }>('/api/repositories/:owner/:name', (request) => {
@@ -66,10 +78,10 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
     return { removed: `${owner}/${name}` };
   });
 
-  type Intake = { url?: unknown; branch?: unknown; pullNumber?: unknown } | null;
+  type Intake = { url?: unknown; branch?: unknown; pullNumber?: unknown; reimport?: unknown } | null;
   app.post<{ Body: Intake }>('/api/repositories', { preHandler: async (request, reply) => {
     const body = request.body;
-    if (visitors && request.visitorId && body && typeof body === 'object' && body.branch === undefined
+    if (!access && visitors && request.visitorId && body && typeof body === 'object' && body.branch === undefined
         && typeof body.pullNumber === 'number' && Number.isSafeInteger(body.pullNumber) && body.pullNumber > 0) {
       const { owner, name } = parseRepositoryUrl(body.url);
       const repository = find(request, owner, name);
@@ -84,7 +96,16 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
   } }, async (request, reply) => {
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled.');
     const body = request.body && typeof request.body === 'object' ? request.body : {};
-    return reply.code(202).send({ repository: await imports.submit(body, request.visitorId) });
+    const repository = await imports.submit(body, request.visitorId);
+    if (!access) return reply.code(202).send({repository});
+    const metadata = access.currentMetadata(request,repository.owner,repository.name);
+    if (!metadata) {
+      return reply.code(202).send({repository:{
+        id:repository.id,owner:repository.owner,name:repository.name,
+        defaultBranch:'',branch:'',status:'queued',accessState:'needs-verification'
+      }});
+    }
+    return reply.code(202).send({repository:{...repository,...metadata}});
   });
 
   app.get<{ Params: RepositoryParams; Querystring: PageQuery }>('/api/repositories/:owner/:name/merges', (request) => {
@@ -118,7 +139,8 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
 
   app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled');
-    if (!find(request, request.params.owner, request.params.name)) throw new AppError('not-found', 'Unknown repository');
-    return reply.code(202).send({ repository: imports.loadOlder(request.params.owner, request.params.name) });
+    const repository = find(request, request.params.owner, request.params.name);
+    if (!repository) throw new AppError('not-found', 'Unknown repository');
+    return reply.code(202).send({ repository: imports.loadOlder(repository.owner, repository.name) });
   });
 }

@@ -1,3 +1,6 @@
+import { assertRepositoryFence, repositoryDataKey } from '../repositories/operation-scope.ts';
+import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
+import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background indexing: claims queued merge jobs, fetches the files a merge needs, indexes both of its revisions and
 // publishes the snapshots with the job's completion in one transaction.
 import { inspectLandedChanges } from '../git/index.ts';
@@ -7,6 +10,7 @@ import { localRepositoryPath, prepareMergeBlobs } from '../merges/index.ts';
 
 export interface IndexWorkerOptions {
   store: Store;
+  proof?: RepositoryProofChecker;
   /** Directory that holds `<owner>/<name>.git` repositories. */
   gitRoot: string;
   /** Jobs indexed at the same time. */
@@ -58,6 +62,7 @@ const timedOutReason = 'Indexing took longer than the time allowed.';
 
 export function createIndexWorker({
   store,
+  proof,
   gitRoot,
   concurrency = defaultWorkerCount,
   perVisitor = 0,
@@ -80,15 +85,17 @@ export function createIndexWorker({
   };
 
   async function index(job: IndexJob, expired: () => boolean) {
-    const repository = `${job.owner}/${job.name}`;
+    const repository = proof ? repositoryDataKey(job) : job.owner + '/' + job.name;
     const repositoryPath = localRepositoryPath(gitRoot, job);
     const step = (done: number) => {
+      assertRepositoryFence();
       if (expired()) throw new TimedOut();
       if (!store.extendLease(job, now(), leaseMs) || !store.setIndexProgress(job, done, steps)) throw new Superseded();
     };
 
     step(0);
     const { files } = await inspectLandedChanges(repositoryPath, job.before, job.landed);
+    assertRepositoryFence();
     if (expired()) throw new TimedOut();
     const changedPaths = files.map((file) => file.path);
     const blobs = await prepareMergeBlobs(repositoryPath, { before: job.before, landed: job.landed });
@@ -112,6 +119,7 @@ export function createIndexWorker({
     });
     const outcome = blobs.skipped.length > 0 || omitted ? 'partial' : 'indexed';
     if (expired()) throw new TimedOut();
+    assertRepositoryFence();
     const inputs = snapshots.flatMap((snapshot) => (snapshot.input ? [snapshot.input] : []));
     if (!store.publishIndex(job, inputs, outcome)) throw new Superseded();
   }
@@ -124,17 +132,25 @@ export function createIndexWorker({
       log({ event, ...entry, durationMs: Math.round(performance.now() - began), ...extra });
     log({ event: 'index-job-start', ...entry });
     const expired = () => performance.now() >= deadline;
-    const heartbeat = setInterval(() => {
-      try {
-        store.extendLease(job, now(), leaseMs);
-      } catch (error) {
-        if (!isStoreBusy(error)) console.error('Could not renew the indexing lease.', error);
-      }
-    }, Math.max(1, Math.floor(leaseMs / 3)));
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
-      await index(job, expired);
-      finished('index-job-finish');
+      await withJobRepositoryFence(store, proof, job, now, async () => {
+        heartbeat = setInterval(() => {
+          try {
+            if (expired()) return;
+            assertRepositoryFence();
+            store.extendLease(job, now(), leaseMs);
+          } catch (error) {
+            // Stop renewing a superseded/expired original grant.
+            if (heartbeat) clearInterval(heartbeat);
+            if (!proof && !isStoreBusy(error)) console.error('Could not renew the indexing lease.', error);
+          }
+        }, Math.max(1, Math.floor(leaseMs / 3)));
+        await index(job, expired);
+        finished('index-job-finish');
+      });
     } catch (error) {
+      if (handleWorkerAccessError(error, store, proof, job, now)) return;
       if (error instanceof Superseded) {
         finished('index-job-failed', { reason: 'superseded' });
         return;
@@ -154,7 +170,7 @@ export function createIndexWorker({
         await releaseLockedJob(store, job, now() + retryDelayMs, leaseMs);
       }
     } finally {
-      clearInterval(heartbeat);
+      if (heartbeat) clearInterval(heartbeat);
     }
   }
 

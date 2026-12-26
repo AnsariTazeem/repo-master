@@ -11,6 +11,8 @@ import { createViewService, summaryJobWriter } from './views/index.ts';
 import { isStoreBusy, openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 import { defaultWorkspaceBudget } from './packages/index.ts';
+import { createRepositoryProofChecker } from './jobs/repository-visibility.ts';
+import { enableRepositoryFences } from './repositories/operation-scope.ts';
 
 const config = loadConfig();
 const clientRoot = resolve(import.meta.dirname, '../client');
@@ -18,6 +20,8 @@ const { gitRoot } = config;
 const store = openStore(config.databasePath);
 const github = createGithubClient({ token: config.github.token });
 const publicGithub = createPublicGithubClient();
+const repositoryProof = createRepositoryProofChecker({ store, github: publicGithub });
+enableRepositoryFences(config.gitRoot);
 const usage = {
   record: (entry: SieUsageEntry) => {
     store.sieUsage.record(entry);
@@ -34,12 +38,13 @@ const semantic = createSemanticService({
   chunkCap: config.embeddings.chunkCap,
 });
 const embedWorker =
-  config.workers > 0 ? createEmbedWorker({ store, gitRoot, embed: semantic.embed, dailyTokens: config.embeddings.dailyTokens }) : undefined;
-const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, concurrency: config.workers, perVisitor: config.queue.indexJobsPerVisitor }) : undefined;
+  config.workers > 0 ? createEmbedWorker({ store, proof: repositoryProof, gitRoot, embed: semantic.embed, dailyTokens: config.embeddings.dailyTokens }) : undefined;
+const indexWorker = config.workers > 0 ? createIndexWorker({ store, proof: repositoryProof, gitRoot, concurrency: config.workers, perVisitor: config.queue.indexJobsPerVisitor }) : undefined;
 const importer = createImporter({
   store,
   github,
   publicGithub,
+  proof: repositoryProof,
   gitRoot,
   mergeConcurrency: config.imports.mergeConcurrency,
   onIndexQueued: () => indexWorker?.pump(),
@@ -53,6 +58,7 @@ const summaryWorker =
   config.workers > 0
     ? createSummaryWorker({
         store,
+        proof: repositoryProof,
         write: summaryJobWriter(store, summaryViews),
         exhausted: () => summaries.exhausted(),
         perRepositoryDaily: config.summaries.perRepositoryDaily,
@@ -62,6 +68,7 @@ const viewWorker =
   config.workers > 0
     ? createViewWorker({
         store,
+        proof: repositoryProof,
         source: store,
         views: summaryViews,
       })
@@ -70,7 +77,8 @@ const app = createApp({
   store,
   originSecret: config.originSecret,
   github,
-  imports: createImportService({ store, github, publicGithub, importer, gitRoot, limits: config.imports }),
+  imports: createImportService({ store, github, publicGithub, importer, gitRoot, limits: config.imports, visibility: repositoryProof }),
+  repositoryAccess: { store, checker: repositoryProof },
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
   mapNodeCap: config.tree.mapNodes,

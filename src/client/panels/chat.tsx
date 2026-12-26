@@ -8,6 +8,7 @@ import { IndexingNotice } from './indexing.tsx';
 import { Markdown } from './markdown.tsx';
 import { workspaceStore } from '../store.ts';
 import { canSend } from '../state-view.ts';
+import { repositoryAccessCurrent, subscribeRepositoryAccessLoss } from '../repository-access.ts';
 import './chat-notebook.css';
 
 const storage = (): Storage | undefined => {
@@ -18,6 +19,19 @@ const storage = (): Storage | undefined => {
   }
 };
 
+// Verified threads are visit memory only and never share old slug-only browser
+// storage. Already-delivered v1 local history is intentionally not read; older
+// user data is not silently erased by this local candidate.
+const scopedThreads=new Map<string,string>();
+const scopeStorage={
+  getItem:(key:string)=>scopedThreads.get(key)??null,
+  setItem:(key:string,value:string)=>{scopedThreads.set(key,value);},
+  removeItem:(key:string)=>{scopedThreads.delete(key);},
+};
+subscribeRepositoryAccessLoss((id,scope)=>{
+  for(const key of scopedThreads.keys())if(key.startsWith('repo-master:chat:v1:'+id+':scope:')&&(!scope||key.includes(':scope:'+scope+':')))scopedThreads.delete(key);
+});
+const threadStorage=(repository:RepositorySummary|undefined)=>repository?.accessScope?scopeStorage:storage();
 let counter = 0;
 const newId = () => `m${Date.now().toString(36)}${(counter += 1)}`;
 
@@ -174,7 +188,7 @@ export function ChatPanel({ ref, ...props }: ChatPanelProps & { ref?: Ref<ChatHa
   }), []);
   return (
     <ChatConversation
-      key={`${props.repository?.id}:${merge}`}
+      key={`${props.repository?.id}:${props.repository?.accessScope??''}:${merge}`}
       {...props}
       input={input}
       merge={merge}
@@ -191,8 +205,8 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
   openMerge?: number;
   onScopeChange: (repositoryWide: boolean) => void;
 }) {
-  const key = repository ? threadKey(repository.id, merge) : undefined;
-  const [messages, setMessages] = useState<ThreadMessage[]>(() => (key ? loadThread(storage(), key) : []));
+  const key = repository ? threadKey(repository.accessScope?`${repository.id.toLowerCase()}:scope:${repository.accessScope}`:repository.id, merge) : undefined;
+  const [messages, setMessages] = useState<ThreadMessage[]>(() => key&&repository&&repositoryAccessCurrent(repository) ? loadThread(threadStorage(repository), key) : []);
   const [draft, setDraft] = useState('');
   const [waiting, setWaiting] = useState<IndexingState>();
   const latest = useRef(messages);
@@ -207,13 +221,13 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
     setMessages(next);
   };
   useEffect(() => {
-    if (key && !sending) saveThread(storage(), key, messages);
+    if (key && repository && repositoryAccessCurrent(repository) && !sending) saveThread(threadStorage(repository), key, messages);
   }, [key, messages, sending]);
   // Leaving the thread cancels a running answer and keeps what arrived so far.
   useEffect(
     () => () => {
       running.current?.abort();
-      if (key) saveThread(storage(), key, latest.current.map((message) => (message.status === 'streaming' ? { ...message, status: 'stopped' as const } : message)));
+      if (key && repository && repositoryAccessCurrent(repository)) saveThread(threadStorage(repository), key, latest.current.map((message) => (message.status === 'streaming' ? { ...message, status: 'stopped' as const } : message)));
     },
     [key],
   );
@@ -225,7 +239,7 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
   const patch = (id: string, change: (message: ThreadMessage) => ThreadMessage) => commit(latest.current.map((message) => (message.id === id ? change(message) : message)));
 
   const ask = (question: string, replaceFrom?: number) => {
-    if (!repository || !key || mergeNotice) return;
+    if (!repository || !repositoryAccessCurrent(repository) || !key || mergeNotice) return;
     const before = replaceFrom === undefined ? latest.current : latest.current.slice(0, replaceFrom);
     const answer: ThreadMessage = { id: newId(), role: 'assistant', text: '', status: 'streaming' };
     const user: ThreadMessage = { id: newId(), role: 'user', text: question, status: 'done' };
@@ -265,7 +279,7 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
     running.current?.abort();
     setWaiting(undefined);
     commit([]);
-    if (key) saveThread(storage(), key, []);
+    if (key) saveThread(threadStorage(repository), key, []);
     input.current?.focus();
   };
   const readyToSend = canSend(!!repository && !mergeNotice, draft, sending);
@@ -281,7 +295,7 @@ function ChatConversation({ repository, merge, mergeNotice, path, hasDiff, onOpe
     : ['How is this repository organized?', 'Where is the main entry point?'];
 
   const openSource = (citation: Citation) => {
-    if (repository) window.open(citationSourceUrl(repository.id, citation), '_blank', 'noopener,noreferrer');
+    if (repository && repositoryAccessCurrent(repository)) window.open(citationSourceUrl(repository.id, citation), '_blank', 'noopener,noreferrer');
   };
 
   return (
