@@ -1,7 +1,7 @@
 // The one place that talks to SIE Serverless: bearer key, timeout, one retry after a 429 or 503 reply,
 // and a usage record per call. Failures come back as `unavailable` with a reason that never holds the key,
 // the reply body or user text.
-import { assertProviderFence, currentRepositoryFence } from '../repositories/operation-scope.ts';
+import { assertProviderFence, currentRepositoryFence } from '../access/index.ts';
 import { loadConfig } from '../config/index.ts';
 
 const retryStatuses = new Set([429, 503]);

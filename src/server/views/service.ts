@@ -1,4 +1,4 @@
-import { assertRepositoryFence, scopedRepositoryKey } from '../repositories/operation-scope.ts';
+import { assertRepositoryFence, scopedRepositoryKey } from '../access/index.ts';
 // One view of a merged pull request: status, changed files, overview, impact and the written summary. The parts
 // that depend only on the pinned revisions are computed once, shared between concurrent requests and cached.
 import { buildImpactReport, buildOverviewReport } from '../analysis/index.ts';

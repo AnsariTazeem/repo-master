@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawn, type StdioOptions } from 'node:child_pro
 import { resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { publicGitEnv, publicGitRules, publicGitOrigin, verifyPublicGitCheckout, isRegisteredLocalCheckout } from './public-fetch-policy.ts';
-import { assertRequiredRepositoryFence, currentRepositoryFence, repositoryFenceGitRoot } from '../repositories/operation-scope.ts';
+import { assertRequiredRepositoryFence, currentRepositoryFence, repositoryFenceGitRoot } from '../access/index.ts';
 import { inheritedEnvironment } from '../config/index.ts';
 
 const exec = promisify(execFile);

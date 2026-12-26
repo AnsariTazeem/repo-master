@@ -1,4 +1,4 @@
-import { assertRepositoryFence, currentRepositoryFence } from '../repositories/operation-scope.ts';
+import { assertRepositoryFence, currentRepositoryFence } from '../access/index.ts';
 import { handleWorkerAccessError, withJobRepositoryFence, WorkerAccessLost, WorkerAccessPending } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 import { publicImportProof } from './public-import-proof.ts';

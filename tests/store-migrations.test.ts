@@ -84,10 +84,14 @@ test('adds the graph parse cache and scope to a database at version 18', (contex
   const store = openStore(path);
   context.after(() => store.close());
   const parse = Uint8Array.of(1, 2, 3);
-  store.graph.saveParse('acme/widgets', 'blob', 'src/index.ts', parse);
-  deepStrictEqual(store.graph.readParse('acme/widgets', 'blob', 'src/index.ts'), parse);
-  store.removeRepository('acme', 'widgets');
-  strictEqual(store.graph.countParses('acme/widgets'), 0);
+  strictEqual(store.wasRetired('acme','widgets'),true);
+  strictEqual(store.accessIdentity('acme','widgets'),undefined);
+  // Parse cleanup still works for an ordinary fresh fixture, not by mutating a retained address.
+  store.enqueueImport({owner:'acme',name:'parse-fixture',defaultBranch:'main'},1);
+  store.graph.saveParse('acme/parse-fixture', 'blob', 'src/index.ts', parse);
+  deepStrictEqual(store.graph.readParse('acme/parse-fixture', 'blob', 'src/index.ts'), parse);
+  strictEqual(store.removeRepository('acme', 'parse-fixture'),true);
+  strictEqual(store.graph.countParses('acme/parse-fixture'), 0);
 });
 
 test('upgrades a database that already ran the visitor job migration', (context) => {

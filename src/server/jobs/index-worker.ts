@@ -1,4 +1,4 @@
-import { assertRepositoryFence, repositoryDataKey } from '../repositories/operation-scope.ts';
+import { assertRepositoryFence, repositoryDataKey } from '../access/index.ts';
 import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background indexing: claims queued merge jobs, fetches the files a merge needs, indexes both of its revisions and

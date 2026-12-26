@@ -1,21 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import {
   requestOlderMerges,
-  readCollection,
   readHeadRevision,
   readImpact,
-  type RepositorySummary,
 } from './api.ts';
 import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection } from './impact-graph.ts';
 import { useLoad, usePolled } from './hooks.ts';
-import { expireRepositoryAccess, repositoryAccessCurrent, subscribeRepositoryAccessLoss } from './repository-access.ts';
+import { RepositoryAccessBoundary, useWorkspaceCollection } from './workspace-access.tsx';
 import { useSelectedMerge } from './use-selected-merge.ts';
 import { selectionAddress } from './selection-url.ts';
 import { mountWorkspace, WorkspaceLoading } from './workspace-entry.tsx';
 import { isLinkedTarget } from './linked-repository.ts';
 import { useWorkspace, workspaceStore, type LeftTab, type ReportTab } from './store.ts';
-import { isPending } from './format.ts';
 import { isIndexingState } from './indexing.ts';
 import { checkHealth } from './panels/repository.tsx';
 import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, NavigationToggle, RepositoryContext, WorkspaceHeader, usePaneShortcuts, useViewportWidth } from './panels/shell.tsx';
@@ -38,24 +35,7 @@ import './workspace-shell.css';
 import './map-chrome.css';
 import './report-workspace.css';
 
-function Workspace() {
-  const [epoch,setEpoch]=useState(0);
-  useEffect(()=>{
-    const unsubscribe=subscribeRepositoryAccessLoss((id)=>{
-      const current=workspaceStore().getState();
-      if(current.repository?.toLowerCase()!==id)return;
-      // Keep only the saved address, not the previous report/file/impact.
-      // Remount tears down existing map, chat, request effects and local views.
-      current.openFromStart(current.repository);
-      setEpoch(n=>n+1);
-    });
-    const verifyClock=()=>expireRepositoryAccess();
-    window.addEventListener('focus',verifyClock);
-    document.addEventListener('visibilitychange',verifyClock);
-    return ()=>{unsubscribe();window.removeEventListener('focus',verifyClock);document.removeEventListener('visibilitychange',verifyClock);};
-  },[]);
-  return <WorkspaceSession key={epoch}/>;
-}
+function Workspace() { return <RepositoryAccessBoundary Session={WorkspaceSession}/>; }
 
 function WorkspaceSession() {
   const actions = workspaceStore().getState();
@@ -67,24 +47,7 @@ function WorkspaceSession() {
   const [dockSizedByReader, setDockSizedByReader] = useState(false);
   const chat = useRef<ChatHandle>(null);
   const health = useLoad(checkHealth, 'health');
-  const [pendingList, setPendingList] = useState(false);
-  const [repositories, reloadRepositories] = usePolled(readCollection, 'repositories', pendingList);
-  const repositoryList = repositories?.state === 'ready' ? repositories.value.repositories.filter(repositoryAccessCurrent) : [];
-  const savedAddresses = repositories?.state === 'ready' ? repositories.value.savedAddresses : [];
-  const anyPending = repositoryList.some((candidate) => isPending(candidate.status));
-  if (anyPending !== pendingList) setPendingList(anyPending);
-  // Use the accepted POST response while the visitor's repository list refreshes.
-  const [accepted, setAccepted] = useState<RepositorySummary>();
-  const selectedId = selection.repository?.toLowerCase();
-  const repository = repositoryList.find((candidate) => candidate.id.toLowerCase() === selectedId)
-    ?? (accepted && accepted.id.toLowerCase() === selectedId && repositoryAccessCurrent(accepted) ? accepted : undefined);
-  // Passive collection checks never renew server proof or enqueue work. They
-  // discover earlier sticky revocation while an existing workspace is visible.
-  useEffect(()=>{
-    if(!repository?.accessScope)return;
-    const timer=setInterval(reloadRepositories,15_000);
-    return ()=>clearInterval(timer);
-  },[repository?.id,repository?.accessScope]);
+  const { repositories, repositoryList, savedAddresses, repository, setAccepted, reloadRepositories } = useWorkspaceCollection(selection.repository);
   const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
   const { merge, status, retry, viewPaused, retryView, inventory, overview, impact: viewImpact, summary } =

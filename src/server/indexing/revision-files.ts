@@ -1,4 +1,4 @@
-import { spawnScopedGitRead } from '../git/scoped-read-process.ts';
+import { spawnScopedGitRead } from '../git/index.ts';
 import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
 import { isSourcePath, sourceExtensions } from './source-paths.ts';
 

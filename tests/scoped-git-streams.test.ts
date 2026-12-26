@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { createSourceRepository } from './support/blobless-repo.ts';
-import { withRepositoryFence } from '../src/server/repositories/operation-scope.ts';
+import { withRepositoryFence } from '../src/server/access/index.ts';
 import { publicGitConfig } from '../src/server/git/public-fetch-policy.ts';
 import { streamTreePaths } from '../src/server/git/stream-paths.ts';
 import { readRevisionBlobs,readBlobsById } from '../src/server/indexing/revision-files.ts';

@@ -11,3 +11,5 @@ export { createSummaryWorker } from './summary-worker.ts';
 export type { SummaryJobOutcome, SummaryWorker } from './summary-worker.ts';
 export { createViewWorker } from './view-worker.ts';
 export type { ViewWorker } from './view-worker.ts';
+export { createRepositoryProofChecker } from './repository-visibility.ts';
+export type { VisibilityChecker, RepositoryProofChecker, VisibilityBinding, VisibilityGrant, VisibilityDecision } from './repository-visibility.ts';

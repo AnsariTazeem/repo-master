@@ -7,8 +7,8 @@ import { createSummaryService } from './summary/index.ts';
 import { createViewService, summaryJobWriter } from './views/index.ts';
 import { openStore } from './store/index.ts';
 import { createPublicGithubClient } from './repositories/index.ts';
-import { createRepositoryProofChecker } from './jobs/repository-visibility.ts';
-import { enableRepositoryFences } from './repositories/operation-scope.ts';
+import { createRepositoryProofChecker } from './jobs/index.ts';
+import { enableRepositoryFences } from './access/index.ts';
 
 const config = loadConfig();
 const store = openStore(config.databasePath, []);

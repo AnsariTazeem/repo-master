@@ -1,8 +1,8 @@
 // Finds the files that may import a set of changed files, without reading the whole repository: one `git grep` over
 // the pinned revision for the specifiers other files would use to name them. Candidates are checked later by parsing.
 import { posix } from 'node:path';
-import { spawnScopedGitRead } from '../git/scoped-read-process.ts';
-import { assertRequiredRepositoryFence } from '../repositories/operation-scope.ts';
+import { spawnScopedGitRead } from '../git/index.ts';
+import { assertRequiredRepositoryFence } from '../access/index.ts';
 import { type FetchLimits, fetchBlobs, missingBlobIds, runGit } from '../git/index.ts';
 import { classifyPath, fileKind, isIndexInput } from './file-kinds.ts';
 import { adapterConfigured } from './languages/index.ts';

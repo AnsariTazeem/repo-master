@@ -1,6 +1,6 @@
 import type { Store } from '../store/index.ts';
 import type { RepositoryProofChecker, VisibilityBinding } from './repository-visibility.ts';
-import { withRepositoryFence, repositoryDataKey } from '../repositories/operation-scope.ts';
+import { withRepositoryFence, repositoryDataKey } from '../access/index.ts';
 
 type ClaimedJob = { id: number; token: string; repositoryId: number; owner: string; name: string; artifactKey?: string; upstreamId?: number };
 export class WorkerAccessLost extends Error {}

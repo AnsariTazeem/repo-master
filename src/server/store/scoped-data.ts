@@ -3,7 +3,7 @@ import type { EmbeddingStore } from '../embeddings/index.ts';
 import type { SummaryStore } from '../summary/index.ts';
 import type { SieCache } from '../sie/index.ts';
 import type { ViewCache } from '../views/index.ts';
-import { assertRepositoryFence, currentRepositoryFence, outwardRepositoryKey, scopedContentKey, scopedRepositoryKey } from './operation-scope.ts';
+import { assertRepositoryFence, currentRepositoryFence, outwardRepositoryKey, scopedContentKey, scopedRepositoryKey } from '../access/index.ts';
 
 type Atomic = <T>(work: () => T) => T;
 const direct: Atomic = work => work();

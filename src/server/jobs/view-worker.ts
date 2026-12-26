@@ -1,4 +1,4 @@
-import { assertRepositoryFence } from '../repositories/operation-scope.ts';
+import { assertRepositoryFence } from '../access/index.ts';
 import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background view precompute: claims queued view jobs and fills the merge view cache before anyone opens the page.

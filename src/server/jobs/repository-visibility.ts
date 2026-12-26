@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { GithubError, isRepositoryNamePair } from '../repositories/index.ts';
-import type { GithubRepository } from '../repositories/github.ts';
+import type { GithubRepository } from '../repositories/index.ts';
 import type { Store } from '../store/index.ts';
 
 type BindingRecord = NonNullable<ReturnType<Store['importIdentity']>>;

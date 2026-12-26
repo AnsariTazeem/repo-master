@@ -167,6 +167,11 @@ export function createImportService({
         if (reimport === true && !retired) throw new RequestError('This saved address does not require reimport.', 'conflict');
       }
       const binding = store.importIdentity(ref.owner, ref.name);
+      // Older library callers without the lifecycle policy cannot authorize an
+      // explicit new incarnation of a retired address. Only the configured
+      // normal application may do that through its saved-address intent.
+      if (!visibility && !binding && store.wasRetired(ref.owner,ref.name))
+        throw new RequestError('The original public repository is no longer available.', 'not-found');
       const bound = visibility ? exactBinding(ref.owner, ref.name) : undefined;
       const legacyId = !visibility && publicGithub && !binding ? store.legacyImportId(ref.owner, ref.name) : undefined;
       const verify = !!visibility || !!binding || (!!publicGithub && legacyId === undefined);
@@ -322,8 +327,9 @@ export function createImportService({
           if (!existing) enqueue({ ...address, branch: tracked, visitorId });
         }
         if (visitorId) addVisitor();
+        const accepted = await finish();
         importer.kick();
-        return finish();
+        return accepted;
       }
       const reusable =
         visitorId && existing && existing.status !== 'failed' && (!branch || branch === (existing.branch ?? existing.defaultBranch));
@@ -335,8 +341,9 @@ export function createImportService({
         enqueue({ ...address, branch, visitorId });
       }
       if (visitorId) addVisitor();
+      const accepted = await finish();
       importer.kick();
-      return finish();
+      return accepted;
     },
   };
 }

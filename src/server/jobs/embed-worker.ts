@@ -1,4 +1,4 @@
-import { assertRepositoryFence } from '../repositories/operation-scope.ts';
+import { assertRepositoryFence } from '../access/index.ts';
 import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background embedding: its own job type with the lowest priority. It runs only when no index job is due, only for

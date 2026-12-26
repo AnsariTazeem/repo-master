@@ -5,7 +5,7 @@ import { registerRepositoryAccess, type RepositoryAccessOptions } from '../src/s
 import { registerErrorHandler } from '../src/server/http/errors.ts';
 import { registerVisitors } from '../src/server/http/visitor.ts';
 import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
-import { assertRepositoryFence } from '../src/server/repositories/operation-scope.ts';
+import { assertRepositoryFence } from '../src/server/access/index.ts';
 import type { VisibilityGrant } from '../src/server/jobs/repository-visibility.ts';
 import type { AccessMemberIdentity } from '../src/server/store/repository-lifecycle.ts';
 

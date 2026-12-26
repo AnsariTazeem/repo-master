@@ -1,7 +1,7 @@
 import { archiveFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
 import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIdentity, type AccessMemberIdentity, type SavedRepositoryAddress, type VisibilityReservation } from './repository-lifecycle.ts';
-import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from '../repositories/scoped-data.ts';
-import { assertRepositoryFence } from '../repositories/operation-scope.ts';
+import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
+import { assertRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -388,6 +388,7 @@ export interface Store extends CatalogSource, VisitorCollections {
   importIdentity(owner:string,name:string):{repositoryId:number;upstreamId:number;artifactKey:string;blocked:boolean}|undefined;
   blockImportIdentity(repositoryId:number,artifactKey:string):void;
   accessIdentity(owner:string,name:string):AccessIdentity|undefined;
+  wasRetired(owner:string,name:string):boolean;
   memberIdentity(visitorId:string,owner:string,name:string):AccessMemberIdentity|undefined;
   savedAddresses(visitorId:string):SavedRepositoryAddress[];
   addBound(visitorId:string,binding:AccessIdentity):boolean;
@@ -782,6 +783,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     },
     blockImportIdentity(repositoryId,artifactKey){transaction(()=>lifecycle.retire(repositoryId,artifactKey,Date.now()));},
     accessIdentity: lifecycle.accessIdentity,
+    wasRetired: lifecycle.wasRetired,
     memberIdentity: lifecycle.memberIdentity,
     savedAddresses: lifecycle.savedAddresses,
     retireIdentity: (repositoryId,artifactKey)=>transaction(()=>lifecycle.retire(repositoryId,artifactKey,Date.now())),
@@ -1093,7 +1095,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     publishIndex: (job, snapshots, outcome) =>
       transaction(() => {
         if (!ownsJob(job)) return false;
-        for (const snapshot of snapshots) graph.publishSnapshot(snapshot);
+        for (const snapshot of snapshots) store.graph.publishSnapshot(snapshot);
         assertRepositoryFence();
         db.prepare(
           `UPDATE import_jobs SET status = 'done', outcome = ?, index_version = ?, failure_reason = NULL, progress_done = progress_total,

@@ -1,4 +1,4 @@
-import { assertRepositoryFence, scopedRepositoryKey } from '../repositories/operation-scope.ts';
+import { assertRepositoryFence, scopedRepositoryKey } from '../access/index.ts';
 // Writes one overview per merge revision: daily budget first, then the cache and the visitor cap, then one SIE chat call.
 // Every other outcome is a fallback, so the computed overview is always available.
 import { createHash } from 'node:crypto';

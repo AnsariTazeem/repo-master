@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { assertRequiredRepositoryFence, currentRepositoryFence } from '../repositories/operation-scope.ts';
+import { assertRequiredRepositoryFence, currentRepositoryFence } from '../access/index.ts';
 import { killGraceMs, prepareScopedGitRead } from './run-git.ts';
 
 /** Launch an already fenced read, drain its process before returning and discard stale output.

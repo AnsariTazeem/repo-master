@@ -11,8 +11,8 @@ import { createViewService, summaryJobWriter } from './views/index.ts';
 import { isStoreBusy, openStore } from './store/index.ts';
 import { emptyVisitorRetentionMs } from './visitors/index.ts';
 import { defaultWorkspaceBudget } from './packages/index.ts';
-import { createRepositoryProofChecker } from './jobs/repository-visibility.ts';
-import { enableRepositoryFences } from './repositories/operation-scope.ts';
+import { createRepositoryProofChecker } from './jobs/index.ts';
+import { enableRepositoryFences } from './access/index.ts';
 
 const config = loadConfig();
 const clientRoot = resolve(import.meta.dirname, '../client');

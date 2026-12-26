@@ -1,6 +1,6 @@
 // Chat completions on SIE Serverless (chat-completions API, streaming). The key goes only into the request header.
 // Failures come back as `unavailable` with a reason that never holds the key, the reply body or user text.
-import { assertProviderFence, currentRepositoryFence } from '../repositories/operation-scope.ts';
+import { assertProviderFence, currentRepositoryFence } from '../access/index.ts';
 import { loadConfig } from '../config/index.ts';
 import { credits, wait, type SieUsageSink } from './transport.ts';
 

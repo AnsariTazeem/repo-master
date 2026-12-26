@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { repositoryDataKey, withRepositoryFence, assertRepositoryFence } from '../src/server/repositories/operation-scope.ts';
-import { scopeViewCache, scopeSieCache } from '../src/server/repositories/scoped-data.ts';
+import { repositoryDataKey, withRepositoryFence, assertRepositoryFence } from '../src/server/access/index.ts';
+import { scopeViewCache, scopeSieCache } from '../src/server/store/scoped-data.ts';
 import { createMemoryViewCache } from '../src/server/views/cache.ts';
 import { callSie } from '../src/server/sie/transport.ts';
 import { chatCompletion } from '../src/server/sie/chat.ts';

@@ -2,9 +2,9 @@ import { createHmac, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, RetryableAppError } from '../errors.ts';
 import { isRepositoryNamePair } from '../repositories/index.ts';
-import type { VisibilityGrant, VisibilityChecker } from '../jobs/repository-visibility.ts';
-import type { AccessMemberIdentity, SavedRepositoryAddress } from '../store/repository-lifecycle.ts';
-import { withRepositoryFence, repositoryDataKey } from '../repositories/operation-scope.ts';
+import type { VisibilityGrant, VisibilityChecker } from '../jobs/index.ts';
+import type { AccessMemberIdentity, SavedRepositoryAddress } from '../store/index.ts';
+import { withRepositoryFence, repositoryDataKey } from '../access/index.ts';
 
 type Membership = AccessMemberIdentity;
 export interface RepositoryAccessOptions {
