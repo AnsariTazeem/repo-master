@@ -1456,7 +1456,12 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         if(matching.length>1)return false;
         const row=matching[0];
         if(!row){
-          // A missing active catalog slot is never permission to delete retained slug data.
+          // Only a new, unconfigured fixture orphan may be cleaned up by exact key.
+          // A missing verified slot or a registered retained key is never deletion authority.
+          const slug=owner+'/'+name;
+          if(!namespaceEnforced&&expectedArtifactKey===undefined&&!lifecycle.wasRetired(owner,name)&&!lifecycle.isRetainedKey(slug)){
+            clearDerived(slug);
+          }
           return false;
         }
         if(row.owner!==owner||row.name!==name||row.identity_blocked===1||(row.artifact_key??undefined)!==expectedArtifactKey || (namespaceEnforced&&!row.artifact_key))return false;

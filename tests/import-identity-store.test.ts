@@ -105,7 +105,7 @@ test('orphan caches remain physically retained and a newly bound import never ad
   };
   record(userRepository);record(alias);record('other/repository');
   equal(s.removeRepository(ref.owner,ref.name,'invalid'),false);check(userRepository,true);
-  equal(s.removeRepository(ref.owner,ref.name),false);check(userRepository,true);check(alias,true);
+  equal(s.removeRepository(ref.owner,ref.name),false);check(userRepository,false);check(alias,true);
   record(userRepository);
   const bound=s.enqueueImport({...ref,upstreamId:194},1),binding=s.importIdentity(ref.owner,ref.name)!;
   check(userRepository,true);check(alias,true);check('other/repository',true);

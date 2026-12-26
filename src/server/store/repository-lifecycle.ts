@@ -179,6 +179,7 @@ export function createRepositoryLifecycle(db: DatabaseSync) {
     WHERE visitor_id=? AND owner=? COLLATE NOCASE AND name=? COLLATE NOCASE`);
   const insertIntent = db.prepare(`INSERT INTO visitor_saved_repository_addresses(visitor_id,owner,name,branch,repository_id,artifact_key,added_at)
     VALUES(?,?,?,?,?,?,?)`);
+  const retainedKey = db.prepare('SELECT 1 FROM retained_repository_keys WHERE original_key=? COLLATE BINARY');
   const retiredAddress = db.prepare('SELECT 1 FROM retired_repository_addresses WHERE owner=? COLLATE NOCASE AND name=? COLLATE NOCASE LIMIT 1');
   const retired = db.prepare(`SELECT 1 FROM retired_repository_addresses WHERE repository_id=?`);
   const retire = db.prepare(`INSERT INTO retired_repository_addresses(repository_id,owner,name,branch,retired_at)
@@ -219,6 +220,7 @@ export function createRepositoryLifecycle(db: DatabaseSync) {
       if (!Number.isSafeInteger(untilMs) || untilMs<0) throw new Error("Invalid visibility pause");
       pause.run(untilMs);
     },
+    isRetainedKey(repository:string):boolean { return !!retainedKey.get(repository); },
     wasRetired(owner:string,name:string):boolean { return !!retiredAddress.get(owner,name); },
     accessIdentity(owner: string, name: string): AccessIdentity | undefined {
       const rows = identity.all(owner,name);

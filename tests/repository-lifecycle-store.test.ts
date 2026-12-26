@@ -54,6 +54,14 @@ test('v23 upgrade retains old histories, queue rows, membership and parse bytes;
   }
   equal(inspect.prepare('SELECT COUNT(*) count FROM graph_blob_parses WHERE repository=?').get('artifact:'+artifact)!.count,0);
   equal(inspect.prepare("SELECT body FROM overview_summaries WHERE cache_key='old-key'").get()!.body,'{}');
+  // The fixture adapter may clean a new exact orphan, never a preexisting key
+  // recorded by the v23 migration (even if there is no catalog row).
+  s.graph.saveParse('fixture/fresh','blob','x.ts',Buffer.from('new'));
+  equal(s.graph.countParses('fixture/fresh'),1);
+  equal(s.removeRepository('fixture','fresh'),false);
+  equal(s.graph.countParses('fixture/fresh'),0);
+  equal(s.removeRepository('orphan','missing'),false);
+  deepStrictEqual(Buffer.from(inspect.prepare("SELECT parse FROM graph_blob_parses WHERE repository='orphan/missing'").get()!.parse as Uint8Array),Buffer.from('orphan/missing'));
   deepStrictEqual(plain(inspect.prepare('PRAGMA foreign_key_check').all()),[]);
   deepStrictEqual(plain(inspect.prepare('PRAGMA integrity_check').all()),[{integrity_check:'ok'}]);
   const reopened=s.enqueueImport({...legacy,upstreamId:99},100);
