@@ -3,7 +3,9 @@ import { mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openStore } from '../src/server/store/store.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { migrations,openStore } from '../src/server/store/store.ts';
+import { orphanDerivedTables } from '../src/server/store/orphan-derived-keys.ts';
 import { localRepositoryPath } from '../src/server/merges/inventory.ts';
 
 const ref={owner:'sample',name:'atlas',defaultBranch:'main'};
@@ -110,4 +112,29 @@ test('orphan cleanup is retained and a newly bound import never adopts old slug 
   s.blockImportIdentity(bound.repositoryId,binding.artifactKey);
   equal(s.removeRepository(ref.owner,ref.name,binding.artifactKey),false); check(userRepository,true);
   equal(s.removeRepository('Sample','Atlas'),false);check(alias,true);
+});
+
+test('large case-variant orphan sets are cleaned completely without losing nearby keys',t=>{
+  const s=openStore(':memory:');t.after(()=>s.close());
+  const owner='abcdefghijk',name='atlas';
+  const variants=Array.from({length:1100},(_,i)=>[...owner].map((ch,bit)=>(i&(1<<bit))?ch.toUpperCase():ch).join('')+'/'+name);
+  for(const slug of variants)s.graph.saveParse(slug,'blob','a.ts',Buffer.from('old'));
+  s.graph.saveParse(owner+'/'+name+'-other','blob','a.ts',Buffer.from('keep'));
+  s.enqueueImport({...ref,owner,name,upstreamId:195},1);
+  for(const slug of variants)equal(s.graph.countParses(slug),0,slug);
+  equal(s.graph.countParses(owner+'/'+name+'-other'),1);
+});
+
+test('every orphan store has a binary index for next-key seeks and exact deletion',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec('PRAGMA foreign_keys=ON');
+  for(const migration of migrations)db.exec(migration);
+  for(const table of orphanDerivedTables){
+    const seek=db.prepare(`EXPLAIN QUERY PLAN SELECT repository,repository=? COLLATE NOCASE AS matches FROM ${table}
+       WHERE repository>? COLLATE BINARY ORDER BY repository COLLATE BINARY LIMIT 1`).all('fixture/abc','fixture/a');
+    const remove=db.prepare(`EXPLAIN QUERY PLAN DELETE FROM ${table} WHERE repository=? COLLATE BINARY`).all('fixture/abc');
+    ok(seek.some(row=>String(row.detail).includes('SEARCH '+table)&&String(row.detail).includes('repository>?')),table);
+    ok(!seek.some(row=>String(row.detail).includes('USE TEMP B-TREE')),table);
+    ok(remove.some(row=>String(row.detail).includes('SEARCH '+table)&&String(row.detail).includes('repository=?')),table);
+  }
 });

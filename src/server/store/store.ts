@@ -1,3 +1,4 @@
+import { deleteFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -541,11 +542,10 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     if(includeAliases){
       // Qualified enrollment uses the provider's canonical spelling. Clear all
       // spelling variants only after the caller proves that no catalog slot exists.
-      const tables=['graph_snapshots','graph_blob_parses','embedding_units','embedding_progress','overview_summaries','merge_views'] as const;
       let embeddingsRemoved=false;
-      for(const table of tables){
-        const result=db.prepare(`DELETE FROM ${table} WHERE repository=? COLLATE NOCASE`).run(repository);
-        if(table==='embedding_units'&&result.changes>0)embeddingsRemoved=true;
+      for(const table of orphanDerivedTables){
+        const changed=deleteFoldedRepository(db,table,repository);
+        if(table==='embedding_units'&&changed)embeddingsRemoved=true;
       }
       if(embeddingsRemoved)db.exec("DELETE FROM embedding_vectors WHERE kind='code' AND content_hash NOT IN (SELECT content_hash FROM embedding_units)");
       return;
