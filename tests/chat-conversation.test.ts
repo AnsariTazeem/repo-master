@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
@@ -130,12 +130,10 @@ test('repo chat reads startup evidence at a freshly imported branch head without
   const source = createSourceRepository();
   context.after(source.remove);
   const head = source.commit({ ...files, '.env': 'TOKEN=local-only\n', 'unrelated.txt': 'Other notes.\n' });
-  const copy = createBloblessCopy(source.dir, [head]);
-  context.after(copy.remove);
   const root = mkdtempSync(join(tmpdir(), 'repo-master-chat-head-'));
   context.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, 'acme'));
-  symlinkSync(copy.path, join(root, 'acme', 'app.git'));
+  const copy = createBloblessCopy(source.dir, [head], join(root, 'acme', 'app.git'));
+  context.after(copy.remove);
   const app = createApp({
     gitRoot: root, catalog: [{ owner: 'acme', name: 'app', defaultBranch: 'main', headRevision: head, merges: [] }],
     chat: { call: { baseUrl: model.url } },
