@@ -1,3 +1,4 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { isLocalGitPath, isRegisteredLocalCheckout, publicGitConfig, registerLocalGitCheckout, requirePublicGitOrigin, verifyPublicGitCheckout } from './public-fetch-policy.ts';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -16,6 +17,7 @@ async function git(repository: string, remote: string | undefined, args: string[
 
 /** Creates the bare repository if needed and points `origin` at the remote. */
 export async function prepareRepository(path: string, remote: string): Promise<void> {
+  assertStorageCapacity('git', storageMetadataBytes, storageMetadataInodes);
   if (!isLocalGitPath(remote)) {
     requirePublicGitOrigin(path, remote);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -25,6 +27,7 @@ export async function prepareRepository(path: string, remote: string): Promise<v
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     if (created) {
       await runGit(path, ['init', '--bare', '--quiet', '--template='], { publicNetwork: true });
+      assertStorageCapacity('git', storageMetadataBytes, storageMetadataInodes);
       await writeFile(join(path, 'config'), publicGitConfig(remote), { mode: 0o600 });
     }
     await verifyPublicGitCheckout(path, remote);

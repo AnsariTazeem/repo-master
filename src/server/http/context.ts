@@ -10,6 +10,7 @@ import type { VisitorCollections } from '../visitors/index.ts';
 import type { WorkspaceBudget } from '../packages/index.ts';
 import type { FastifyRequest } from 'fastify';
 import type { ViewService } from '../views/index.ts';
+import type { RepositoryAccess } from './repository-access.ts';
 import type { RouteMetrics } from './metrics.ts';
 import type { createRateLimiter } from './rate-limit.ts';
 
@@ -47,6 +48,8 @@ export interface RouteContext {
   chatLogs: ReturnType<typeof createChatLogs>;
   /** Per-visitor collections; without them every repository is visible to every request. */
   visitors?: VisitorCollections;
+  /** Strict request-scoped access policy for public runtime. */
+  access?: RepositoryAccess;
   /** Finds a repository by owner and name, only when it is in the requesting visitor's collection. */
   find: (request: FastifyRequest, owner: string, name: string) => RepositoryRecord | undefined;
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */

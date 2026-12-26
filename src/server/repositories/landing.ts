@@ -1,4 +1,5 @@
-import { fetchCommits, fetchMissingCommits, firstParentChain, inspectLandedChanges } from '../git/index.ts';
+import { StorageCapacityError } from '../capacity/index.ts';
+import { GitPackLimitError, fetchCommits, fetchMissingCommits, firstParentChain, inspectLandedChanges } from '../git/index.ts';
 import type { MergeBasis } from './catalog.ts';
 import type { GithubClient, MergedPull, PullDetail } from './github.ts';
 
@@ -56,6 +57,7 @@ const refs = (number: number) => ({
 /** A pull request as listed; fields the list lacks are read from the pull request itself only when needed. */
 export type ListedPull = MergedPull & Partial<Pick<PullDetail, 'commits' | 'mergeCommit'>>;
 
+const packFailure = (number: number) => new ImportFailure('The commits for PR #' + number + ' exceeded the bounded Git fetch size.', false);
 const fetchFailure = (number: number) => new ImportFailure(`The commits for PR #${number} could not be fetched.`, true);
 
 /**
@@ -81,16 +83,25 @@ export async function pinBatch(
     const group = requests.filter((request) => request.depth === depth);
     try {
       await fetchGroup(group, depth);
-    } catch {
+    } catch (error) {
+      if (error instanceof StorageCapacityError) throw error;
+      if (error instanceof GitPackLimitError) {
+        for (const request of group) failures.set(request.number, packFailure(request.number));
+        continue;
+      }
       if (group.length === 1) {
         failures.set(group[0].number, fetchFailure(group[0].number));
         continue;
       }
+      let splitCapped = false;
       for (const request of group) {
+        if (splitCapped) { failures.set(request.number, packFailure(request.number)); continue; }
         try {
           await fetchGroup([request], depth);
-        } catch {
-          failures.set(request.number, fetchFailure(request.number));
+        } catch (error) {
+          if (error instanceof StorageCapacityError) throw error;
+          if (error instanceof GitPackLimitError) splitCapped = true;
+          failures.set(request.number, splitCapped ? packFailure(request.number) : fetchFailure(request.number));
         }
       }
     }
@@ -148,7 +159,9 @@ export async function resolveLanding(context: LandingContext, listed: ListedPull
         try {
           const fetch = () => fetchCommits(context.gitPath, context.remote, [{ revision: landed, ref: refs(pull.number).landed }], count + 1, signal);
           await (context.exclusive ? context.exclusive(fetch) : fetch());
-        } catch {
+        } catch (error) {
+          if (error instanceof StorageCapacityError) throw error;
+          if (error instanceof GitPackLimitError) throw packFailure(pull.number);
           throw new ImportFailure(`The commits for PR #${pull.number} could not be fetched.`, true);
         }
         const chain = await firstParentChain(context.gitPath, landed, count + 1, signal);

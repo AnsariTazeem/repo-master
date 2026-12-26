@@ -1,9 +1,9 @@
 // Finds the files that may import a set of changed files, without reading the whole repository: one `git grep` over
 // the pinned revision for the specifiers other files would use to name them. Candidates are checked later by parsing.
-import { spawn } from 'node:child_process';
 import { posix } from 'node:path';
-import { inheritedEnvironment } from '../config/index.ts';
-import { readOnlyPolicy, type FetchLimits, fetchBlobs, missingBlobIds, runGit } from '../git/index.ts';
+import { spawnScopedGitRead } from '../git/index.ts';
+import { assertRequiredRepositoryFence } from '../access/index.ts';
+import { type FetchLimits, fetchBlobs, missingBlobIds, runGit } from '../git/index.ts';
 import { classifyPath, fileKind, isIndexInput } from './file-kinds.ts';
 import { adapterConfigured } from './languages/index.ts';
 import { sourceExtensions } from './source-paths.ts';
@@ -157,34 +157,34 @@ export async function searchRevision(repository: string, commit: string, groups:
   return scanPresent(repository, commit, groups);
 }
 
-function gitGrep(repository: string, commit: string, patterns: string[], extensions: string[], words = false): Promise<string[] | undefined> {
+async function gitGrep(repository: string, commit: string, patterns: string[], extensions: string[], words = false): Promise<string[] | undefined> {
   const args = [
-    '-C', repository, 'grep', '-l', '-z', '-I', '-F', '--no-color', ...(words ? ['-w'] : []),
+    'grep', '-l', '-z', '-I', '-F', '--no-color', ...(words ? ['-w'] : []),
     ...patterns.flatMap((pattern) => ['-e', pattern]),
-    commit, '--', ...extensions.map((extension) => `*${extension}`),
+    commit, '--', ...extensions.map((extension) => '*'+extension),
   ];
-  const child = spawn('git', args, {
-    env: { ...inheritedEnvironment(), ...readOnlyPolicy.env },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  // The extension pathspecs are intentional Git globs, not literal file paths.
+  const {child,wait,stop}=await spawnScopedGitRead(repository,args,{literalPathspecs:false,timeoutMs:120_000});
+  child.stdin.end();
+  const chunks:Buffer[]=[];
+  let bytes=0,overflow=false;
+  child.stdout.on('data',(chunk:Buffer)=>{
+    if(overflow)return;
+    bytes+=chunk.length;
+    if(bytes>64*1024*1024){overflow=true;stop();return;}
+    chunks.push(chunk);
   });
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-    child.stderr.resume();
-    child.on('error', () => resolve(undefined));
-    child.on('close', (code) => {
-      // Exit 1 means nothing matched; any other failure, such as a missing object, falls back to the local contents.
-      if (code !== 0 && code !== 1) return resolve(undefined);
-      const prefix = `${commit}:`;
-      resolve(
-        Buffer.concat(chunks)
-          .toString('utf8')
-          .split('\0')
-          .filter(Boolean)
-          .map((entry) => (entry.startsWith(prefix) ? entry.slice(prefix.length) : entry)),
-      );
-    });
-  });
+  child.stderr.resume();
+  let code:number|null;
+  try{code=await wait;}catch(error){
+    // The fallback may never turn a lost or changed grant into partial results.
+    assertRequiredRepositoryFence();throw error;
+  }
+  assertRequiredRepositoryFence();
+  if(overflow||(code!==0&&code!==1))return undefined;
+  const prefix=commit+':';
+  return Buffer.concat(chunks).toString('utf8').split('\0').filter(Boolean)
+    .map(entry=>entry.startsWith(prefix)?entry.slice(prefix.length):entry);
 }
 
 const scanChunk = 24;

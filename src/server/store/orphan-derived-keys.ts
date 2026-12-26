@@ -26,3 +26,22 @@ export function deleteFoldedRepository(db:DatabaseSync,table:DerivedTable,reposi
   for(const exact of matches)if(remove.run(exact).changes>0)changed=true;
   return changed;
 }
+
+
+ /** Register legacy residue as inert metadata without rewriting its physical key or payload. */
+export function archiveFoldedRepository(db:DatabaseSync,table:DerivedTable,repository:string):void {
+  const first=db.prepare(`SELECT repository,repository=? COLLATE NOCASE AS matches FROM ${table} ORDER BY repository COLLATE BINARY LIMIT 1`);
+  const next=db.prepare(`SELECT repository,repository=? COLLATE NOCASE AS matches FROM ${table}
+    WHERE repository>? COLLATE BINARY ORDER BY repository COLLATE BINARY LIMIT 1`);
+  const register=db.prepare("INSERT OR IGNORE INTO retained_repository_keys(original_key,storage_key) VALUES(?,'retained:'||lower(hex(?)))");
+  let row=first.get(repository),seen=0;
+  while(row){
+    if(++seen>256){
+      db.prepare(`INSERT OR IGNORE INTO retained_repository_keys(original_key,storage_key)
+        SELECT DISTINCT repository,'retained:'||lower(hex(repository)) FROM ${table} WHERE repository=? COLLATE NOCASE`).run(repository);
+      return;
+    }
+    if(row.matches===1)register.run(row.repository,row.repository);
+    row=next.get(repository,row.repository);
+  }
+}

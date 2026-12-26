@@ -116,10 +116,21 @@ test('removes legacy seeded collections while preserving explicitly imported rep
   const upgraded = openStore(path);
   context.after(() => upgraded.close());
   strictEqual(schemaVersion(path), migrations.length);
-  deepStrictEqual([...upgraded.members('visitor')], ['acme/imported']);
-  deepStrictEqual(upgraded.repositories().map(({ owner, name }) => `${owner}/${name}`), ['acme/imported']);
-  strictEqual(upgraded.jobState(1)?.status, 'queued');
-  strictEqual(findMerge(upgraded, 'acme', 'imported', 1)?.basis, 'squash');
+  deepStrictEqual([...upgraded.members('visitor')], []);
+  deepStrictEqual(upgraded.repositories(), []);
+  deepStrictEqual(upgraded.savedAddresses('visitor'),[{owner:'acme',name:'imported',branch:'main',state:'reopen-required'}]);
+  strictEqual(upgraded.wasRetired('acme','imported'),true);
+  strictEqual(upgraded.wasRetired('acme','seeded'),false);
+  strictEqual(upgraded.jobState(1)?.status, 'failed');
+  strictEqual(findMerge(upgraded, 'acme', 'imported', 1),undefined);
+  const retained=new DatabaseSync(path);
+  try {
+    strictEqual(retained.prepare('SELECT count(*) n FROM repositories WHERE id=1').get()?.n,0);
+    strictEqual(retained.prepare('SELECT count(*) n FROM repositories WHERE id=2 AND identity_blocked=1').get()?.n,1);
+    strictEqual(retained.prepare("SELECT count(*) n FROM collection_entries WHERE visitor_id='visitor' AND repository_id=2").get()?.n,1);
+    strictEqual(retained.prepare('SELECT basis FROM merges WHERE repository_id=2 AND number=1').get()?.basis,'squash');
+    strictEqual(retained.prepare('SELECT count(*) n FROM merges WHERE repository_id=1').get()?.n,0);
+  } finally { retained.close(); }
   strictEqual(upgraded.enqueueImport({ owner: 'acme', name: 'seeded', defaultBranch: 'main' }, 1).created, true);
   deepStrictEqual(listMerges(upgraded, 'acme', 'seeded'), []);
 });

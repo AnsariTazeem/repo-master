@@ -27,7 +27,7 @@ test('a fresh verified import has one immutable, isolated artifact across new wo
   equal(s.removeRepository(ref.owner,ref.name,id.artifactKey),true);
   s.enqueueImport({...ref,upstreamId:321},5);notEqual(s.importIdentity(ref.owner,ref.name)?.artifactKey,id.artifactKey);
 });
-test('identity replacement permanently blocks the address without granting, fetching or reusing its artifact',t=>{
+test('identity replacement permanently retires its generation and only explicit verified reimport creates an isolated artifact',t=>{
   const root=mkdtempSync(join(tmpdir(),'import-identity-')); t.after(()=>rmSync(root,{recursive:true,force:true}));
   const path=join(root,'catalog.db'),s=openStore(path);
   const old=s.enqueueImport({...ref,upstreamId:194},1), job=s.claimJob(1,50);ok(job);
@@ -35,15 +35,20 @@ test('identity replacement permanently blocks the address without granting, fetc
   s.blockImportIdentity(old.repositoryId,'00000000-0000-4000-a000-000000000001');
   equal(s.importIdentity(ref.owner,ref.name)?.blocked,false);
   throws(()=>s.enqueueImport({...ref,owner:'SAMPLE',upstreamId:999},2),{code:'conflict'});
-  equal(s.importIdentity(ref.owner,ref.name)?.blocked,true);
+  equal(s.importIdentity(ref.owner,ref.name),undefined);
   equal(s.writeImport(job,()=>{throw Error('Unexpected publication')}),false);
   equal(s.add('visitor',ref.owner,ref.name),false);equal(s.repositories().length,0);equal(s.claimJob(999,50),undefined);
   equal(s.evictionCandidate(),undefined);equal(s.removeRepository(ref.owner,ref.name,key),false);
   s.close();const reopened=openStore(path);t.after(()=>reopened.close());
-  equal(reopened.importIdentity('Sample','ATLAS')?.blocked,true);
-  throws(()=>reopened.enqueueImport({...ref,upstreamId:194},3),{code:'conflict'});
+  equal(reopened.importIdentity('Sample','ATLAS'),undefined);
   throws(()=>reopened.enqueueImport(ref,3),{code:'conflict'});
   deepStrictEqual(reopened.repositories(),[]);
+  const replacement=reopened.enqueueImport({...ref,upstreamId:194},4);
+  notEqual(replacement.repositoryId,old.repositoryId);
+  notEqual(reopened.importIdentity(ref.owner,ref.name)?.artifactKey,key);
+  const raw=new DatabaseSync(path);t.after(()=>raw.close());
+  equal(raw.prepare('SELECT identity_blocked FROM repositories WHERE id=?').get(old.repositoryId)?.identity_blocked,1);
+  equal(raw.prepare('SELECT COUNT(*) count FROM retired_repository_addresses WHERE repository_id=?').get(old.repositoryId)?.count,1);
 });
 test('unknown legacy artifacts are never retroactively assigned a verified identity',t=>{
   const s=openStore(':memory:');t.after(()=>s.close());
@@ -82,7 +87,7 @@ test('all derived jobs stay in the bound artifact and blocking cancels in-flight
   throws(()=>localRepositoryPath('/git',{...ref,name:'../another',artifactKey:key}));
 });
 
-test('orphan cleanup is retained and a newly bound import never adopts old slug caches',t=>{
+test('orphan caches remain physically retained and a newly bound import never adopts old slug caches',t=>{
   const s=openStore(':memory:');t.after(()=>s.close());
   const pin='c'.repeat(40), userRepository='sample/atlas', alias='Sample/Atlas';
   const summary={summary:'Old synthetic summary',facts:[],risk:{level:'low' as const,reasons:[]},downstream:[]};
@@ -103,7 +108,7 @@ test('orphan cleanup is retained and a newly bound import never adopts old slug 
   equal(s.removeRepository(ref.owner,ref.name),false);check(userRepository,false);check(alias,true);
   record(userRepository);
   const bound=s.enqueueImport({...ref,upstreamId:194},1),binding=s.importIdentity(ref.owner,ref.name)!;
-  check(userRepository,false);check(alias,false);check('other/repository',true);
+  check(userRepository,true);check(alias,true);check('other/repository',true);
   record(userRepository);record(alias);
   // Neither incorrect casing nor a mismatched key can remove a verified row or its caches.
   equal(s.removeRepository('Sample','Atlas'),false); check(alias,true);
@@ -114,14 +119,14 @@ test('orphan cleanup is retained and a newly bound import never adopts old slug 
   equal(s.removeRepository('Sample','Atlas'),false);check(alias,true);
 });
 
-test('large case-variant orphan sets are cleaned completely without losing nearby keys',t=>{
+test('large case-variant orphan sets remain physically retained without adopting or losing nearby keys',t=>{
   const s=openStore(':memory:');t.after(()=>s.close());
   const owner='abcdefghijk',name='atlas';
   const variants=Array.from({length:1100},(_,i)=>[...owner].map((ch,bit)=>(i&(1<<bit))?ch.toUpperCase():ch).join('')+'/'+name);
   for(const slug of variants)s.graph.saveParse(slug,'blob','a.ts',Buffer.from('old'));
   s.graph.saveParse(owner+'/'+name+'-other','blob','a.ts',Buffer.from('keep'));
   s.enqueueImport({...ref,owner,name,upstreamId:195},1);
-  for(const slug of variants)equal(s.graph.countParses(slug),0,slug);
+  for(const slug of variants)equal(s.graph.countParses(slug),1,slug);
   equal(s.graph.countParses(owner+'/'+name+'-other'),1);
 });
 

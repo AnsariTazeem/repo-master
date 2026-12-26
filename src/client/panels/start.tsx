@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, ChevronRight, GitBranch, LoaderCircle, Trash2 } from 'lucide-react';
-import { addRepository, removeRepository, type RepositorySummary } from '../api.ts';
+import { addRepository, removeRepository, verifySavedRepository, type RepositorySummary, type SavedRepositoryAddress } from '../api.ts';
+import { repositoryAccessCurrent } from '../repository-access.ts';
 import { linkedRepositoryUrl } from '../linked-repository.ts';
 import type { Selection } from '../store.ts';
 import { parseRepositoryInput } from '../repository-input.ts';
@@ -90,6 +91,7 @@ const historyPageSize = 3;
 /** Full-page start screen: opens an added repository or imports a new one. */
 export function StartPage({
   repositories,
+  savedAddresses = [],
   compact,
   linked,
   loaded,
@@ -97,6 +99,7 @@ export function StartPage({
   onOpen,
 }: {
   repositories: RepositorySummary[];
+  savedAddresses?: SavedRepositoryAddress[];
   compact: boolean;
   linked?: Selection;
   loaded?: 'loading' | 'error' | 'ready';
@@ -108,10 +111,16 @@ export function StartPage({
   const branchId = useId();
   const historyId = useId();
   const [requestedPage, setRequestedPage] = useState(0);
-  const pageCount = Math.ceil(repositories.length / historyPageSize);
+  const visibleCurrent = repositories.filter(repositoryAccessCurrent);
+  const rows = [
+    ...visibleCurrent.map(repository=>({kind:'current' as const,id:repository.id,repository})),
+    ...savedAddresses.filter(saved=>!visibleCurrent.some(repo=>repo.id.toLowerCase()===`${saved.owner}/${saved.name}`.toLowerCase()))
+      .map(saved=>({kind:'saved' as const,id:`${saved.owner}/${saved.name}`,saved})),
+  ];
+  const pageCount = Math.ceil(rows.length / historyPageSize);
   const page = Math.min(requestedPage, Math.max(0, pageCount - 1));
   const first = page * historyPageSize;
-  const visibleRepositories = repositories.slice(first, first + historyPageSize);
+  const visibleRows = rows.slice(first, first + historyPageSize);
   // Keep the current page valid if removing the last row shortens the list.
   useEffect(() => {
     if (loaded === 'ready' && page !== requestedPage) setRequestedPage(page);
@@ -123,6 +132,7 @@ export function StartPage({
   useEffect(() => () => window.clearTimeout(exitTimer.current), []);
   const [touched, setTouched] = useState(false);
   const [attempt, setAttempt] = useState<Attempt>();
+  const [notice,setNotice]=useState<string>();
   const [removing, setRemoving] = useState<string>();
   const [removeError, setRemoveError] = useState<string>();
   const [leaving, setLeaving] = useState(false);
@@ -130,7 +140,8 @@ export function StartPage({
   const input = useRef<HTMLInputElement>(null);
   const parsed = value.trim() ? parseRepositoryInput(value) : undefined;
   const pullNumber = parsed?.ok ? parsed.pullNumber : undefined;
-  const known = parsed?.ok ? repositories.find((candidate) => candidate.id.toLowerCase() === parsed.id.toLowerCase()) : undefined;
+  const known = parsed?.ok ? visibleCurrent.find((candidate) => candidate.id.toLowerCase() === parsed.id.toLowerCase()) : undefined;
+  const intent = parsed?.ok ? savedAddresses.find(saved => `${saved.owner}/${saved.name}`.toLowerCase()===parsed.id.toLowerCase()) : undefined;
   const invalid = touched ? (parsed ? (parsed.ok ? undefined : parsed.message) : 'Enter a repository as owner/name or a GitHub URL.') : parsed && !parsed.ok && value.trim().length > 3 ? parsed.message : undefined;
   const busy = attempt?.phase === 'sending';
 
@@ -152,13 +163,19 @@ export function StartPage({
     setTouched(true);
     const result = parseRepositoryInput(value);
     if (!result.ok) return input.current?.focus();
-    if (known && result.pullNumber === undefined) return open(known.id);
+    if (known && repositoryAccessCurrent(known) && result.pullNumber === undefined) return open(known.id);
     const controller = new AbortController();
     request.current = controller;
     setAttempt({ phase: 'sending' });
+    setNotice(undefined);
     try {
-      const added = await addRepository(result.url, result.pullNumber === undefined ? branch.trim() : '', result.pullNumber, controller.signal);
-      if (!controller.signal.aborted) open(added.id, result.pullNumber, added);
+      const added = intent?.state==='needs-verification'&&result.pullNumber===undefined&&!branch.trim()
+        ? await verifySavedRepository(intent,controller.signal)
+        : await addRepository(result.url, result.pullNumber === undefined ? branch.trim() : '', result.pullNumber, controller.signal,intent?.state==='needs-reimport');
+      if (!controller.signal.aborted) {
+        if(added.accessState||!repositoryAccessCurrent(added)){onAdded();setAttempt(undefined);setNotice('Repository saved. Verify that it is public to continue.');}
+        else open(added.id, result.pullNumber, added);
+      }
     } catch (error) {
       if (!controller.signal.aborted) setAttempt({ phase: 'error', error: error instanceof Error ? error.message : undefined, pullNumber: result.pullNumber });
     } finally {
@@ -166,7 +183,26 @@ export function StartPage({
     }
   };
 
-  const remove = async (repository: RepositorySummary) => {
+  const openSaved=async(saved:SavedRepositoryAddress)=>{
+    if(request.current||busy||leaving)return;
+    const controller=new AbortController();request.current=controller;
+    setAttempt({phase:'sending'});setNotice(undefined);
+    try{
+      const id=`${saved.owner}/${saved.name}`;
+      const target=linked?.repository?.toLowerCase()===id.toLowerCase()?linked.merge:undefined;
+      const added=saved.state==='needs-reimport'
+        ? await addRepository(`https://github.com/${id}`,target===undefined?saved.branch??'':'',target,controller.signal,true)
+        : await verifySavedRepository(saved,controller.signal);
+      if(!controller.signal.aborted){
+        if(added.accessState||!repositoryAccessCurrent(added)){onAdded();setAttempt(undefined);setNotice('Repository saved. Verify that it is public to continue.');}
+        else open(added.id,target,added);
+      }
+    }catch(error){
+      if(!controller.signal.aborted){onAdded();setAttempt(undefined);setNotice(error instanceof Error?error.message:'The saved repository could not be verified.');}
+    }finally{request.current=undefined;}
+  };
+
+  const remove = async (repository: Pick<RepositorySummary,'owner'|'name'|'id'>) => {
     setRemoveError(undefined);
     setRemoving(repository.id);
     try {
@@ -248,6 +284,7 @@ export function StartPage({
                 </details>
               )}
             </form>
+            {notice && <p className="start-lead" role="status">{notice}</p>}
             {failure && (
               <div className={`start-failure failure-${failure.kind}`} role="alert">
                 <strong>{failure.title}</strong>
@@ -264,7 +301,7 @@ export function StartPage({
             <h2 id="start-added">Previously opened</h2>
             {loaded === 'ready' && pageCount > 1 && (
               <nav className="entry-history-pager" aria-label="Repository history pages">
-                <span aria-live="polite" aria-atomic="true">{first + 1}–{first + visibleRepositories.length} of {repositories.length}</span>
+                <span aria-live="polite" aria-atomic="true">{first + 1}–{first + visibleRows.length} of {rows.length}</span>
                 <button type="button" aria-label="Previous repositories" aria-controls={historyId}
                   aria-disabled={page === 0} onClick={() => { if (page > 0) setRequestedPage(page - 1); }}>
                   <ChevronRight size={15} aria-hidden="true" className="entry-page-back" />
@@ -293,30 +330,26 @@ export function StartPage({
                 </li>
               ))}
             </ul>
-          ) : !repositories.length ? (
+          ) : !rows.length ? (
             <p className="start-empty" role="status">
               Repositories you open appear here.
             </p>
           ) : (
             <ul id={historyId} className="entry-history-rows">
-              {visibleRepositories.map((repository) => (
-                <li key={repository.id}>
-                  <button type="button" className="repository-card" disabled={busy || leaving} onClick={() => open(repository.id)}>
-                    <span className="repository-card-name" title={repository.id}>
-                      {repository.id}
-                    </span>
+              {visibleRows.map(row => (
+                <li key={row.id}>
+                  <button type="button" className="repository-card" disabled={busy || leaving}
+                    aria-label={row.kind==='saved'?`${row.saved.state==='needs-reimport'?'Reimport':'Verify'} ${row.id}`:undefined}
+                    onClick={() => row.kind==='current'?open(row.id):void openSaved(row.saved)}>
+                    <span className="repository-card-name" title={row.id}>{row.id}</span>
                     <span className="repository-card-meta">
-                      <GitBranch size={12} aria-hidden="true" /> {repository.defaultBranch}
+                      <GitBranch size={12} aria-hidden="true" /> {row.kind==='current'?row.repository.defaultBranch:row.saved.branch??'Saved'}
                     </span>
-                    <span className={`repository-card-status status-${repository.status}`}>{repositoryStatusLabel(repository)}</span>
+                    <span className={`repository-card-status status-${row.kind==='current'?row.repository.status:'queued'}`}>{row.kind==='current'?repositoryStatusLabel(row.repository):row.saved.state==='needs-reimport'?'Reimport required':'Verify again'}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="repository-remove"
-                    aria-label={`Remove ${repository.id}`}
-                    disabled={busy || leaving || removing === repository.id}
-                    onClick={() => remove(repository)}
-                  >
+                  <button type="button" className="repository-remove"
+                    aria-label={`Remove ${row.id}`} disabled={busy || leaving || removing===row.id}
+                    onClick={() => void remove(row.kind==='current'?row.repository:{id:row.id,...row.saved})}>
                     <Trash2 size={14} aria-hidden="true" />
                   </button>
                 </li>

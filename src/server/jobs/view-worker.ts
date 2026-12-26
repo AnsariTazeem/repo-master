@@ -1,3 +1,7 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
+import { assertRepositoryFence } from '../access/index.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
+import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background view precompute: claims queued view jobs and fills the merge view cache before anyone opens the page.
 // Runs at lower priority than import and index jobs, and before summary jobs. One job at a time per worker.
 import { isStoreBusy, type Store, type ViewJob } from '../store/index.ts';
@@ -7,6 +11,7 @@ import type { CatalogSource } from '../repositories/index.ts';
 
 export interface ViewWorkerOptions {
   store: Store;
+  proof?: RepositoryProofChecker;
   source: CatalogSource;
   views: ViewService;
   leaseMs?: number;
@@ -25,6 +30,7 @@ export interface ViewWorker {
 
 export function createViewWorker({
   store,
+  proof,
   source,
   views,
   leaseMs = 5 * 60_000,
@@ -40,17 +46,22 @@ export function createViewWorker({
     const began = performance.now();
     const entry = { event: 'view-job', repository: `${job.owner}/${job.name}`, merge: job.number };
     try {
-      const repository = findRepository(source, job.owner, job.name) as RepositoryRecord | undefined;
-      const merge = repository?.merges.find((candidate) => candidate.number === job.number) as MergeRecord | undefined;
-      if (!repository || !merge) {
+      await withJobRepositoryFence(store, proof, job, now, async () => {
+        assertRepositoryFence();
+        const repository = findRepository(source, job.owner, job.name) as RepositoryRecord | undefined;
+        const merge = repository?.merges.find((candidate) => candidate.number === job.number) as MergeRecord | undefined;
+        if (!repository || !merge) {
+          store.completeJob(job);
+          log({ ...entry, status: 'skipped', reason: 'merge not found', durationMs: Math.round(performance.now() - began) });
+          return;
+        }
+        if (!(await views.warm(repository, merge))) throw new Error('The indexed merge view is unavailable.');
+        assertRepositoryFence();
         store.completeJob(job);
-        log({ ...entry, status: 'skipped', reason: 'merge not found', durationMs: Math.round(performance.now() - began) });
-        return;
-      }
-      if (!(await views.warm(repository, merge))) throw new Error('The indexed merge view is unavailable.');
-      store.completeJob(job);
-      log({ ...entry, status: 'done', durationMs: Math.round(performance.now() - began) });
+        log({ ...entry, status: 'done', durationMs: Math.round(performance.now() - began) });
+      });
     } catch (error) {
+      if (handleWorkerAccessError(error, store, proof, job, now)) return;
       log({ ...entry, status: 'failed', reason: error instanceof Error ? error.message.slice(0, 300) : 'unknown' });
       try {
         if (job.attempt < job.maxAttempts) store.retryJob(job, 'The view could not be precomputed.', now() + retryDelayMs);
@@ -65,9 +76,10 @@ export function createViewWorker({
     if (stopping || current) return false;
     let job: ViewJob | undefined;
     try {
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
       job = store.claimViewJob(now(), leaseMs);
     } catch (error) {
-      if (isStoreBusy(error)) return false;
+      if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) return false;
       throw error;
     }
     if (!job) return false;

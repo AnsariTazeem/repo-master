@@ -35,6 +35,8 @@ export function registerMergeRoutes(app: FastifyInstance, { find, gitRoot, graph
       }
       throw new AppError('conflict', resolved.body.reason);
     }
+    if (resolved.merge.index?.status === 'inventory-ready')
+      queue?.reindexStale(resolved.repository.owner, resolved.repository.name, resolved.merge.number);
     queue?.prioritize(resolved.repository.owner, resolved.repository.name, resolved.merge.number);
     const embedding = semantic?.progress(repositoryId(resolved.repository), resolved.merge.landed);
     return { ...indexStatusBody(resolved.repository, resolved.merge), ...(embedding ? { embedding } : {}) };

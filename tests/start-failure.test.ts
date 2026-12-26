@@ -41,3 +41,14 @@ test('the repository visibility quota warning gives one retry instruction', () =
   strictEqual(classifyStartFailure(repositoryFailureMessage(429, null, reason)).detail,
     'GitHub reached its request limit while verifying public access. Try again later.');
 });
+
+
+test('storage capacity gives a separate retry message without revealing internal disk amounts', () => {
+  const message = repositoryFailureMessage(507, '60', 'Server storage capacity is temporarily unavailable.');
+  strictEqual(message, 'Server storage capacity is temporarily unavailable. Retry after at least 1 minute.');
+  const failure = classifyStartFailure(message, 70);
+  strictEqual(failure.kind, 'storage-capacity');
+  strictEqual(failure.detail, message);
+  strictEqual(classifyStartFailure(repositoryFailureMessage(507, null, 'internal disk limit 123456789')).detail,
+    'Server storage capacity is temporarily unavailable.');
+});

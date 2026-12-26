@@ -5,7 +5,7 @@ import type { Loadable } from './hooks.ts';
 import { cachedView, canRetryView, isFinished, loadView, viewKey, type MergeView, type MergeViewBody } from './merge-views.ts';
 
 /** Re-read an unfinished view without dropping the last usable report. Only the selected PR schedules polls. */
-export function useMergeView(repository: { id: string; owner: string; name: string } | undefined, merge: number | undefined) {
+export function useMergeView(repository: { id: string; owner: string; name: string; accessScope?:string } | undefined, merge: number | undefined) {
   const key = repository && merge ? viewKey(repository, merge) : undefined;
   const [result, setResult] = useState<{ key: string; value: Loadable<MergeViewBody>; paused?: boolean }>();
   const [attempt, setAttempt] = useState(0);

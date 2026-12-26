@@ -1,20 +1,18 @@
 import { useRef, useState, type CSSProperties } from 'react';
 import {
   requestOlderMerges,
-  listRepositories,
   readHeadRevision,
   readImpact,
-  type RepositorySummary,
 } from './api.ts';
 import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection } from './impact-graph.ts';
 import { useLoad, usePolled } from './hooks.ts';
+import { RepositoryAccessBoundary, useWorkspaceCollection } from './workspace-access.tsx';
 import { useSelectedMerge } from './use-selected-merge.ts';
 import { selectionAddress } from './selection-url.ts';
 import { mountWorkspace, WorkspaceLoading } from './workspace-entry.tsx';
 import { isLinkedTarget } from './linked-repository.ts';
 import { useWorkspace, workspaceStore, type LeftTab, type ReportTab } from './store.ts';
-import { isPending } from './format.ts';
 import { isIndexingState } from './indexing.ts';
 import { checkHealth } from './panels/repository.tsx';
 import { DockClose, MapBar, DockResizer, DockToggle, PaneSelector, NavigationToggle, RepositoryContext, WorkspaceHeader, usePaneShortcuts, useViewportWidth } from './panels/shell.tsx';
@@ -37,7 +35,9 @@ import './workspace-shell.css';
 import './map-chrome.css';
 import './report-workspace.css';
 
-function Workspace() {
+function Workspace() { return <RepositoryAccessBoundary Session={WorkspaceSession}/>; }
+
+function WorkspaceSession() {
   const actions = workspaceStore().getState();
   const selection = useWorkspace((state) => state);
   const { leftTab, reportTab, dockOpen, dockClosed, dockHeight, leftOpen, rightOpen, compactPane, impactSelection, impactExpansion: expanded } = selection;
@@ -47,16 +47,7 @@ function Workspace() {
   const [dockSizedByReader, setDockSizedByReader] = useState(false);
   const chat = useRef<ChatHandle>(null);
   const health = useLoad(checkHealth, 'health');
-  const [pendingList, setPendingList] = useState(false);
-  const [repositories, reloadRepositories] = usePolled(listRepositories, 'repositories', pendingList);
-  const repositoryList = repositories?.state === 'ready' ? repositories.value : [];
-  const anyPending = repositoryList.some((candidate) => isPending(candidate.status));
-  if (anyPending !== pendingList) setPendingList(anyPending);
-  // Use the accepted POST response while the visitor's repository list refreshes.
-  const [accepted, setAccepted] = useState<RepositorySummary>();
-  const selectedId = selection.repository?.toLowerCase();
-  const repository = repositoryList.find((candidate) => candidate.id.toLowerCase() === selectedId)
-    ?? (accepted?.id.toLowerCase() === selectedId ? accepted : undefined);
+  const { repositories, repositoryList, savedAddresses, repository, setAccepted, reloadRepositories } = useWorkspaceCollection(selection.repository);
   const showStart = selection.adding || (!repository && (!selection.repository || (repositories?.state !== 'loading' && repositories !== undefined)));
 
   const { merge, status, retry, viewPaused, retryView, inventory, overview, impact: viewImpact, summary } =
@@ -115,7 +106,7 @@ function Workspace() {
   />;
   if (showStart) {
     const linked = !selection.adding && selection.repository ? { repository: selection.repository, merge: selection.merge, report: selection.report, path: selection.path } : undefined;
-    return <StartPage key={selectionAddress(linked ?? {})} compact={width <= 380} linked={linked} repositories={repositoryList} loaded={repositories?.state}
+    return <StartPage key={selectionAddress(linked ?? {})} compact={width <= 380} linked={linked} repositories={repositoryList} savedAddresses={savedAddresses} loaded={repositories?.state}
       onAdded={(added) => { setAccepted(added); reloadRepositories(); }}
       onOpen={(id, number) => isLinkedTarget(linked, id, number) ? actions.applySelection({ ...linked, repository: id }) : actions.openFromStart(id, number)} />;
   }

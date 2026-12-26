@@ -6,6 +6,7 @@ import { headRevision } from './explorer-source.ts';
 import { repositoryFailureMessage } from './start-failure.ts';
 import { failureMessage, RequestFailure } from './limits.ts';
 import { isIndexingState, type IndexingState } from './indexing.ts';
+import { assertRepositoryAccess, captureRepositoryAccess, checkRepositoryResponse, invalidateRepositoryAccess, hasKnownRepositoryAccess, observeRepositoryAccess, reconcileRepositoryAccess, repositoryIdForPath, RepositoryAccessLost, type AccessReason } from './repository-access.ts';
 import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
 import type { PackageMap } from '../server/packages/map.ts';
 import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/analysis/overview/report.ts';
@@ -33,6 +34,10 @@ export interface RepositorySummary {
   owner: string;
   name: string;
   defaultBranch: string;
+  /** Opaque cache-only scope; never displayed or accepted as authorization. */
+  accessScope?: string;
+  accessRemainingMs?: number;
+  accessState?: 'needs-verification' | 'needs-reimport';
   status: 'queued' | 'importing' | 'browsable' | 'ready' | 'partial' | 'failed';
   failureReason?: string;
   /** Tip of the tracked branch once fetched; the tree and the map read it. */
@@ -43,10 +48,15 @@ export interface RepositorySummary {
   queuePosition?: number;
 }
 
-async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal });
+async function getJson<T>(path: string, signal: AbortSignal, accessScope?: string): Promise<T> {
+  const id = repositoryIdForPath(path);
+  const held = id ? captureRepositoryAccess(id,accessScope) : undefined;
+  const response = await fetch(path, { signal, ...(held?.scope ? { cache: 'no-store' as const } : {}) });
+  if (held) checkRepositoryResponse(held, response);
   if (!response.ok) throw new Error(`Request failed with ${response.status}`);
-  return response.json() as Promise<T>;
+  const value = await response.json() as T;
+  if (held) assertRepositoryAccess(held);
+  return value;
 }
 
 const repositoryPath = (repository: RepositorySummary) =>
@@ -89,11 +99,35 @@ async function requestCollection<T>(init: RequestInit, parse: (response: Respons
   return request;
 }
 
-export const listRepositories = (signal: AbortSignal) =>
-  requestCollection({ signal }, async (response) => {
+export interface SavedRepositoryAddress { owner: string; name: string; branch?: string; state: 'needs-reimport' | 'needs-verification' }
+export interface RepositoryCollection { repositories: RepositorySummary[]; savedAddresses: SavedRepositoryAddress[] }
+export function readCollection(signal: AbortSignal): Promise<RepositoryCollection> {
+  const started = performance.now();
+  return requestCollection({ signal, cache: 'no-store' }, async (response) => {
     if (!response.ok) throw new Error(`Request failed with ${response.status}`);
-    return (await response.json() as { repositories: RepositorySummary[] }).repositories;
+    const body = await response.json() as {repositories:RepositorySummary[];savedAddresses?:SavedRepositoryAddress[]};
+    if(signal.aborted)throw signal.reason;
+    const repositories = body.repositories.filter(repo => (!Array.isArray(body.savedAddresses)||!!repo.accessScope) && observeRepositoryAccess(repo, started));
+    if (Array.isArray(body.savedAddresses)) reconcileRepositoryAccess(repositories.map(repo=>repo.id),started);
+    return {repositories,savedAddresses:body.savedAddresses??[]};
   });
+}
+export const listRepositories = async (signal: AbortSignal) => (await readCollection(signal)).repositories;
+
+export async function verifySavedRepository(saved: SavedRepositoryAddress, signal: AbortSignal): Promise<RepositorySummary> {
+  const response=await fetch(`/api/repositories/${encodeURIComponent(saved.owner)}/${encodeURIComponent(saved.name)}/access`,{
+    method:'POST',signal,cache:'no-store',
+  });
+  if(!response.ok){
+    const body=await response.json().catch(()=>({})) as {error?:string};
+    throw new Error(repositoryFailureMessage(response.status,response.headers.get('retry-after'),body.error));
+  }
+  const id=`${saved.owner}/${saved.name}`.toLowerCase();
+  const collection=await readCollection(signal);
+  const current=collection.repositories.find(repo=>repo.id.toLowerCase()===id);
+  if(!current)throw new Error('Verify that this repository is public to continue.');
+  return current;
+}
 
 export interface MergePage {
   merges: MergeRecord[];
@@ -110,7 +144,7 @@ export const listMergePage = (
   params.set('limit', String(limit ?? 50));
   if (cursor) params.set('cursor', cursor);
   if (q?.trim()) params.set('q', q.trim());
-  return getJson<MergePage>(`${repositoryPath(repository)}/merges?${params}`, signal);
+  return getJson<MergePage>(`${repositoryPath(repository)}/merges?${params}`, signal, repository.accessScope);
 };
 
 /** Read one exact merge. History navigation keeps working with a backend that predates direct PR links. */
@@ -124,46 +158,57 @@ export async function findMerge(
     const page = await listMergePage(repository, signal, { q: `#${number}`, limit: 1 });
     return page.merges.find((merge) => merge.number === number);
   }
-  const response = await fetch(`${repositoryPath(repository)}/merges/${number}`, { signal });
+  const held=captureRepositoryAccess(repository.id,repository.accessScope);
+  const response = await fetch(`${repositoryPath(repository)}/merges/${number}`, { signal, ...(held.scope ? {cache:'no-store' as const}: {}) });
+  checkRepositoryResponse(held,response);
   if (response.status === 404) return undefined;
   if (!response.ok) throw new Error(`Request failed with ${response.status}`);
   const { merge } = (await response.json()) as { merge: MergeRecord };
+  assertRepositoryAccess(held);
   if (merge?.number !== number) throw new Error('The requested pull request could not be verified.');
   return merge;
 }
 
 /** The branch head the import fetched, or for older imports the landed commit of the newest recorded merge. */
-export const readHeadRevision = (repository: RepositorySummary, signal: AbortSignal) =>
-  repository.headRevision
-    ? Promise.resolve(repository.headRevision)
-    : listMergePage(repository, signal, { limit: 5 }).then((page) => headRevision(page.merges));
+export const readHeadRevision = async (repository: RepositorySummary, signal: AbortSignal) => {
+  const held=captureRepositoryAccess(repository.id,repository.accessScope);
+  if(repository.headRevision){assertRepositoryAccess(held);return repository.headRevision;}
+  const page=await listMergePage(repository,signal,{limit:5});assertRepositoryAccess(held);return headRevision(page.merges);
+};
 
 export const requestOlderMerges = async (repository: RepositorySummary) => {
+  const held=captureRepositoryAccess(repository.id,repository.accessScope);
   const response = await fetch(`${repositoryPath(repository)}/merges/older`, { method: 'POST' });
+  checkRepositoryResponse(held,response);
   if (!response.ok) throw new Error(`Request failed with ${response.status}`);
 };
 
 export const readInventory = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
-  getJson<MergeInventory>(`${repositoryPath(repository)}/merges/${merge}/inventory`, signal);
+  getJson<MergeInventory>(`${repositoryPath(repository)}/merges/${merge}/inventory`, signal, repository.accessScope);
 
 export const readOverview = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
-  getJson<OverviewResult | IndexingState>(`${repositoryPath(repository)}/merges/${merge}/overview`, signal);
+  getJson<OverviewResult | IndexingState>(`${repositoryPath(repository)}/merges/${merge}/overview`, signal, repository.accessScope);
 
 export const readSummary = (repository: RepositorySummary, merge: number, signal: AbortSignal) =>
-  getJson<SummaryResult>(`${repositoryPath(repository)}/merges/${merge}/overview/summary`, signal);
+  getJson<SummaryResult>(`${repositoryPath(repository)}/merges/${merge}/overview/summary`, signal, repository.accessScope);
 
 export async function regenerateSummary(repository: RepositorySummary, merge: number, signal: AbortSignal): Promise<SummaryResult> {
+  const held=captureRepositoryAccess(repository.id,repository.accessScope);
   const response = await fetch(`${repositoryPath(repository)}/merges/${merge}/overview/summary`, { method: 'POST', signal });
+  checkRepositoryResponse(held,response);
   if (!response.ok) throw new Error(`Request failed with ${response.status}`);
-  return response.json() as Promise<SummaryResult>;
+  const result=await response.json() as SummaryResult;
+  assertRepositoryAccess(held);
+  return result;
 }
 
-export async function addRepository(url: string, branch: string, pullNumber?: number, signal?: AbortSignal): Promise<RepositorySummary> {
+export async function addRepository(url: string, branch: string, pullNumber?: number, signal?: AbortSignal, reimport = false): Promise<RepositorySummary> {
+  const started=performance.now();
   return requestCollection({
     method: 'POST',
     signal,
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ url, ...(pullNumber !== undefined ? { pullNumber } : branch ? { branch } : {}) }),
+    body: JSON.stringify({ url, ...(pullNumber !== undefined ? { pullNumber } : branch ? { branch } : {}), ...(reimport ? {reimport:true}: {}) }),
   }, async (response) => {
     const body = (await response.json().catch(() => ({}))) as { error?: string; repository?: RepositorySummary };
     if (!response.ok || !body.repository) {
@@ -171,6 +216,9 @@ export async function addRepository(url: string, branch: string, pullNumber?: nu
         repositoryFailureMessage(response.status, response.headers.get('retry-after'), body.error),
       );
     }
+    if(signal?.aborted) throw signal.reason;
+    if(body.repository.accessScope&&!observeRepositoryAccess(body.repository,started))
+      return {...body.repository,accessScope:undefined,accessRemainingMs:undefined,accessState:'needs-verification'};
     return body.repository;
   });
 }
@@ -181,12 +229,15 @@ export async function removeRepository(repository: Pick<RepositorySummary, 'owne
     method: 'DELETE',
   });
   if (!response.ok && response.status !== 404) throw new Error(`The repository could not be removed (${response.status}).`);
+  const id=`${repository.owner}/${repository.name}`;
+  if(hasKnownRepositoryAccess(id))invalidateRepositoryAccess(id,'reopen');
 }
 
 export const readFilePatch = (repository: RepositorySummary, merge: number, path: string, signal: AbortSignal) =>
   getJson<FilePatchResponse>(
     `${repositoryPath(repository)}/merges/${merge}/files?path=${encodeURIComponent(path)}`,
     signal,
+    repository.accessScope,
   );
 
 export const readImpact = (repository: RepositorySummary, merge: number, signal: AbortSignal, options: { depth?: number; endpoint?: string } = {}) => {
@@ -194,7 +245,7 @@ export const readImpact = (repository: RepositorySummary, merge: number, signal:
   if (options.depth) query.set('depth', String(options.depth));
   if (options.endpoint) query.set('endpoint', options.endpoint);
   const suffix = query.size ? `?${query}` : '';
-  return getJson<ImpactResult | IndexingState>(`${repositoryPath(repository)}/merges/${merge}/impact${suffix}`, signal);
+  return getJson<ImpactResult | IndexingState>(`${repositoryPath(repository)}/merges/${merge}/impact${suffix}`, signal, repository.accessScope);
 };
 
 export interface SourceLines {
@@ -214,12 +265,14 @@ export const readSource = (
   getJson<SourceLines>(
     `${repositoryPath(repository)}/source?revision=${revision}&path=${encodeURIComponent(path)}&start=${range.start}&end=${range.end}`,
     signal,
+    repository.accessScope,
   );
 
 export const readTree = (repository: RepositorySummary, revision: string, path: string, signal: AbortSignal) =>
   getJson<TreeLevel & { repository: string }>(
     `${repositoryPath(repository)}/tree?revision=${revision}${path ? `&path=${encodeURIComponent(path)}` : ''}`,
     signal,
+    repository.accessScope,
   );
 
 export type ChatReply = ChatAnswer & { id: string; log: string };
@@ -230,13 +283,16 @@ export async function askQuestion(
   scope: { merge?: number; path?: string },
   signal: AbortSignal,
 ): Promise<ChatReply | IndexingState> {
+  const held=captureRepositoryAccess(repository.id,repository.accessScope);
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ repository: repository.id, question, ...scope }),
     signal,
   });
+  checkRepositoryResponse(held,response);
   const body = (await response.json().catch(() => ({}))) as Partial<ChatReply> & { error?: string };
+  assertRepositoryAccess(held);
   if (response.ok && isIndexingState(body)) return body;
   if (!response.ok || !body.id) {
     throw new RequestFailure(
@@ -253,7 +309,7 @@ export type ChatStreamEvent =
   | { type: 'delta'; text: string }
   | { type: 'citations'; citations: Citation[] }
   | { type: 'notice'; text: string }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; access?: AccessReason }
   | { type: 'done'; mode: 'model' | 'evidence' | 'direct' | 'refused'; unverified: string[] };
 
 /** Parses the data lines of a server-sent event stream into events; incomplete trailing text is returned for the next chunk. */
@@ -289,18 +345,21 @@ export async function streamChat(
   onEvent: (event: ChatStreamEvent) => void,
   signal: AbortSignal,
 ): Promise<IndexingState | undefined> {
+  const held=captureRepositoryAccess(repository.id,repository.accessScope);
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
     body: JSON.stringify({ repository: repository.id, question: request.question, messages: request.messages, stream: true, ...request.scope }),
     signal,
   });
+  checkRepositoryResponse(held,response);
   if (!response.ok || !response.body) {
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     throw new RequestFailure(failureMessage(response.status, response.headers.get('retry-after'), body.error, `The question could not be answered (${response.status}).`));
   }
   if ((response.headers.get('content-type') ?? '').includes('application/json')) {
     const body = await response.json().catch(() => undefined);
+    assertRepositoryAccess(held);
     if (isIndexingState(body)) return body;
     throw new RequestFailure('The question could not be answered.');
   }
@@ -309,24 +368,42 @@ export async function streamChat(
   let buffer = '';
   let finished = false;
   const handle = (event: ChatStreamEvent) => {
+    // A server-side revocation can precede this browser's clock or next
+    // passive collection check. Do not render a terminal error as if the old
+    // workspace were still authorized.
+    if(event.type==='error'&&(event.access==='verify'||event.access==='reopen')){
+      invalidateRepositoryAccess(held.id,event.access,held.scope);
+      throw new RepositoryAccessLost();
+    }
+    assertRepositoryAccess(held);
     if (event.type === 'done' || event.type === 'error') finished = true;
     onEvent(event);
   };
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parsed = parseEventStream(buffer);
-    buffer = parsed.rest;
-    parsed.events.forEach(handle);
+  let drained=false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {drained=true;break;}
+      assertRepositoryAccess(held);
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseEventStream(buffer);
+      buffer = parsed.rest;
+      parsed.events.forEach(handle);
+    }
+    parseEventStream(`${buffer}\n\n`).events.forEach(handle);
+    if (!finished) {
+      if(held.scope)invalidateRepositoryAccess(held.id,'verify',held.scope);
+      throw new RequestFailure('The connection ended before the answer was complete.');
+    }
+    return undefined;
+  } finally {
+    if(!drained)void reader.cancel().catch(()=>undefined);
+    reader.releaseLock();
   }
-  parseEventStream(`${buffer}\n\n`).events.forEach(handle);
-  if (!finished) throw new RequestFailure('The connection ended before the answer was complete.');
-  return undefined;
 }
 
 export const readPackageMap = (repository: RepositorySummary, revision: string, merge: number | undefined, signal: AbortSignal) =>
-  getJson<PackageMap & { repository: string }>(`${repositoryPath(repository)}/map?revision=${revision}${merge === undefined ? '' : `&merge=${merge}`}`, signal);
+  getJson<PackageMap & { repository: string }>(`${repositoryPath(repository)}/map?revision=${revision}${merge === undefined ? '' : `&merge=${merge}`}`, signal, repository.accessScope);
 
 export interface PackageFiles {
   package: string;
@@ -336,10 +413,11 @@ export interface PackageFiles {
 }
 
 export const readPackageFiles = (repository: RepositorySummary, revision: string, packagePath: string, offset: number, signal: AbortSignal) =>
-  getJson<PackageFiles>(`${repositoryPath(repository)}/map/files?revision=${revision}&package=${encodeURIComponent(packagePath)}&offset=${offset}`, signal);
+  getJson<PackageFiles>(`${repositoryPath(repository)}/map/files?revision=${revision}&package=${encodeURIComponent(packagePath)}&offset=${offset}`, signal, repository.accessScope);
 
 export const readTreePage = (repository: RepositorySummary, revision: string, path: string, offset: number, signal: AbortSignal) =>
   getJson<TreeLevel & { repository: string }>(
     `${repositoryPath(repository)}/tree?revision=${revision}${path ? `&path=${encodeURIComponent(path)}` : ''}${offset ? `&offset=${offset}` : ''}`,
     signal,
+    repository.accessScope,
   );

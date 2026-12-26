@@ -1,4 +1,4 @@
-export const indexerVersion = 'syntax-6';
+export const indexerVersion = 'syntax-7';
 
 export type NodeKind =
   | 'file' | 'function' | 'component' | 'class' | 'const'

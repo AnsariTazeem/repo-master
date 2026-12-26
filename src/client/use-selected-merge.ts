@@ -24,7 +24,7 @@ export function mergeSelectionStatus(number: number | undefined, selected: Loada
 export function useSelectedMerge(repository: RepositorySummary | undefined, number: number | undefined, direct: boolean) {
   const [selected, retry] = usePolled(
     repository && number ? (signal) => findMerge(repository, number, signal, { direct }) : undefined,
-    `merge:${repository?.id}:${number}:${direct}`,
+    `merge:${repository?.id}:${repository?.accessScope??''}:${number}:${direct}`,
     isPending(repository?.status),
     repository?.status,
     (found) => !!found && (isIndexPending(found) || isPending(found.status)),

@@ -1,3 +1,4 @@
+import { artifactContentPrefix } from '../access/index.ts';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { EmbeddingProgress, EmbeddingUnit, Vector } from './types.ts';
 
@@ -108,11 +109,21 @@ export function createEmbeddingStore(db: DatabaseSync): EmbeddingStore {
         for (const { hash, vector } of entries) {
           upsert.run(hash, model, kind, encodeDense(vector.dense), JSON.stringify(vector.sparse), now);
         }
-        if (kind === 'query') {
-          db.prepare(
-            `DELETE FROM embedding_vectors WHERE kind = 'query' AND (content_hash, model) NOT IN
-               (SELECT content_hash, model FROM embedding_vectors WHERE kind = 'query' ORDER BY created_at DESC LIMIT ?)`,
-          ).run(queryCacheSize);
+        if (kind === 'query' && entries.length) {
+          const prefixes = new Set(entries.map(({hash}) => artifactContentPrefix(hash)));
+          if (prefixes.size !== 1) throw new Error('Query vectors cross repository namespaces.');
+          const prefix = prefixes.values().next().value;
+          if (prefix) {
+            db.prepare(
+              "DELETE FROM embedding_vectors WHERE kind='query' AND content_hash >= ? AND content_hash < ? AND (content_hash,model) NOT IN " +
+              "(SELECT content_hash,model FROM embedding_vectors WHERE kind='query' AND content_hash >= ? AND content_hash < ? ORDER BY created_at DESC LIMIT ?)",
+            ).run(prefix, prefix+'~', prefix, prefix+'~', queryCacheSize);
+          } else {
+            db.prepare(
+              "DELETE FROM embedding_vectors WHERE kind='query' AND content_hash NOT LIKE 'artifact:%' AND content_hash NOT LIKE 'retained:%' AND (content_hash,model) NOT IN " +
+              "(SELECT content_hash,model FROM embedding_vectors WHERE kind='query' AND content_hash NOT LIKE 'artifact:%' AND content_hash NOT LIKE 'retained:%' ORDER BY created_at DESC LIMIT ?)",
+            ).run(queryCacheSize);
+          }
         }
       });
     },
@@ -187,11 +198,14 @@ export function createEmbeddingStore(db: DatabaseSync): EmbeddingStore {
 
     removeRepository(repository) {
       inTransaction(() => {
+        // Only collect vectors belonging to this explicit eviction. An unrelated
+        // unreferenced vector may belong to retained historical data.
+        db.prepare(
+          "DELETE FROM embedding_vectors WHERE kind = 'code' AND content_hash IN (SELECT content_hash FROM embedding_units WHERE repository = ?) " +
+          "AND NOT EXISTS (SELECT 1 FROM embedding_units u WHERE u.content_hash = embedding_vectors.content_hash AND u.repository <> ?)",
+        ).run(repository, repository);
         db.prepare('DELETE FROM embedding_units WHERE repository = ?').run(repository);
         db.prepare('DELETE FROM embedding_progress WHERE repository = ?').run(repository);
-        db.exec(
-          `DELETE FROM embedding_vectors WHERE kind = 'code' AND content_hash NOT IN (SELECT content_hash FROM embedding_units)`,
-        );
       });
     },
   };

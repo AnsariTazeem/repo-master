@@ -1,3 +1,7 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
+import { assertRepositoryFence } from '../access/index.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
+import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background embedding: its own job type with the lowest priority. It runs only when no index job is due, only for
 // repositories a visitor has asked about, and stops for the rest of the UTC day once the shared token budget is used.
 import type { EmbeddingProgress } from '../embeddings/index.ts';
@@ -7,6 +11,7 @@ import { isStoreBusy, type EmbedJob, type Store } from '../store/index.ts';
 
 export interface EmbedWorkerOptions {
   store: Store;
+  proof?: RepositoryProofChecker;
   /** Directory that holds `<owner>/<name>.git` repositories. */
   gitRoot: string;
   /** Embeds the landed revision of a merge; `observe` receives each model call of the run. */
@@ -35,6 +40,7 @@ const dayMs = 24 * 60 * 60 * 1000;
 
 export function createEmbedWorker({
   store,
+  proof,
   gitRoot,
   embed,
   dailyTokens,
@@ -63,21 +69,25 @@ export function createEmbedWorker({
     const summary = (status: string, extra: Record<string, unknown> = {}) =>
       log({ event: 'embed-job', ...entry, status, ...tally, durationMs: Math.round(performance.now() - began), ...extra });
     try {
-      const progress = await embed({ repository: entry.repository, repositoryPath: localRepositoryPath(gitRoot, job), commit: job.landed }, observe);
-      if (!progress || progress.status === 'done') {
-        store.completeJob(job);
-        summary(progress ? 'done' : 'skipped', { chunks: progress?.total ?? 0 });
-      } else if (exhausted()) {
-        store.releaseJob(job, nextDay());
-        summary('paused', { chunks: progress.done, reason: 'Daily embedding budget used up.' });
-      } else if (job.attempt < job.maxAttempts) {
-        store.retryJob(job, 'Embedding was unavailable.', now() + retryDelayMs);
-        summary('retry', { chunks: progress.done });
-      } else {
-        store.failJob(job, 'Embedding was unavailable.');
-        summary('failed', { chunks: progress.done });
-      }
+      await withJobRepositoryFence(store, proof, job, now, async () => {
+        const progress = await embed({ repository: entry.repository, repositoryPath: localRepositoryPath(gitRoot, job), commit: job.landed }, observe);
+        assertRepositoryFence();
+        if (!progress || progress.status === 'done') {
+          store.completeJob(job);
+          summary(progress ? 'done' : 'skipped', { chunks: progress?.total ?? 0 });
+        } else if (exhausted()) {
+          store.releaseJob(job, nextDay());
+          summary('paused', { chunks: progress.done, reason: 'Daily embedding budget used up.' });
+        } else if (job.attempt < job.maxAttempts) {
+          store.retryJob(job, 'Embedding was unavailable.', now() + retryDelayMs);
+          summary('retry', { chunks: progress.done });
+        } else {
+          store.failJob(job, 'Embedding was unavailable.');
+          summary('failed', { chunks: progress.done });
+        }
+      });
     } catch (error) {
+      if (handleWorkerAccessError(error, store, proof, job, now)) return;
       summary('failed', { reason: error instanceof Error ? error.message.slice(0, 300) : 'unknown' });
       try {
         if (job.attempt < job.maxAttempts) store.retryJob(job, 'Embedding failed.', now() + retryDelayMs);
@@ -93,9 +103,10 @@ export function createEmbedWorker({
     let job: EmbedJob | undefined;
     try {
       if (exhausted()) return false;
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
       job = store.claimEmbedJob(now(), leaseMs);
     } catch (error) {
-      if (isStoreBusy(error)) return false;
+      if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) return false;
       throw error;
     }
     if (!job) return false;

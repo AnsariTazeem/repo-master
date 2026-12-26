@@ -1,3 +1,7 @@
+import { assertStorageCapacity, StorageCapacityError, storageMetadataBytes, storageMetadataInodes, storageGitReservationBytes, storageGitReservationInodes } from '../capacity/index.ts';
+import { assertRepositoryFence, currentRepositoryFence } from '../access/index.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence, WorkerAccessLost, WorkerAccessPending } from './job-fence.ts';
+import type { RepositoryProofChecker } from './repository-visibility.ts';
 import { publicImportProof } from './public-import-proof.ts';
 import { directoryBytes, fetchBranchHead, prepareRepository } from '../git/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
@@ -6,6 +10,7 @@ import { isStoreBusy, releaseLockedJob, type ImportCursor, type ImportJob, type 
 
 export interface ImporterOptions {
   store: Store;
+  proof?: RepositoryProofChecker;
   github: GithubClient;
   /** Anonymous transport for newly provenance-bound imports; never falls back to the legacy client. */
   publicGithub?: GithubClient;
@@ -108,6 +113,7 @@ const resetTime = (resetAtMs: number) => new Date(resetAtMs).toISOString();
 
 export function createImporter({
   store,
+  proof,
   github: legacyGithub,
   publicGithub,
   gitRoot,
@@ -133,9 +139,13 @@ export function createImporter({
   /** Records the size of one repository's Git data; only that repository's directory is read. */
   async function measure(repositoryId: number, path: string) {
     try {
-      store.setGitBytes(repositoryId, await directoryBytes(path));
+      const bytes = await directoryBytes(path);
+      assertRepositoryFence();
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
+      store.setGitBytes(repositoryId, bytes);
     } catch (error) {
-      if (isStoreBusy(error)) throw error;
+      if (isWorkerStorageCapacityError(error)) throw error instanceof StorageCapacityError ? error : new StorageCapacityError();
+      if (error instanceof WorkerAccessLost || error instanceof WorkerAccessPending || isStoreBusy(error)) throw error;
     }
   }
 
@@ -147,17 +157,21 @@ export function createImporter({
   async function importJob(job: ImportJob, startedAt: number, github: GithubClient, recheck?: () => Promise<unknown>): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor?: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
     const { owner, name, repositoryId } = job;
     const gitPath = localRepositoryPath(gitRoot, job);
+    assertStorageCapacity('git', storageGitReservationBytes, storageGitReservationInodes);
     const remote = remoteUrl(owner, name);
+    assertRepositoryFence();
     await prepareRepository(gitPath, remote);
+    assertRepositoryFence();
 
     // Phase 1: the branch tip alone makes the repository browsable; merged pull requests follow.
     if (job.mode === 'refresh' && !job.targetNumber) {
       let head: string | undefined;
       try {
+        assertRepositoryFence();
         head = await fetchBranchHead(gitPath, remote, job.branch);
         await measure(repositoryId, gitPath);
       } catch (error) {
-        if (isStoreBusy(error)) throw error;
+        if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) throw error;
         // Without a fetched tip the merges still resolve, and the repository is read through them.
       }
       if (head) {
@@ -167,6 +181,7 @@ export function createImporter({
       }
     }
 
+    assertRepositoryFence();
     const cursor = store.importCursor(repositoryId, job.branch);
     const older = job.mode === 'older' && cursor?.oldest !== undefined && !cursor.exhausted;
     const refreshing = !older && cursor !== undefined;
@@ -177,7 +192,8 @@ export function createImporter({
     // Fetches into one repository run one at a time while pull requests are resolved concurrently.
     let fetching: Promise<unknown> = Promise.resolve();
     const exclusive = <T,>(work: () => Promise<T>): Promise<T> => {
-      const result = fetching.then(work, work);
+      const checkedWork = () => { assertRepositoryFence(); return work(); };
+      const result = fetching.then(checkedWork, checkedWork);
       fetching = result.catch(() => undefined);
       return result;
     };
@@ -227,24 +243,31 @@ export function createImporter({
 
       type Planned = { listed: (typeof pending)[number]; deadline: number; landing?: Awaited<ReturnType<typeof resolveLanding>>; pin?: PinRequest; error?: unknown; lost?: boolean };
       let limited: GithubError | undefined;
+      let capacityFailure: StorageCapacityError | undefined;
       /** Asks GitHub about one pull request; its commits are fetched later, together with the rest of its batch. */
       const plan = async (listed: (typeof pending)[number]): Promise<Planned> => {
         await acquire();
         // A pull waiting for a concurrency slot has not started its own import.
         const deadline = mergeMs ? Date.now() + mergeMs : Infinity;
         try {
+          assertRepositoryFence();
+          if (capacityFailure) return { listed, deadline, error: capacityFailure };
           if (limited) return { listed, deadline, error: limited };
           if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, deadline, lost: true };
           let pin: PinRequest | undefined;
           const controller = new AbortController();
-          const work = resolveLanding({ github, owner, name, gitPath, remote, exclusive, signal: controller.signal, pin: async (request) => void (pin = request) }, listed);
+          const permissionSignal = currentRepositoryFence()?.signal;
+          const signal = permissionSignal ? AbortSignal.any([permissionSignal, controller.signal]) : controller.signal;
+          const work = resolveLanding({ github, owner, name, gitPath, remote, exclusive, signal, pin: async (request) => void (pin = request) }, listed);
           const landing = await within(work, mergeMs, () => {
             controller.abort();
             const ending = work.then(() => undefined, () => undefined).finally(() => abandoned.delete(ending));
             abandoned.add(ending);
           });
+          assertRepositoryFence();
           return { listed, deadline, landing, pin };
         } catch (error) {
+          if (isWorkerStorageCapacityError(error)) capacityFailure ??= error instanceof StorageCapacityError ? error : new StorageCapacityError();
           if (error instanceof GithubError && error.status === 429) limited ??= error;
           return { listed, deadline, error };
         } finally {
@@ -272,14 +295,21 @@ export function createImporter({
         }
         const batch = await Promise.all(planned.slice(start, end));
         start = end;
+        if (capacityFailure) { await settleAll(); throw capacityFailure; }
         if (batch.some((item) => item.lost)) {
           await settleAll();
           return 'lost';
         }
         const fetchable = batch.filter((item) => item.landing && item.pin && !item.error && Date.now() <= item.deadline);
-        const pinFailures = fetchable.length
-          ? await exclusive(() => pinBatch({ gitPath, remote }, fetchable.map((item) => item.pin!), () => measure(repositoryId, gitPath)))
-          : new Map<number, ImportFailure>();
+        let pinFailures: Map<number, ImportFailure>;
+        try {
+          pinFailures = fetchable.length
+            ? await exclusive(() => pinBatch({ gitPath, remote }, fetchable.map((item) => item.pin!), () => measure(repositoryId, gitPath)))
+            : new Map<number, ImportFailure>();
+        } catch (error) {
+          await settleAll();
+          throw error;
+        }
         if (recheck) {
           try { await recheck(); } catch (error) { await settleAll(); throw error; }
         }
@@ -371,6 +401,7 @@ export function createImporter({
     // A small first page lets the first merges appear quickly; the full listing follows.
     let pulls: Awaited<ReturnType<GithubClient['mergedPulls']>> | undefined;
     if (listLimit > firstPageSize) {
+      assertRepositoryFence();
       const first = await github.mergedPulls(owner, name, job.branch, firstPageSize, window);
       const stop = await resolve(first);
       if (stop === 'stopped') return { outcome: 'finished', cursor: advanceCursor(cursor, first, older ? 'older' : 'refresh', first.length), stopped };
@@ -379,6 +410,7 @@ export function createImporter({
       if (!window && first.length < firstPageSize) pulls = first;
     }
     if (!pulls) {
+      assertRepositoryFence();
       pulls = await github.mergedPulls(owner, name, job.branch, listLimit, window);
       const stop = await resolve(pulls);
       if (stop === 'stopped') return { outcome: 'finished', cursor: advanceCursor(cursor, pulls, older ? 'older' : 'refresh', job.limit), stopped };
@@ -432,7 +464,12 @@ export function createImporter({
       if (job.artifactKey && (!binding || job.artifactKey !== binding.artifactKey)) return;
       const github = binding ? publicGithub : legacyGithub;
       if (!github) throw new GithubError('Anonymous import verification is unavailable.', 503, true);
-      const recheck = binding ? () => publicImportProof(store, publicGithub, job, binding) : undefined;
+      const recheck = binding ? async () => {
+        assertRepositoryFence();
+        const verified = await publicImportProof(store, publicGithub, job, binding);
+        assertRepositoryFence();
+        return verified;
+      } : undefined;
       const identity = recheck ? await recheck() : await github.repository(job.owner, job.name);
       if (identity.owner.toLowerCase() !== job.owner.toLowerCase() || identity.name.toLowerCase() !== job.name.toLowerCase()) {
         throw new GithubError('The repository has moved. Open its current GitHub URL to import it.', 404, false);
@@ -463,7 +500,8 @@ export function createImporter({
         });
       }
     } catch (error) {
-      if (isStoreBusy(error)) throw error;
+      if (isWorkerStorageCapacityError(error)) { await settleAbandoned(); throw error; }
+      if (error instanceof WorkerAccessLost || error instanceof WorkerAccessPending || isStoreBusy(error)) throw error;
       const failure =
         error instanceof GithubError || error instanceof ImportFailure
           ? { reason: error.message, retryable: error.retryable }
@@ -488,27 +526,37 @@ export function createImporter({
     if (stopping) return false;
     let job: ImportJob | undefined;
     try {
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
+      assertStorageCapacity('git', storageGitReservationBytes, storageGitReservationInodes);
       job = store.claimJob(now(), leaseMs, { perVisitor });
     } catch (error) {
-      if (isStoreBusy(error)) return false;
+      if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) return false;
       throw error;
     }
     if (!job) return false;
     const active = job;
-    const heartbeat = setInterval(() => {
-      try {
-        store.extendLease(active, now(), leaseMs);
-      } catch (error) {
-        if (!isStoreBusy(error)) console.error('Could not renew the import lease.', error);
-      }
-    }, Math.max(1, Math.floor(leaseMs / 3)));
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
-      await processJob(job);
+      // Recheck after claiming, before even resolving public metadata/remote.
+      assertStorageCapacity('git', storageGitReservationBytes, storageGitReservationInodes);
+      await withJobRepositoryFence(store, proof, active, now, async () => {
+        heartbeat = setInterval(() => {
+          try {
+            assertRepositoryFence();
+            store.extendLease(active, now(), leaseMs);
+          } catch (error) {
+            if (heartbeat) clearInterval(heartbeat);
+            if (!proof && !isStoreBusy(error)) console.error('Could not renew the import lease.', error);
+          }
+        }, Math.max(1, Math.floor(leaseMs / 3)));
+        await processJob(active);
+      });
     } catch (error) {
+      if (handleWorkerAccessError(error, store, proof, active, now)) return true;
       if (!isStoreBusy(error)) throw error;
-      await releaseLockedJob(store, job, now() + retryDelayMs, leaseMs);
+      await releaseLockedJob(store, active, now() + retryDelayMs, leaseMs);
     } finally {
-      clearInterval(heartbeat);
+      if (heartbeat) clearInterval(heartbeat);
     }
     return true;
   }

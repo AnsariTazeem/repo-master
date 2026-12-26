@@ -67,7 +67,7 @@ export interface CommitInfo {
 
 export interface GithubClient {
   /** Resolves only when GitHub explicitly identifies the repository as public. */
-  repository(owner: string, name: string): Promise<GithubRepository>;
+  repository(owner: string, name: string, signal?: AbortSignal): Promise<GithubRepository>;
   branchExists(owner: string, name: string, branch: string): Promise<boolean>;
   mergedPulls(owner: string, name: string, branch: string, limit: number, window?: MergedPullWindow): Promise<MergedPull[]>;
   /** The calls below stop when the optional signal aborts. */
@@ -118,7 +118,7 @@ function toCommit(value: unknown): CommitInfo {
 
 type PublicRepository = GithubRepository & { upstreamId: number };
 type ClientFor<R extends GithubRepository> = Omit<GithubClient, 'repository'> & {
-  repository(owner: string, name: string): Promise<R>;
+  repository(owner: string, name: string, signal?: AbortSignal): Promise<R>;
 };
 
 /** All metadata and content reads for a verified import are anonymous, even if a server token exists. */
@@ -229,8 +229,8 @@ function buildClient<R extends GithubRepository>(
       };
     },
 
-    async repository(owner, name) {
-      const body = object(await get(repo(owner, name), undefined, unverified), unverified);
+    async repository(owner, name, signal) {
+      const body = object(await get(repo(owner, name), signal, unverified), unverified);
       if (body.private === true || body.visibility === 'private' || body.visibility === 'internal') throw missing();
       if (body.private !== false || (Object.hasOwn(body, 'visibility') && body.visibility !== 'public')) throw unverified();
       return checked(body, {
