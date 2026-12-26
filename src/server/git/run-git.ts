@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { publicGitEnv, publicGitRules, publicGitOrigin, verifyPublicGitCheckout, isRegisteredLocalCheckout } from './public-fetch-policy.ts';
 import { assertRequiredRepositoryFence, currentRepositoryFence, repositoryFenceGitRoot } from '../access/index.ts';
 import { inheritedEnvironment } from '../config/index.ts';
+import { assertStorageCapacity, storageCapacityEnabled, storageGitPackFileBytes, storageGitReservationBytes, storageGitReservationInodes, storageMetadataBytes, storageMetadataInodes, withStorageReservation } from '../capacity/index.ts';
 
 const exec = promisify(execFile);
 
@@ -14,6 +15,29 @@ export const killGraceMs = 2_000;
 
 /** Default time limit for one Git command, in milliseconds. */
 export const defaultGitTimeout = 15_000;
+
+/** These errors mean the single bounded fetch was too large, not that its remote was unavailable. */
+export class GitPackLimitError extends Error {
+  constructor() { super('The Git fetch exceeded its bounded pack size.'); }
+}
+
+const capacityPollMs = 200;
+const capacityWatchMarginBytes = 32 * 1024 * 1024;
+type GitCommand = { command: string; args: string[]; env: NodeJS.ProcessEnv };
+
+/** Scope only public fetches to the proven Linux file limit and pack-only transfer.
+ * No shell, no credential/config changes, no unbounded fallback if prlimit fails. */
+export function boundedPublicFetchCommand(call: GitCommand): GitCommand {
+  if (call.command !== '/usr/bin/git') throw new Error('Unexpected public Git command.');
+  const cap = String(storageGitPackFileBytes);
+  return {
+    command: '/usr/bin/prlimit',
+    args: ['--fsize=' + cap + ':' + cap, '--', call.command,
+      '-c', 'fetch.unpackLimit=1', '-c', 'transfer.unpackLimit=1', ...call.args],
+    env: call.env,
+  };
+}
+
 
 /** Arguments and environment applied to every Git command. */
 export const readOnlyPolicy = {
@@ -98,10 +122,12 @@ export async function prepareScopedGitRead(repository: string, args: string[], {
 
 /** Scoped Linux dispatch owns one process group, including an HTTPS helper. */
 function runScopedCommand(
-  call: { command: string; args: string[]; env: NodeJS.ProcessEnv },
+  call: GitCommand,
   input: string | undefined, signal: AbortSignal | undefined, timeout: number, maxBuffer: number,
+  watch?: { check(): void; boundedPack?: boolean },
 ): Promise<Buffer> {
   assertRequiredRepositoryFence();
+  watch?.check();
   signal?.throwIfAborted();
   const grouped = process.platform === 'linux';
   const child = spawn(call.command, call.args, { env: call.env, stdio: ['pipe', 'pipe', 'pipe'], detached: grouped });
@@ -112,6 +138,7 @@ function runScopedCommand(
   const output: Buffer[] = [];
   let bytes = 0;
   let errorBytes = 0;
+  let packDiagnostic = '';
   const fail = (message: string) => { limitError ??= new Error(message); stop(); };
   const kill = (how: NodeJS.Signals) => {
     try { if (grouped && child.pid) process.kill(-child.pid, how); else child.kill(how); }
@@ -123,11 +150,18 @@ function runScopedCommand(
     kill('SIGTERM');
     grace = setTimeout(() => kill('SIGKILL'), killGraceMs);
   };
+  // Keep the reservation until the process group has actually drained.
+  const capacityTimer = watch ? setInterval(() => {
+    try { watch.check(); } catch (error) {
+      limitError ??= error instanceof Error ? error : new Error('Git capacity could not be verified.');
+      stop();
+    }
+  }, capacityPollMs) : undefined;
   const timer = timeout > 0 ? setTimeout(() => fail('Git command timed out.'), timeout) : undefined;
   const abort = () => stop();
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
-  const clean = () => { closed = true; clearTimeout(timer); clearTimeout(grace); signal?.removeEventListener('abort', abort); };
+  const clean = () => { closed = true; clearTimeout(timer); clearTimeout(grace); clearInterval(capacityTimer); signal?.removeEventListener('abort', abort); };
   child.stdin.on('error', () => {});
   child.stdout.on('data', (chunk: Buffer) => {
     bytes += chunk.length;
@@ -136,17 +170,26 @@ function runScopedCommand(
   });
   child.stderr.on('data', (chunk: Buffer) => {
     errorBytes += chunk.length;
+    if (watch?.boundedPack && packDiagnostic.length < 4096) packDiagnostic += chunk.toString('utf8').slice(0, 4096 - packDiagnostic.length);
     if (errorBytes > maxBuffer) fail('Git error output exceeded its bound.');
   });
   const finished = new Promise<Buffer>((resolveOutput, reject) => {
     child.once('error', error => { clean(); reject(error); });
-    child.once('close', (code) => {
+    child.once('close', (code, exitSignal) => {
+      // A helper can close its pipes before exiting. Terminate the owned process
+      // group again on a stopped command before releasing the reservation.
+      if (stopped && grouped) kill('SIGKILL');
       clean();
       try {
         assertRequiredRepositoryFence();
         signal?.throwIfAborted();
         if (limitError) throw limitError;
-        if (code !== 0) throw new Error('Git command failed.');
+        watch?.check();
+        if (code !== 0) {
+          if (watch?.boundedPack && (exitSignal === 'SIGXFSZ' || /file (?:size limit exceeded|too large)|(?:died of|terminated by) signal (?:25|SIGXFSZ)/i.test(packDiagnostic)))
+            throw new GitPackLimitError();
+          throw new Error('Git command failed.');
+        }
         resolveOutput(Buffer.concat(output, bytes));
       } catch (error) { reject(error); }
     });
@@ -166,7 +209,7 @@ export async function runGit(
   const scopeSignal = scope?.signal;
   signal = signal && scopeSignal ? AbortSignal.any([signal, scopeSignal]) : signal ?? scopeSignal;
   signal?.throwIfAborted();
-  let call: { command: string; args: string[]; env: NodeJS.ProcessEnv };
+  let call: GitCommand;
   if (scope && !network && !publicNetwork) {
     call = await prepareScopedGitRead(repository, args);
   } else {
@@ -177,6 +220,27 @@ export async function runGit(
   }
   assertRequiredRepositoryFence();
   signal?.throwIfAborted();
+  const fetch = !!(publicNetwork || network) && args.includes('fetch');
+  const initialize = !!(publicNetwork || network) && args[0] === 'init';
+  if (storageCapacityEnabled() && (fetch || initialize)) {
+    const boundedPack = fetch && !!publicNetwork;
+    const dispatch = boundedPack ? boundedPublicFetchCommand(call) : call;
+    const bytes = fetch ? storageGitReservationBytes : storageMetadataBytes;
+    const inodes = fetch ? storageGitReservationInodes : storageMetadataInodes;
+    assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
+    return withStorageReservation('git', bytes, inodes, async lease => {
+      const check = () => {
+        lease.check();
+        // Stop BEFORE the reserve floor, allowing a margin between physical
+        // samples. Per-file prlimit and serialized admission are independent.
+        assertStorageCapacity('git', capacityWatchMarginBytes, storageMetadataInodes);
+      };
+      const stdout = await runScopedCommand(dispatch, input, signal, timeout, maxBuffer, { check, boundedPack });
+      assertRequiredRepositoryFence();
+      lease.check();
+      return stdout;
+    });
+  }
   if (scope) {
     const stdout = await runScopedCommand(call, input, signal, timeout, maxBuffer);
     if (!network && !publicNetwork) await prepareScopedGitRead(repository, args);

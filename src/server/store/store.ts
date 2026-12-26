@@ -1,3 +1,5 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes, StorageCapacityError } from '../capacity/index.ts';
+import { createStorageCapacityLedger, storageCapacityMigration, type StorageReservationRecord, type StorageCapacityOutstanding } from './storage-capacity.ts';
 import { archiveFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
 import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIdentity, type AccessMemberIdentity, type SavedRepositoryAddress, type VisibilityReservation } from './repository-lifecycle.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
@@ -160,6 +162,7 @@ export const migrations = [
      WHEN NEW.status IN ('queued','running') AND EXISTS(SELECT 1 FROM repositories WHERE id=NEW.repository_id AND identity_blocked=1)
      BEGIN SELECT RAISE(ABORT,'Repository access changed'); END;`,
   repositoryLifecycleMigration,
+  storageCapacityMigration,
 ];
 
 export const defaultMergeLimit = 30;
@@ -396,6 +399,11 @@ export interface Store extends CatalogSource, VisitorCollections {
   retireIdentity(repositoryId:number,artifactKey:string):boolean;
   reserveVisibilityCheck(nowMs:number,maxChecksPerHour:number):VisibilityReservation;
   pauseVisibilityChecks(untilMs:number):void;
+  getStorageCapacity(device:string,excludeId?:string):StorageCapacityOutstanding;
+  reserveStorageCapacity(record:StorageReservationRecord,validate:(outstanding:StorageCapacityOutstanding)=>void):void;
+  storageReservationExists(record:Pick<StorageReservationRecord,'id'|'hostId'|'bootId'|'device'>):boolean;
+  releaseStorageCapacity(id:string,hostId:string,bootId:string):boolean;
+  cleanupPreviousStorageBoot(hostId:string,bootId:string):number;
   ownsCurrentJob(job:BoundJobLease,now:number):boolean;
   /** Stores the repository as queued and adds one import job unless one is already pending. */
   enqueueImport(request: ImportRequest, now: number): { repositoryId: number; jobId: number; created: boolean };
@@ -511,6 +519,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   }
 
   const lifecycle = createRepositoryLifecycle(db);
+  const storageCapacity=createStorageCapacityLedger(db);
   const graph = createGraphStore(db);
   const embeddings = createEmbeddingStore(db);
   const summaries = createSummaryStore(db);
@@ -799,6 +808,11 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     retireIdentity: (repositoryId,artifactKey)=>transaction(()=>lifecycle.retire(repositoryId,artifactKey,Date.now())),
     reserveVisibilityCheck: (nowMs,maxChecksPerHour)=>transaction(()=>lifecycle.reserveVisibilityCheck(nowMs,maxChecksPerHour)),
     pauseVisibilityChecks: untilMs=>transaction(()=>lifecycle.pauseVisibilityChecks(untilMs)),
+    getStorageCapacity: storageCapacity.getStorageCapacity,
+    reserveStorageCapacity: (record,validate)=>transaction(()=>storageCapacity.reserveStorageCapacity(record,validate)),
+    storageReservationExists: storageCapacity.storageReservationExists,
+    releaseStorageCapacity: (id,hostId,bootId)=>transaction(()=>storageCapacity.releaseStorageCapacity(id,hostId,bootId)),
+    cleanupPreviousStorageBoot: (hostId,bootId)=>transaction(()=>storageCapacity.cleanupPreviousStorageBoot(hostId,bootId)),
     ownsCurrentJob: (job,now)=>!!job.artifactKey && Number.isSafeInteger(job.upstreamId) && Number.isSafeInteger(now) &&
       !!currentJob.get(job.id,job.token,now,now,job.repositoryId,job.artifactKey,job.upstreamId!),
     graph: scopeGraphStore(graph,scopedTransaction,namespaceEnforced),
@@ -1430,7 +1444,16 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       }),
 
     touchRepository: (owner, name, now) => {
-      db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, owner, name);
+      // Access recency is useful housekeeping, never a prerequisite for showing
+      // an already authorized cached source/map/result during low disk.
+      try {
+        assertStorageCapacity('database',storageMetadataBytes,storageMetadataInodes);
+        db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, owner, name);
+      } catch(error) {
+        const full=error instanceof Error&&'code' in error&&(error.code==='SQLITE_FULL'||
+          (error.code==='ERR_SQLITE_ERROR'&&'errcode' in error&&typeof error.errcode==='number'&&(error.errcode&0xff)===13));
+        if(!(error instanceof StorageCapacityError)&&!full)throw error;
+      }
     },
 
     evictionCandidate: (exclude) => {

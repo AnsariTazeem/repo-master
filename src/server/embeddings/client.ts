@@ -1,4 +1,5 @@
-import { callSie, type SieCallOptions } from '../sie/index.ts';
+import { callSie, sieKey, withProviderResultStorage, type SieCallOptions } from '../sie/index.ts';
+import { StorageCapacityError } from '../capacity/index.ts';
 import { contentHash } from './chunks.ts';
 import type { EmbeddingStore } from './store.ts';
 import type { Vector } from './types.ts';
@@ -37,8 +38,9 @@ export type EmbedOutcome =
 export const queryHash = (text: string) => contentHash(`question\0${text}`);
 
 function normalize(values: unknown): Float32Array | undefined {
-  if (!Array.isArray(values) || !values.length || !values.every((value) => typeof value === 'number' && Number.isFinite(value))) return undefined;
+  if (!Array.isArray(values) || !values.length || values.length>8192 || !values.every((value) => typeof value === 'number' && Number.isFinite(value))) return undefined;
   const dense = Float32Array.from(values as number[]);
+  if(!dense.every(Number.isFinite))return undefined;
   const length = Math.hypot(...dense);
   if (!length) return undefined;
   return dense.map((value) => value / length);
@@ -49,9 +51,9 @@ export function parseVector(item: unknown): Vector | undefined {
   const { dense: rawDense, sparse: rawSparse } = (item ?? {}) as { dense?: unknown; sparse?: unknown };
   const dense = normalize(Array.isArray(rawDense) ? rawDense : (rawDense as { values?: unknown } | null)?.values);
   const { indices, values } = (rawSparse ?? {}) as { indices?: unknown; values?: unknown };
-  if (!dense || !Array.isArray(indices) || !Array.isArray(values) || indices.length !== values.length) return undefined;
+  if (!dense || !Array.isArray(indices) || !Array.isArray(values) || indices.length !== values.length || indices.length>8192) return undefined;
   const valid =
-    indices.every((index) => Number.isInteger(index) && (index as number) >= 0) &&
+    indices.every((index) => Number.isSafeInteger(index) && (index as number) >= 0) &&
     values.every((value) => typeof value === 'number' && Number.isFinite(value));
   return valid ? { dense, sparse: { indices: indices as number[], values: values as number[] } } : undefined;
 }
@@ -76,20 +78,29 @@ export async function embedItems(
     const batch = missing.slice(start, start + settings.batchSize);
     const tokens = batch.reduce((sum, item) => sum + estimateTokens(item.text), 0);
     if (settings.budget && settings.budget.remaining() < tokens) return { status: 'unavailable', reason: budgetUsedUp, vectors };
-    const call = await callSie(
-      'encode',
-      settings.model,
-      { items: batch.map((item, index) => ({ id: String(index), text: item.text })), params: { output_types: ['dense', 'sparse'] } },
-      settings,
-    );
-    if (call.status !== 'ok') return { status: 'unavailable', reason: call.reason, vectors };
-    const replied = (call.body as { items?: unknown } | null)?.items;
-    const parsed = Array.isArray(replied) && replied.length === batch.length ? replied.map(parseVector) : undefined;
-    if (!parsed || parsed.some((vector) => !vector)) return { status: 'unavailable', reason: 'SIE returned an invalid embedding', vectors };
-    const entries = batch.map((item, index) => ({ hash: item.hash, vector: parsed[index]! }));
-    settings.budget?.spend(tokens);
-    store.putVectors(settings.model, kind, entries);
-    for (const { hash, vector } of entries) vectors.set(hash, vector);
+    if(!sieKey())return {status:'unavailable',reason:'SIE_API_KEY is not set',vectors};
+    const payload={ items: batch.map((item,index)=>({id:String(index),text:item.text})),params:{output_types:['dense','sparse']} };
+    try{
+      const attempt=await withProviderResultStorage('encode',payload,async storage=>{
+        const call=await callSie('encode',settings.model,payload,settings);
+        if(call.status!=='ok')return {status:'unavailable',reason:call.reason} as const;
+        const replied=(call.body as {items?:unknown}|null)?.items;
+        const parsed=Array.isArray(replied)&&replied.length===batch.length?replied.map(parseVector):undefined;
+        if(!parsed||parsed.some(vector=>!vector))return {status:'unavailable',reason:'SIE returned an invalid embedding'} as const;
+        const entries=batch.map((item,index)=>({hash:item.hash,vector:parsed[index]!}));
+        storage.check();
+        settings.budget?.spend(tokens);
+        store.putVectors(settings.model,kind,entries);
+        return {status:'ok',entries} as const;
+      });
+      if(attempt.status!=='ok')return {status:'unavailable',reason:attempt.reason,vectors};
+      for(const {hash,vector} of attempt.entries)vectors.set(hash,vector);
+    }catch(error){
+      // A background index job must be released rather than marked completed
+      // when storage is full. Query-time search can fall back to lexical evidence.
+      if(kind==='query'&&error instanceof StorageCapacityError)return {status:'unavailable',reason:error.message,vectors};
+      throw error;
+    }
     onBatch?.(unique.length - missing.length + start + batch.length, unique.length);
   }
   return { status: 'ok', vectors };

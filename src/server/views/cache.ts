@@ -29,6 +29,8 @@ export interface ViewKey {
 
 export interface ViewCache {
   get(key: ViewKey, now?: number): string | undefined;
+  /** Read without issuing the optional LRU touch when storage is constrained. */
+  peek?(key:ViewKey):string|undefined;
   put(key: ViewKey, body: string, now?: number): void;
   /** Bytes of every cached view, for the disk budget. */
   bytes(): number;
@@ -59,6 +61,9 @@ export function createViewCache(db: DatabaseSync, capBytes = defaultViewCacheByt
   const values = (key: ViewKey) => [key.repository, key.merge, key.before, key.landed, analysisVersion] as const;
 
   return {
+    peek(key) {
+      return (select.get(...values(key)) as {body:string}|undefined)?.body;
+    },
     get(key, now = Date.now()) {
       const row = select.get(...values(key)) as { body: string } | undefined;
       if (!row) return undefined;
@@ -92,6 +97,7 @@ export function createMemoryViewCache(): ViewCache {
   const id = (key: ViewKey) => [key.repository, key.merge, key.before, key.landed, analysisVersion].join('\0');
   return {
     get: (key) => rows.get(id(key)),
+    peek: (key)=>rows.get(id(key)),
     put: (key, body) => void rows.set(id(key), body),
     bytes: () => 0,
     removeRepository: () => rows.clear(),

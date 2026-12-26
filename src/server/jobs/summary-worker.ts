@@ -1,5 +1,6 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence } from '../access/index.ts';
-import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background summaries: the lowest-priority job kind. It runs only when no import or index job is due, stops for the
 // rest of the UTC day once the daily generation budget is used, and writes at most a fixed number per repository per day.
@@ -77,9 +78,10 @@ export function createSummaryWorker({
     let job: SummaryJob | undefined;
     try {
       if (exhausted()) return false;
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
       job = store.claimSummaryJob(now(), leaseMs, perRepositoryDaily);
     } catch (error) {
-      if (isStoreBusy(error)) return false;
+      if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) return false;
       throw error;
     }
     if (!job) return false;

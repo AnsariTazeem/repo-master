@@ -7,3 +7,5 @@ export { chatCompletion, createThinkFilter } from './chat.ts';
 export type { ChatCallOptions, ChatMessage, ChatRequest, ChatResult, ChatToolCall, ChatToolSpec } from './chat.ts';
 export { contentKey, createMemoryCache, createSieBudget, createSieCache, sieBudgetMigration } from './budget.ts';
 export type { SieBudget, SieCache, TokenLimits, TokenUse } from './budget.ts';
+
+export { withProviderResultStorage } from './storage.ts';

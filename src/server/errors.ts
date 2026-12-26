@@ -33,7 +33,7 @@ export class AppError extends Error {
 /** A temporary failure with a server-selected minimum delay before retrying. */
 export class RetryableAppError extends AppError {
   readonly retryAfterSeconds: number;
-  constructor(code: 'unavailable' | 'rate-limited', message: string, retryAfterSeconds: number) {
+  constructor(code: 'unavailable' | 'rate-limited' | 'storage-full', message: string, retryAfterSeconds: number) {
     super(code, message);
     this.retryAfterSeconds = retryAfterSeconds;
   }

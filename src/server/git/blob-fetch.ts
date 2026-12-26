@@ -1,9 +1,10 @@
+import { StorageCapacityError } from '../capacity/index.ts';
 // Fetches the contents of named files at pinned commits, one blob ID at a time, within byte and file limits.
 // Repositories hold pinned commits without file contents, and every other Git call has lazy fetching disabled,
 // so this is the only place file contents are transferred. Nothing from the repository is ever executed.
 import { defaultFetchLimits, loadConfig } from '../config/index.ts';
 import { isLocalGitPath, isRegisteredLocalCheckout, publicGitOrigin, verifyPublicGitCheckout } from './public-fetch-policy.ts';
-import { commitPattern, runGit } from './run-git.ts';
+import { commitPattern, GitPackLimitError, runGit } from './run-git.ts';
 
 export interface FetchLimits {
   /** Largest total size, in bytes, of the wanted files kept locally for one request. */
@@ -162,18 +163,28 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
   let fetched = 0;
   const queue = ids.filter((id) => missing.has(id));
   const unavailable = new Set<string>();
+  const packLimited = new Set<string>();
+  let packCapReached = false;
   const remote = queue.length ? await originUrl(repository, signal) : undefined;
 
   let failuresWithoutProgress = 0;
   const attempt = async (batch: string[]): Promise<void> => {
+    if (packCapReached) { batch.forEach(id => packLimited.add(id)); return; }
     if (failuresWithoutProgress >= 3) {
       batch.forEach((id) => unavailable.add(id));
       return;
     }
     try {
       await fetchIds(repository, remote!, batch, signal);
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      // Reserve denial is backpressure, not a remote error to split/retry.
+      if (error instanceof StorageCapacityError) throw error;
+      if (error instanceof GitPackLimitError) {
+        batch.forEach(id => packLimited.add(id));
+        packCapReached = true;
+        return;
+      }
       if (batch.length === 1) {
         unavailable.add(batch[0]);
         failuresWithoutProgress += 1;
@@ -197,7 +208,7 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
 
   // The first batch holds one file when no size is known yet; batches then double.
   let size = sizes.size ? largestBatch : 1;
-  while (remote && queue.length && bytes < limits.maxBytes && files < limits.maxFiles) {
+  while (remote && !packCapReached && queue.length && bytes < limits.maxBytes && files < limits.maxFiles) {
     const fits = Math.floor((limits.maxBytes - bytes) / largest);
     if (fits < 1) break;
     const count = Math.min(size, largestBatch, limits.maxFiles - files, fits);
@@ -209,7 +220,7 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
   const skipped: SkippedBlob[] = [];
   for (const id of ids) {
     if (!missing.has(id)) continue;
-    const reason: SkippedBlob['reason'] | undefined = unavailable.has(id) || !remote ? 'unavailable' : left.has(id) ? 'limit' : undefined;
+    const reason: SkippedBlob['reason'] | undefined = packLimited.has(id) || left.has(id) && !!remote ? 'limit' : unavailable.has(id) || !remote ? 'unavailable' : undefined;
     if (reason) skipped.push(...owners.get(id)!.map((owner) => ({ ...owner, reason })));
   }
   return { limits, requested, files, bytes, fetched, skipped };

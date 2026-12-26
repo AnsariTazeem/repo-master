@@ -1,3 +1,4 @@
+import { StorageCapacityError } from '../capacity/index.ts';
 import { assertRepositoryFence, scopedRepositoryKey } from '../access/index.ts';
 // One view of a merged pull request: status, changed files, overview, impact and the written summary. The parts
 // that depend only on the pinned revisions are computed once, shared between concurrent requests and cached.
@@ -60,7 +61,7 @@ const unavailable: ViewSummary = unavailableOutcome;
 
 export function createViewService(options: ViewServiceOptions) {
   const { gitRoot, graph, patchLimit, cache, summaries, awaitingIndex, failureHoldMs = 30_000, now = Date.now } = options;
-  const computing = new Map<string, Promise<{ parts: ViewParts; pinned: boolean; source: 'cache' | 'computed'; ms: number; partMs?: { files: number; overview: number; impact: number } }>>();
+  const computing = new Map<string, Promise<{ parts: ViewParts; pinned: boolean; source: 'cache' | 'computed'; ms: number; capacityDeferred?: boolean; partMs?: { files: number; overview: number; impact: number } }>>();
   const writing = new Map<string, Promise<SummaryOutcome>>();
   const failed = new Map<string, { outcome: SummaryOutcome; until: number }>();
   const stats = { hits: 0, misses: 0 };
@@ -112,8 +113,17 @@ export function createViewService(options: ViewServiceOptions) {
     assertRepositoryFence();
     const parts: ViewParts = { status: indexStatusBody(repository, merge), files, overview, impact };
     const whole = [parts.files, parts.overview, parts.impact].every((part) => (part as { state?: string }).state === 'available');
-    if (whole) cache.put(key, JSON.stringify(parts));
-    return { parts, pinned: whole, source: 'computed' as const, ms: performance.now() - began, partMs };
+    let capacityDeferred = false;
+    if (whole) {
+      try { cache.put(key, JSON.stringify(parts)); }
+      catch (error) {
+        if (!(error instanceof StorageCapacityError)) throw error;
+        // Freshly computed read-only evidence remains useful, but it is not a
+        // pinned cached receipt and must not trigger paid summary generation.
+        capacityDeferred = true;
+      }
+    }
+    return { parts, pinned: whole && !capacityDeferred, capacityDeferred, source: 'computed' as const, ms: performance.now() - began, partMs };
   }
 
   const request = (repository: RepositoryRecord, merge: MergeRecord) => ({
@@ -131,7 +141,10 @@ export function createViewService(options: ViewServiceOptions) {
     if (running) return running.then(outcome => { assertRepositoryFence(); return outcome; });
     const work = summaries!
       .summarize({ ...request(repository, merge), prepare: summaryInput(repository, merge, { gitRoot, graph, patchLimit }), takeVisitorCap })
-      .catch((): SummaryOutcome => unavailableOutcome)
+      .catch((error): SummaryOutcome => {
+        if (error instanceof StorageCapacityError) throw error;
+        return unavailableOutcome;
+      })
       .then((outcome) => {
         assertRepositoryFence();
         if (outcome.state === 'fallback' && outcome.reason !== 'visitor-cap') failed.set(key, { outcome, until: now() + failureHoldMs });
@@ -158,7 +171,14 @@ export function createViewService(options: ViewServiceOptions) {
     if (hold && hold.until > now() && !writing.has(key)) return hold.outcome;
     const work = write(repository, merge, takeVisitorCap);
     // A refusal such as an exhausted budget settles at once; a model call is still pending after one turn of the loop.
-    const outcome = await Promise.race([work, new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)))]);
+    let outcome: SummaryOutcome | undefined;
+    try {
+      outcome = await Promise.race([work, new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)))]);
+    } catch (error) {
+      if (!(error instanceof StorageCapacityError)) throw error;
+      failed.set(key,{outcome:unavailableOutcome,until:now()+error.retryAfterSeconds*1000});
+      return unavailable;
+    }
     assertRepositoryFence();
     if (!outcome) return { state: 'pending' };
     if (outcome.state !== 'ready') return outcome;
@@ -182,7 +202,9 @@ export function createViewService(options: ViewServiceOptions) {
   return {
     /** Stores revision-dependent parts without generating a written summary. */
     async warm(repository: RepositoryRecord, merge: MergeRecord): Promise<boolean> {
-      return (await getParts(repository, merge)).done.pinned;
+      const { done } = await getParts(repository, merge);
+      if (done.capacityDeferred) throw new StorageCapacityError();
+      return done.pinned;
     },
 
     async view(
@@ -194,7 +216,9 @@ export function createViewService(options: ViewServiceOptions) {
       if (done.source === 'cache' || shared) stats.hits += 1;
       else stats.misses += 1;
       const indexing = (done.parts.overview as { state?: string }).state === 'indexing';
-      const summary: ViewSummary = indexing ? { state: 'pending' } : await summaryOf(repository, merge, takeVisitorCap);
+      const summary: ViewSummary = indexing ? { state: 'pending' }
+        : done.capacityDeferred ? storedSummary(repository, merge) ?? unavailable
+        : await summaryOf(repository, merge, takeVisitorCap);
       assertRepositoryFence();
       return {
         view: { state: 'available', repository: repositoryId(repository), merge: merge.number, ...done.parts, summary },

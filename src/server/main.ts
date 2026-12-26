@@ -13,6 +13,7 @@ import { emptyVisitorRetentionMs } from './visitors/index.ts';
 import { defaultWorkspaceBudget } from './packages/index.ts';
 import { createRepositoryProofChecker } from './jobs/index.ts';
 import { enableRepositoryFences } from './access/index.ts';
+import { enableStorageCapacity } from './capacity/index.ts';
 
 const config = loadConfig();
 const clientRoot = resolve(import.meta.dirname, '../client');
@@ -22,6 +23,7 @@ const github = createGithubClient({ token: config.github.token });
 const publicGithub = createPublicGithubClient();
 const repositoryProof = createRepositoryProofChecker({ store, github: publicGithub });
 enableRepositoryFences(config.gitRoot);
+const disableStorageCapacity = enableStorageCapacity({ store, databasePath: config.databasePath, gitRoot: config.gitRoot });
 const usage = {
   record: (entry: SieUsageEntry) => {
     store.sieUsage.record(entry);
@@ -118,6 +120,7 @@ app.addHook('onClose', async () => {
   try {
     await Promise.all([importer.idle(), indexWorker?.idle(), embedWorker?.idle(), viewWorker?.idle(), summaryWorker?.idle()]);
   } finally {
+    disableStorageCapacity();
     store.close();
   }
 });

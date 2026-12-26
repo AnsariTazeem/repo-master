@@ -3,6 +3,8 @@
 // the reply body or user text.
 import { assertProviderFence, currentRepositoryFence } from '../access/index.ts';
 import { loadConfig } from '../config/index.ts';
+import { StorageCapacityError } from '../capacity/index.ts';
+import { hasProviderResultStorage, providerStorageBytes, providerReplyLimit, readProviderJson, withProviderTransport } from './storage.ts';
 
 const retryStatuses = new Set([429, 503]);
 
@@ -62,6 +64,21 @@ export async function callSie(
   options: SieCallOptions = {},
 ): Promise<SieCallResult> {
   assertProviderFence();
+  if(!sieKey())return {status:'unavailable',reason:'SIE_API_KEY is not set'};
+  const persistent=hasProviderResultStorage();
+  try{
+    return await withProviderTransport(providerStorageBytes(operation,payload),
+      guard=>callReserved(operation,model,payload,options,guard));
+  }catch(error){
+    if(!(error instanceof StorageCapacityError)||persistent)throw error;
+    return {status:'unavailable',reason:error.message};
+  }
+}
+
+async function callReserved(
+  operation:SieUsageEntry['operation'],model:string,payload:unknown,options:SieCallOptions,guard:()=>void,
+):Promise<SieCallResult>{
+  assertProviderFence();
   const { sie } = loadConfig();
   const key = sie.apiKey;
   if (!key) return { status: 'unavailable', reason: 'SIE_API_KEY is not set' };
@@ -78,11 +95,13 @@ export async function callSie(
     const tokens = result.status === 'ok' ? tokenUsage(result.body) : undefined;
     options.usage?.record({ model, operation, latencyMs: Date.now() - began, creditsCharged, ok: result.status === 'ok', ...tokens });
     assertProviderFence();
+    guard();
     return result;
   };
 
   for (let attempt = 0; ; attempt += 1) {
     assertProviderFence();
+    guard();
     if (remaining() <= 0) return finish({ status: 'unavailable', reason: 'SIE request timed out' });
     let response: Response;
     let reply: unknown;
@@ -99,8 +118,10 @@ export async function callSie(
         signal,
       });
       // The reply body is read under the same deadline. No retry or result can outlive the original grant.
-      if (response.ok) reply = await response.json().catch(() => undefined);
+      if (response.ok) reply = await readProviderJson(response,providerReplyLimit(operation,payload),signal);
+      else await response.body?.cancel().catch(()=>undefined);
     } catch (error) {
+      if(error instanceof StorageCapacityError)throw error;
       const timedOut = (error as { name?: string })?.name === 'TimeoutError' || (error as { name?: string })?.name === 'AbortError';
       return finish({ status: 'unavailable', reason: timedOut ? 'SIE request timed out' : 'SIE request failed' });
     } finally {
@@ -116,10 +137,17 @@ export async function callSie(
       }
       await sleep(delay);
       assertProviderFence();
+      try{guard();}
+      catch(error){
+        if(!(error instanceof StorageCapacityError))throw error;
+        // The first request was already sent. Account for its known result,
+        // then deny the next send even if storage fell below the floor.
+        return finish({status:'unavailable',reason:error.message},credits(undefined,response.headers));
+      }
       continue;
     }
     if (!response.ok) return finish({ status: 'unavailable', reason: `SIE responded with status ${response.status}` });
-    if (reply === undefined) return finish({ status: 'unavailable', reason: 'SIE returned an unreadable reply' });
+    if (reply === undefined) return finish({ status: 'unavailable', reason: 'SIE returned an unreadable reply' },credits(undefined,response.headers));
     const creditsCharged = credits(reply, response.headers);
     return finish({ status: 'ok', body: reply, latencyMs: Date.now() - began, creditsCharged }, creditsCharged);
   }

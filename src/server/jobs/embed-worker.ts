@@ -1,5 +1,6 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence } from '../access/index.ts';
-import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background embedding: its own job type with the lowest priority. It runs only when no index job is due, only for
 // repositories a visitor has asked about, and stops for the rest of the UTC day once the shared token budget is used.
@@ -102,9 +103,10 @@ export function createEmbedWorker({
     let job: EmbedJob | undefined;
     try {
       if (exhausted()) return false;
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
       job = store.claimEmbedJob(now(), leaseMs);
     } catch (error) {
-      if (isStoreBusy(error)) return false;
+      if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) return false;
       throw error;
     }
     if (!job) return false;

@@ -3,7 +3,7 @@ import { assertRepositoryFence, scopedRepositoryKey } from '../access/index.ts';
 // Every other outcome is a fallback, so the computed overview is always available.
 import { createHash } from 'node:crypto';
 import { loadConfig } from '../config/index.ts';
-import { callSie, type DailyBudget, type SieCallOptions } from '../sie/index.ts';
+import { callSie, withProviderResultStorage, type DailyBudget, type SieCallOptions } from '../sie/index.ts';
 import { parseSummary, summarySchema, type PullRequestSummary } from './schema.ts';
 import type { SummaryStore } from './store.ts';
 
@@ -47,7 +47,7 @@ export function createSummaryService(options: SummaryServiceOptions) {
     return { model: options.model ?? sie.overviewModel, budget: options.budget ?? { inputTokens: sie.dailyInputTokens, outputTokens: sie.dailyOutputTokens } };
   };
 
-  async function generate(request: SummaryRequest, key: string, model: string): Promise<SummaryOutcome> {
+  async function generate(request: SummaryRequest, key: string, model: string, storage:{check():void}): Promise<SummaryOutcome> {
     const fallback = (reason: 'unavailable'): SummaryOutcome => ({ state: 'fallback', reason, message: unavailableMessage });
     assertRepositoryFence();
     const prepared = await request.prepare().catch(() => undefined);
@@ -80,6 +80,8 @@ export function createSummaryService(options: SummaryServiceOptions) {
     const checked = parseSummary(parsed, prepared.paths);
     if (!checked.ok) return fallback('unavailable');
     const writtenAt = Date.now();
+    storage.check();
+    assertRepositoryFence();
     options.store.put(key, request.repository, model, checked.summary, writtenAt);
     // The same instant the store reports on later reads.
     return { state: 'ready', summary: checked.summary, model, generatedAt: new Date(writtenAt).toISOString(), cached: false };
@@ -119,8 +121,10 @@ export function createSummaryService(options: SummaryServiceOptions) {
       if (!loadConfig().sie.apiKey) return { state: 'fallback', reason: 'unavailable', message: unavailableMessage };
       const running = inflight.get(key);
       if (running) { const outcome = await running; assertRepositoryFence(); return outcome; }
-      if (request.takeVisitorCap() !== undefined) return { state: 'fallback', reason: 'visitor-cap', message: capMessage };
-      const work = generate(request, key, model).finally(() => inflight.delete(key));
+      const work=withProviderResultStorage('chat',null,async storage=>{
+        if(request.takeVisitorCap()!==undefined)return {state:'fallback',reason:'visitor-cap',message:capMessage} as SummaryOutcome;
+        return generate(request,key,model,storage);
+      }).finally(()=>inflight.delete(key));
       inflight.set(key, work);
       const outcome = await work;
       assertRepositoryFence();

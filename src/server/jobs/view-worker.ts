@@ -1,5 +1,6 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence } from '../access/index.ts';
-import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background view precompute: claims queued view jobs and fills the merge view cache before anyone opens the page.
 // Runs at lower priority than import and index jobs, and before summary jobs. One job at a time per worker.
@@ -75,9 +76,10 @@ export function createViewWorker({
     if (stopping || current) return false;
     let job: ViewJob | undefined;
     try {
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
       job = store.claimViewJob(now(), leaseMs);
     } catch (error) {
-      if (isStoreBusy(error)) return false;
+      if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) return false;
       throw error;
     }
     if (!job) return false;

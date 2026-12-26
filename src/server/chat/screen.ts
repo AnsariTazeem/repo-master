@@ -1,7 +1,8 @@
 // Screening of each chat message: routing, safety and redaction. Each uses a small hosted model through the
 // shared SIE transport, caches by content hash, and falls back to local rules when the model is unavailable.
 import { loadConfig } from '../config/index.ts';
-import { callSie, contentKey, type SieCache, type SieCallOptions } from '../sie/index.ts';
+import { StorageCapacityError } from '../capacity/index.ts';
+import { callSie, withProviderResultStorage, contentKey, type SieCache, type SieCallOptions } from '../sie/index.ts';
 
 export type Route = 'greeting' | 'repository' | 'pull-request' | 'off-topic';
 
@@ -63,11 +64,21 @@ async function classify(kind: string, model: string, text: string, labels: strin
       // A damaged entry is replaced by a fresh call.
     }
   }
-  const call = await screenCall(model, { items: [{ text: safeText }], params: { labels } }, options);
-  if (call.status !== 'ok') return undefined;
-  const scored = classifications(call.body);
-  options.cache?.set(key, JSON.stringify(scored ?? []));
-  return scored;
+  if(!loadConfig().sie.apiKey)return undefined;
+  const payload={items:[{text:safeText}],params:{labels}};
+  try{
+    return await withProviderResultStorage('extract',payload,async storage=>{
+      const call=await screenCall(model,payload,options);
+      if(call.status!=='ok')return undefined;
+      const scored=classifications(call.body);
+      storage.check();
+      options.cache?.set(key,JSON.stringify(scored??[]));
+      return scored;
+    });
+  }catch(error){
+    if(error instanceof StorageCapacityError)return undefined;
+    throw error;
+  }
 }
 
 const greetingPattern =
@@ -168,11 +179,16 @@ export async function redact(text: string, options: ScreenOptions = {}): Promise
     const key = contentKey('redact', model, local);
     let found = cachedSpans(options.cache, key);
     if (!found) {
-      const call = await screenCall(model, { items: [{ text: local }], params: { labels: redactLabels } }, options);
-      if (call.status === 'ok') {
-        found = spans(call.body);
-        options.cache?.set(key, JSON.stringify(found));
-      }
+      if(!loadConfig().sie.apiKey)return local;
+      const payload={items:[{text:local}],params:{labels:redactLabels}};
+      found=await withProviderResultStorage('extract',payload,async storage=>{
+        const call=await screenCall(model,payload,options);
+        if(call.status!=='ok')return undefined;
+        const extracted=spans(call.body);
+        storage.check();
+        options.cache?.set(key,JSON.stringify(extracted));
+        return extracted;
+      });
     }
     if (!found?.length) return local;
     // Spans and cache keys refer to the exact text sent, never the original.

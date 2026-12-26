@@ -9,11 +9,13 @@ import { openStore } from './store/index.ts';
 import { createPublicGithubClient } from './repositories/index.ts';
 import { createRepositoryProofChecker } from './jobs/index.ts';
 import { enableRepositoryFences } from './access/index.ts';
+import { enableStorageCapacity } from './capacity/index.ts';
 
 const config = loadConfig();
 const store = openStore(config.databasePath, [], { verifiedRuntime: true });
 const repositoryProof = createRepositoryProofChecker({ store, github: createPublicGithubClient() });
 enableRepositoryFences(config.gitRoot);
+const disableStorageCapacity = enableStorageCapacity({ store, databasePath: config.databasePath, gitRoot: config.gitRoot });
 const usage = { record: (entry: SieUsageEntry) => store.sieUsage.record(entry) };
 const semantic = createSemanticService({
   embeddings: store.embeddings,
@@ -44,6 +46,7 @@ const shutdown = () => closing ??= (async () => {
   viewWorker.stop();
   summaryWorker.stop();
   await Promise.all([worker.idle(), embedWorker.idle(), viewWorker.idle(), summaryWorker.idle()]);
+  disableStorageCapacity();
   store.close();
 })().catch((error) => {
   console.error('Could not close the indexing worker cleanly.', error);

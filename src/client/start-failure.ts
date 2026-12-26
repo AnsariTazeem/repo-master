@@ -1,6 +1,6 @@
 import { failureMessage, formatWait } from './limits.ts';
 
-export type StartFailureKind = 'not-found' | 'private' | 'pull-request' | 'rate-limit' | 'size-limit' | 'other';
+export type StartFailureKind = 'not-found' | 'private' | 'pull-request' | 'rate-limit' | 'size-limit' | 'storage-capacity' | 'other';
 
 export interface StartFailure {
   kind: StartFailureKind;
@@ -10,6 +10,7 @@ export interface StartFailure {
 
 const verificationQuota = 'GitHub reached its request limit while verifying public access.';
 const unverifiedPublicAccess = 'GitHub could not confirm that the repository is public.';
+const storageCapacity = 'Server storage capacity is temporarily unavailable.';
 
 /** Keep a visibility-check outage distinct from quota exhaustion and honor its retry delay. */
 export function repositoryFailureMessage(status: number, retryAfter: string | null, error: string | undefined): string {
@@ -18,6 +19,10 @@ export function repositoryFailureMessage(status: number, retryAfter: string | nu
   }
   if (status === 503 && typeof error === 'string' && error.startsWith(unverifiedPublicAccess) && retryAfter && /^\d{1,9}$/.test(retryAfter)) {
     return `${unverifiedPublicAccess} Try again in ${formatWait(Number(retryAfter))}.`;
+  }
+  if (status === 507) {
+    const seconds = retryAfter && /^\d{1,9}$/.test(retryAfter) ? Number(retryAfter) : undefined;
+    return seconds === undefined ? storageCapacity : `${storageCapacity} Retry after at least ${formatWait(seconds)}.`;
   }
   return failureMessage(status, retryAfter, error, `The repository could not be added (${status}).`);
 }
@@ -30,6 +35,9 @@ export function classifyStartFailure(message: string | undefined, pullNumber?: n
   }
   if (text.startsWith(unverifiedPublicAccess)) {
     return { kind: 'other', title: 'Could not verify public access', detail: text };
+  }
+  if (text.startsWith(storageCapacity) || /storage (?:capacity|limit)|Git data limit|server already holds its limit/i.test(text)) {
+    return { kind: 'storage-capacity', title: 'Repository storage is temporarily unavailable', detail: text };
   }
   if (/rate limit|too many|try again (in|later)/i.test(text)) {
     return { kind: 'rate-limit', title: 'GitHub or this service is rate limiting requests', detail: `${text} Wait a moment, then retry.` };

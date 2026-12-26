@@ -2,6 +2,7 @@ import { publicImportProof } from './public-import-proof.ts';
 import { rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { RetryableAppError } from '../errors.ts';
+import { assertStorageCapacity, storageGitReservationBytes, storageGitReservationInodes, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
 import { forgetWorkspaces } from '../packages/index.ts';
 import { type GithubClient, GithubError, RequestError, findRepository, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
@@ -73,9 +74,17 @@ export function createImportService({
   gitRoot?: string;
 }): ImportService {
   const { maxRepositories = 0, allowedOwners = [], maxGitBytes = 0, maxPerVisitor = 0 } = limits;
+  // Physical free space is independent of the logical Git cache budget. A
+  // new import cannot evict retained history to cross the filesystem reserve.
+  const requireImportHeadroom = () => {
+    assertStorageCapacity('git', storageGitReservationBytes, storageGitReservationInodes);
+    assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
+  };
 
   /** Removes least recently used repositories that have no pending job until the Git data fits the cap. */
   const makeRoom = async (target: { owner: string; name: string }) => {
+    // Never attempt logical eviction as a repair for a low physical reserve.
+    requireImportHeadroom();
     if (!maxGitBytes || !gitRoot) return;
     let used = store.gitBytes() + store.viewCache.bytes();
     while (used > maxGitBytes) {
@@ -150,6 +159,7 @@ export function createImportService({
       const binding = visibility ? exactBinding(owner, name) : undefined;
       if (visibility && (!binding || !visibility.current(binding))) throw needsVerification();
       if (repository.olderAvailable) {
+        requireImportHeadroom();
         store.enqueueImport(
           { owner, name, defaultBranch: repository.defaultBranch, branch: repository.branch ?? repository.defaultBranch, mode: 'older', ...(binding ? {upstreamId: binding.upstreamId}: {}), ...expected(binding) },
           now(),
@@ -181,6 +191,10 @@ export function createImportService({
       if (!visibility && !binding && store.wasRetired(ref.owner,ref.name))
         throw new RequestError('The original public repository is no longer available.', 'not-found');
       const bound = visibility ? exactBinding(ref.owner, ref.name) : undefined;
+      // An unknown incarnation necessarily requires new bounded Git work.
+      // Already verified cached workspace reads and explicit access checks
+      // remain separate from this import admission.
+      if (visibility && !bound) requireImportHeadroom();
       const legacyId = !visibility && publicGithub && !binding ? store.legacyImportId(ref.owner, ref.name) : undefined;
       const verify = !!visibility || !!binding || (!!publicGithub && legacyId === undefined);
       const github = verify ? publicGithub : legacyGithub;
@@ -253,8 +267,11 @@ export function createImportService({
       // Capture the actual row returned by the enrollment transaction. Even a
       // replacement with the same upstream ID must not inherit this operation.
       let enrolled = bound;
+      let admittedWrite = false;
       const enqueue = (request: Parameters<Store['enqueueImport']>[0]) => {
+        requireImportHeadroom();
         const result = store.enqueueImport({ ...request, ...expected(enrolled) }, now());
+        admittedWrite = true;
         if (visibility) {
           const active = exactBinding(identity.owner, identity.name);
           if (!active || active.repositoryId !== result.repositoryId || active.upstreamId !== identity.upstreamId ||
@@ -274,6 +291,10 @@ export function createImportService({
           if (!active || !enrolled || active.upstreamId !== identity.upstreamId ||
             active.repositoryId !== enrolled.repositoryId || active.artifactKey !== enrolled.artifactKey)
             throw new RequestError('The repository changed during verification. Reopen its current URL.', 'conflict');
+          // Idempotent reopening of an existing member does not require a
+          // new large reservation; new membership itself is a durable write.
+          if (!admittedWrite && !store.memberIdentity(visitorId!, identity.owner, identity.name))
+            assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
           const receipt = store.addBoundReceipt(visitorId!, { ...enrolled, blocked: false });
           if (!receipt) throw new RequestError('The repository changed during verification. Reopen its current URL.', 'conflict');
           membershipEpoch = receipt.membershipEpoch;
@@ -324,6 +345,7 @@ export function createImportService({
       if (typeof pullNumber === 'number') {
         const stored = existing?.merges.find((pr) => pr.number === pullNumber);
         if (!stored || (stored.status && !['ready', 'partial'].includes(stored.status))) {
+          requireImportHeadroom();
           const detail = await github.pull(identity.owner, identity.name, pullNumber).catch((error: unknown): never => {
             if (error instanceof GithubError) {
               if (error.status === 404) throw new RequestError(`PR #${pullNumber} was not found in this public repository.`, 'not-found');

@@ -1,5 +1,6 @@
+import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence, repositoryDataKey } from '../access/index.ts';
-import { handleWorkerAccessError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background indexing: claims queued merge jobs, fetches the files a merge needs, indexes both of its revisions and
 // publishes the snapshots with the job's completion in one transaction.
@@ -184,9 +185,10 @@ export function createIndexWorker({
     if (stopping) return undefined;
     let job: IndexJob | undefined;
     try {
+      assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
       job = store.claimIndexJob(now(), leaseMs, { perVisitor, perRepository });
     } catch (error) {
-      if (isStoreBusy(error)) return undefined;
+      if (isWorkerStorageCapacityError(error) || isStoreBusy(error)) return undefined;
       throw error;
     }
     if (!job) return undefined;
