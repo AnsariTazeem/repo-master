@@ -11,7 +11,7 @@ import { createRepositoryProofChecker } from './jobs/index.ts';
 import { enableRepositoryFences } from './access/index.ts';
 
 const config = loadConfig();
-const store = openStore(config.databasePath, []);
+const store = openStore(config.databasePath, [], { verifiedRuntime: true });
 const repositoryProof = createRepositoryProofChecker({ store, github: createPublicGithubClient() });
 enableRepositoryFences(config.gitRoot);
 const usage = { record: (entry: SieUsageEntry) => store.sieUsage.record(entry) };

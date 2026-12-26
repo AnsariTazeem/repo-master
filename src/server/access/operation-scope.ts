@@ -18,8 +18,8 @@ export function enableRepositoryFences(gitRoot?: string): void {
   configuredGitRoot = gitRoot ? resolve(gitRoot) : undefined;
 }
 export const repositoryFenceGitRoot = () => configuredGitRoot;
-export function assertRequiredRepositoryFence(): void {
-  if (providerFencesRequired && !current.getStore()) throw new Error('Repository operation requires verified access.');
+export function assertRequiredRepositoryFence(strict = false): void {
+  if ((strict || providerFencesRequired) && !current.getStore()) throw new Error('Repository operation requires verified access.');
   assertRepositoryFence();
 }
 export const assertProviderFence = assertRequiredRepositoryFence;
@@ -33,7 +33,7 @@ export function assertRepositoryFence(): void {
 
 /** run (never enterWith) isolates concurrent requests and carries the captured grant into awaited/detached work. */
 export function withRepositoryFence<T>(scope: RepositoryFence, work: () => T): T {
-  if (!/^artifact:[a-f0-9-]{36}$/i.test(scope.dataKey)) throw new Error('Verified repository scope required.');
+  if (!/^artifact:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(scope.dataKey)) throw new Error('Verified repository scope required.');
   scope.assert();
   return current.run(Object.freeze({ ...scope }), () => {
     assertRepositoryFence();
@@ -42,6 +42,7 @@ export function withRepositoryFence<T>(scope: RepositoryFence, work: () => T): T
 }
 
 export function scopedRepositoryKey(repository: string): string {
+  assertRequiredRepositoryFence();
   const scope = current.getStore();
   if (!scope) return repository;
   assertRepositoryFence();
@@ -51,20 +52,41 @@ export function scopedRepositoryKey(repository: string): string {
 }
 
 export function outwardRepositoryKey(repository: string): string {
+  assertRequiredRepositoryFence();
   const scope = current.getStore();
   if (!scope) return repository;
   assertRepositoryFence();
-  if (repository !== scope.dataKey && repository !== scope.repository)
+  if (repository !== scope.dataKey)
     throw new Error('Repository result crossed its original identity.');
   return scope.repository;
 }
 
 /** Scope otherwise globally content-addressed caches and vectors to the exact artifact. */
 export function scopedContentKey(key: string): string {
+  assertRequiredRepositoryFence();
   const scope = current.getStore();
   if (!scope) return key;
   assertRepositoryFence();
-  return createHash('sha256').update(scope.dataKey).update('\\0').update(key).digest('hex');
+  if (key.startsWith('artifact:') || key.startsWith('retained:')) throw new Error('Internal content key is not a public key.');
+  const digest = createHash('sha256').update(scope.dataKey).update('\\0').update(key).digest('hex');
+  return scope.dataKey + ':' + digest;
+}
+
+/** Validate a physical key and return an opaque digest, never an internal artifact identifier. */
+export function outwardContentDigest(key: string): string {
+  assertRequiredRepositoryFence();
+  const scope = current.getStore();
+  if (!scope) return key;
+  const prefix = scope.dataKey + ':';
+  const digest = key.startsWith(prefix) ? key.slice(prefix.length) : '';
+  if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Derived content crossed its repository identity.');
+  return digest;
+}
+
+/** Lexical indexed range for scoped retention. Bare legacy keys can never match it. */
+export function artifactContentPrefix(key: string): string | undefined {
+  const match = /^(artifact:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}:)[a-f0-9]{64}$/i.exec(key);
+  return match?.[1];
 }
 
 export { repositoryDataKey } from './data-key.ts';

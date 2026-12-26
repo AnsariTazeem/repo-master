@@ -1,3 +1,4 @@
+import { artifactContentPrefix } from '../access/index.ts';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { EmbeddingProgress, EmbeddingUnit, Vector } from './types.ts';
 
@@ -108,11 +109,21 @@ export function createEmbeddingStore(db: DatabaseSync): EmbeddingStore {
         for (const { hash, vector } of entries) {
           upsert.run(hash, model, kind, encodeDense(vector.dense), JSON.stringify(vector.sparse), now);
         }
-        if (kind === 'query') {
-          db.prepare(
-            `DELETE FROM embedding_vectors WHERE kind = 'query' AND (content_hash, model) NOT IN
-               (SELECT content_hash, model FROM embedding_vectors WHERE kind = 'query' ORDER BY created_at DESC LIMIT ?)`,
-          ).run(queryCacheSize);
+        if (kind === 'query' && entries.length) {
+          const prefixes = new Set(entries.map(({hash}) => artifactContentPrefix(hash)));
+          if (prefixes.size !== 1) throw new Error('Query vectors cross repository namespaces.');
+          const prefix = prefixes.values().next().value;
+          if (prefix) {
+            db.prepare(
+              "DELETE FROM embedding_vectors WHERE kind='query' AND content_hash >= ? AND content_hash < ? AND (content_hash,model) NOT IN " +
+              "(SELECT content_hash,model FROM embedding_vectors WHERE kind='query' AND content_hash >= ? AND content_hash < ? ORDER BY created_at DESC LIMIT ?)",
+            ).run(prefix, prefix+'~', prefix, prefix+'~', queryCacheSize);
+          } else {
+            db.prepare(
+              "DELETE FROM embedding_vectors WHERE kind='query' AND content_hash NOT LIKE 'artifact:%' AND content_hash NOT LIKE 'retained:%' AND (content_hash,model) NOT IN " +
+              "(SELECT content_hash,model FROM embedding_vectors WHERE kind='query' AND content_hash NOT LIKE 'artifact:%' AND content_hash NOT LIKE 'retained:%' ORDER BY created_at DESC LIMIT ?)",
+            ).run(queryCacheSize);
+          }
         }
       });
     },

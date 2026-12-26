@@ -1,3 +1,4 @@
+import { artifactContentPrefix } from '../access/index.ts';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -82,7 +83,8 @@ export function createSieCache(db: DatabaseSync, options: { now?: () => number }
   const clock = options.now ?? Date.now;
   const read = db.prepare('SELECT value FROM sie_cache WHERE key = ?');
   const write = db.prepare('INSERT OR REPLACE INTO sie_cache (key, value, created_at) VALUES (?, ?, ?)');
-  const prune = db.prepare('DELETE FROM sie_cache WHERE created_at < ?');
+  const pruneLegacy = db.prepare("DELETE FROM sie_cache WHERE created_at < ? AND key NOT LIKE 'artifact:%' AND key NOT LIKE 'retained:%'");
+  const pruneArtifact = db.prepare('DELETE FROM sie_cache WHERE key >= ? AND key < ? AND created_at < ?');
   let writes = 0;
   return {
     get(key) {
@@ -95,7 +97,12 @@ export function createSieCache(db: DatabaseSync, options: { now?: () => number }
     set(key, value) {
       try {
         write.run(key, value, clock());
-        if (++writes % 200 === 0) prune.run(clock() - keepMs);
+        if (++writes % 200 === 0) {
+          const prefix = artifactContentPrefix(key);
+          // Old receipt/cache keys remain physical evidence, never swept by a new generation.
+          if (prefix) pruneArtifact.run(prefix, prefix + '~', clock() - keepMs);
+          else pruneLegacy.run(clock() - keepMs);
+        }
       } catch {
         // Losing a cached result only costs a repeat call.
       }

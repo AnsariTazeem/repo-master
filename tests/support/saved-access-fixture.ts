@@ -77,6 +77,7 @@ export async function savedAccessFixture(t: TestContext, options: { clientRoot?:
   const routes: Record<string, unknown> = {
     [upstream]: known,
     [upstream + '/branches/main']: { name: 'main', commit: { sha: head } },
+    [upstream + '/branches/alternate']: { name: 'alternate', commit: { sha: head } },
     [listing]: [{ number: 7, title: 'Improve current value', merged_at: '2026-01-01T00:01:00Z', merge_commit_sha: head }],
     [upstream + '/pulls/7']: { html_url: repositoryUrl + '/pull/7', merged_at: '2026-01-01T00:01:00Z', commits: 1, merge_commit_sha: head, base: { sha: before, ref: 'main' }, head: { sha: head } },
     [upstream + '/commits/' + head]: { sha: head, parents: [{ sha: before }], commit: { message: 'Improve current value (#7)' } },
@@ -86,7 +87,7 @@ export async function savedAccessFixture(t: TestContext, options: { clientRoot?:
   const standard = mockGithubFetch({});
   const github = createGithubClient({ token: '', fetch: standard.fetch });
   const publicGithub = createPublicGithubClient({ fetch: anonymous.fetch });
-  const store = openStore(path);
+  const store = openStore(path, [], { verifiedRuntime: true });
   const checker = createRepositoryProofChecker({ store, github: publicGithub, now, monotonicNow: () => clock.tick, ttlMs, timeoutMs: 5_000, retryMs: 1 });
   let fetches = 0;
   const worker = createImporter({

@@ -87,7 +87,7 @@ test('all derived jobs stay in the bound artifact and blocking cancels in-flight
   throws(()=>localRepositoryPath('/git',{...ref,name:'../another',artifactKey:key}));
 });
 
-test('orphan cleanup is retained and a newly bound import never adopts old slug caches',t=>{
+test('orphan caches remain physically retained and a newly bound import never adopts old slug caches',t=>{
   const s=openStore(':memory:');t.after(()=>s.close());
   const pin='c'.repeat(40), userRepository='sample/atlas', alias='Sample/Atlas';
   const summary={summary:'Old synthetic summary',facts:[],risk:{level:'low' as const,reasons:[]},downstream:[]};
@@ -105,10 +105,10 @@ test('orphan cleanup is retained and a newly bound import never adopts old slug 
   };
   record(userRepository);record(alias);record('other/repository');
   equal(s.removeRepository(ref.owner,ref.name,'invalid'),false);check(userRepository,true);
-  equal(s.removeRepository(ref.owner,ref.name),false);check(userRepository,false);check(alias,true);
+  equal(s.removeRepository(ref.owner,ref.name),false);check(userRepository,true);check(alias,true);
   record(userRepository);
   const bound=s.enqueueImport({...ref,upstreamId:194},1),binding=s.importIdentity(ref.owner,ref.name)!;
-  check(userRepository,false);check(alias,false);check('other/repository',true);
+  check(userRepository,true);check(alias,true);check('other/repository',true);
   record(userRepository);record(alias);
   // Neither incorrect casing nor a mismatched key can remove a verified row or its caches.
   equal(s.removeRepository('Sample','Atlas'),false); check(alias,true);
@@ -119,14 +119,14 @@ test('orphan cleanup is retained and a newly bound import never adopts old slug 
   equal(s.removeRepository('Sample','Atlas'),false);check(alias,true);
 });
 
-test('large case-variant orphan sets are archived without adopting or losing nearby keys',t=>{
+test('large case-variant orphan sets remain physically retained without adopting or losing nearby keys',t=>{
   const s=openStore(':memory:');t.after(()=>s.close());
   const owner='abcdefghijk',name='atlas';
   const variants=Array.from({length:1100},(_,i)=>[...owner].map((ch,bit)=>(i&(1<<bit))?ch.toUpperCase():ch).join('')+'/'+name);
   for(const slug of variants)s.graph.saveParse(slug,'blob','a.ts',Buffer.from('old'));
   s.graph.saveParse(owner+'/'+name+'-other','blob','a.ts',Buffer.from('keep'));
   s.enqueueImport({...ref,owner,name,upstreamId:195},1);
-  for(const slug of variants)equal(s.graph.countParses(slug),0,slug);
+  for(const slug of variants)equal(s.graph.countParses(slug),1,slug);
   equal(s.graph.countParses(owner+'/'+name+'-other'),1);
 });
 

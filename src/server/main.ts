@@ -17,7 +17,7 @@ import { enableRepositoryFences } from './access/index.ts';
 const config = loadConfig();
 const clientRoot = resolve(import.meta.dirname, '../client');
 const { gitRoot } = config;
-const store = openStore(config.databasePath);
+const store = openStore(config.databasePath, [], { verifiedRuntime: true });
 const github = createGithubClient({ token: config.github.token });
 const publicGithub = createPublicGithubClient();
 const repositoryProof = createRepositoryProofChecker({ store, github: publicGithub });

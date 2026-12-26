@@ -3,6 +3,7 @@ import { AppError } from '../../errors.ts';
 import { buildImpactReport } from '../../analysis/index.ts';
 import { answerQuestion, asksForRepositoryOverview, redactByRules, runChat, type HistoryTurn } from '../../chat/index.ts';
 import { securityHeaders } from '../security.ts';
+import { repositoryAccessReason } from '../repository-access.ts';
 import { isTreePath } from '../../git/index.ts';
 import { isUsable, localGitPath } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
@@ -74,20 +75,23 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
         const send = (event: object) => {
           if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
         };
-        const closeDenied = () => {
+        const closeDenied = (reason:'verify'|'reopen'='verify') => {
           if (denied) return;
           denied = true;
           controller.abort();
-          send({type:'error', access:'verify', message:'Verify that this repository is still public to continue.'});
+          send({type:'error',access:reason,message:reason==='reopen'
+            ? 'Reopen this saved repository before continuing.'
+            : 'Verify that this repository is still public to continue.'});
           if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.end();
         };
         const write = (event: object) => {
           if (denied) return;
-          try { assert(); } catch { closeDenied(); return; }
+          try { assert(); } catch (error) { closeDenied(repositoryAccessReason(error)??'verify'); return; }
           send(event);
         };
-        deadline?.addEventListener('abort', closeDenied, {once:true});
-        if (deadline?.aborted) closeDenied();
+        const deadlineDenied=()=>closeDenied();
+        deadline?.addEventListener('abort',deadlineDenied,{once:true});
+        if (deadline?.aborted) deadlineDenied();
         let failed = false;
         let impact: Promise<Awaited<ReturnType<typeof buildImpactReport>> | undefined> | undefined;
         try {
@@ -125,11 +129,11 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
           if (access) {
             // Never serialize raw provider or Git errors after the response was hijacked.
             try { assert(); send({type:'error',message:'The question could not be answered.'}); }
-            catch { closeDenied(); }
+            catch(error) { closeDenied(repositoryAccessReason(error)??'verify'); }
           } else send({type:'error',message:'The question could not be answered.'});
           return reply;
         } finally {
-          deadline?.removeEventListener('abort', closeDenied);
+          deadline?.removeEventListener('abort',deadlineDenied);
           if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.end();
         }
       }

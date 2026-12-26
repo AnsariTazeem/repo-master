@@ -216,3 +216,92 @@ test('real SQLite proof reservations are shared across handles and survives reop
     equal((await other.acquire(one)).state,'unavailable');equal(calls,3);
   }finally{a?.close();b?.close();rmSync(root,{recursive:true,force:true});}
 });
+
+function retrySeconds(result:Awaited<ReturnType<ReturnType<typeof createRepositoryProofChecker>['acquire']>>):number {
+  if(result.state!=='unavailable')throw new Error('Expected unavailable proof, got '+result.state);
+  return result.retryAfterSeconds;
+}
+
+test('capacity: four continuously refreshed 5-minute scopes fit one real 48-check hourly budget without artificial process cap',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'repo-master-proof-cadence-')),db=join(root,'cadence.sqlite');
+  const store=openStore(db,[]);
+  try{
+    const bind=(n:number):VisibilityBinding=>{
+      const x=bound(n);
+      store.enqueueImport({owner:x.owner,name:x.name,defaultBranch:'main',branch:'main',upstreamId:x.upstreamId},1);
+      return {...x,...store.importIdentity(x.owner,x.name)!};
+    };
+    const repositories=[1,2,3,4,5].map(bind);
+    let wall=100_000,tick=0,calls=0;
+    const github={repository:async(owner:string,name:string)=>{
+      calls++;return result(repositories.find(x=>x.owner===owner&&x.name===name)!);
+    }};
+    // Defaults under the real Store: 5 minutes TTL, full durable48.
+    const checker=createRepositoryProofChecker({store,github,now:()=>wall,monotonicNow:()=>tick});
+    for(let period=0;period<12;period++){
+      for(const repo of repositories.slice(0,4)){
+        verified(await checker.acquire(repo));
+        // Twenty additional visitor opens and passive reads share the same proof.
+        for(let visitor=0;visitor<20;visitor++){
+          verified(await checker.acquire(repo));ok(checker.current(repo));
+        }
+      }
+      if(period<11){wall+=300_000;tick+=300_000;}
+    }
+    equal(calls,48);
+    equal(retrySeconds(await checker.acquire(repositories[4])),300);
+    wall+=299_999;tick+=299_999;equal(retrySeconds(await checker.acquire(repositories[4])),1);equal(calls,48);
+    wall++;tick++;verified(await checker.acquire(repositories[4]));equal(calls,49);
+  }finally{store.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test('capacity: SQLite shared background reserve leaves 12 foreground checks and reports exact kth expiry under mixed load',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'repo-master-proof-mixed-cap-')),db=join(root,'quota.sqlite');
+  const a=openStore(db,[]),b=openStore(db,[]);
+  try{
+    const all=Array.from({length:50},(_,i)=>{
+      const x=bound(i+1);
+      a.enqueueImport({owner:x.owner,name:x.name,defaultBranch:'main',branch:'main',upstreamId:x.upstreamId},1);
+      return {...x,...a.importIdentity(x.owner,x.name)!};
+    });
+    let wall=100_000,tick=0,calls=0;
+    const github={repository:async(owner:string,name:string)=>{
+      calls++;return result(all.find(x=>x.owner===owner&&x.name===name)!);
+    }};
+    const opts={github,now:()=>wall,monotonicNow:()=>tick};
+    const worker=createRepositoryProofChecker({...opts,store:a}),main=createRepositoryProofChecker({...opts,store:b});
+    const advance=(n:number)=>{wall+=n;tick+=n;};
+    for(let i=0;i<36;i++){verified(await worker.acquire(all[i],{background:true}));advance(10_000);}
+    equal(calls,36);
+    equal(retrySeconds(await worker.acquire(all[36],{background:true})),3240);
+    // Same process also has foreground capacity despite cached background denial.
+    verified(await worker.acquire(all[36]));advance(10_000);
+    for(let i=37;i<48;i++){verified(await main.acquire(all[i]));advance(10_000);}
+    equal(calls,48);
+    equal(retrySeconds(await main.acquire(all[48])),3120);
+    // New process has no previous local waits, so exercises durable kth boundary.
+    const restarted=createRepositoryProofChecker({...opts,store:a});
+    equal(retrySeconds(await restarted.acquire(all[48],{background:true})),3240);
+    advance(3_239_999);
+    equal(retrySeconds(await restarted.acquire(all[48],{background:true})),1);equal(calls,48);
+    advance(1);
+    verified(await restarted.acquire(all[48],{background:true}));equal(calls,49);
+  }finally{a.close();b.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test('retry hints represent actual local backoff, slot wait and bounded long upstream pause',async()=>{
+  const f=fixtures(),a=bound(1),b=bound(2);[a,b].forEach(f.add);
+  const checker=createRepositoryProofChecker({...f.options,maxConcurrent:1,timeoutMs:10,retryMs:100});
+  let release!:(x:GithubRepository)=>void;
+  f.behavior(async()=>new Promise(resolve=>{release=resolve;}));
+  const pending=checker.acquire(a);
+  await Promise.resolve();
+  equal(retrySeconds(await checker.acquire(b)),1,'only retry suggestion while slot still busy');
+  equal(retrySeconds(await checker.acquire(a,{fresh:true})),1,'fresh cannot join old in-flight check');
+  release(result(a));verified(await pending);
+  const long=createRepositoryProofChecker({...f.options,retryMs:100});
+  f.behavior(async()=>{throw new GithubError('limited',429,true,100_000_000);});
+  equal(retrySeconds(await long.acquire(b)),86_400);
+  f.advance(86_400_001);
+  equal(retrySeconds(await long.acquire(a)),86_400,'public bounded hint never shortens internal high wait');
+});

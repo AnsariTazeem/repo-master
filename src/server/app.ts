@@ -99,15 +99,19 @@ export function createApp({
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
   const awaitingIndex = (repository: RepositoryRecord, merge: MergeRecord) => {
     if (!backgroundIndexing) return undefined;
+    // A metadata-only cutover deliberately leaves old physical snapshots inert.
+    // A verified request touching stale inventory queues only this comparison;
+    // never report old completed progress as a current graph.
+    if (merge.index &&
+      ['inventory-ready', 'indexed', 'partial'].includes(merge.index.status) &&
+      queue?.reindexStale(repository.owner, repository.name, merge.number)) {
+      return indexingState(repository, { ...merge, index: { status: 'inventory-ready' } });
+    }
     if (isIndexing(merge)) {
       queue?.prioritize(repository.owner, repository.name, merge.number);
       return indexingState(repository, merge);
     }
     if (merge.index?.status === 'failed') return unavailableMerge(repository, { ...merge, reason: merge.index.reason });
-    if ((merge.index?.status === 'indexed' || merge.index?.status === 'partial') &&
-      queue?.reindexStale(repository.owner, repository.name, merge.number)) {
-      return indexingState(repository, merge);
-    }
     return undefined;
   };
 

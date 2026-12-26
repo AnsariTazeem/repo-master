@@ -74,7 +74,9 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
   app.delete<{ Params: RepositoryParams }>('/api/repositories/:owner/:name', (request) => {
     const { owner, name } = request.params;
     if (!visitors || !request.visitorId) throw new AppError('not-implemented', 'Collections are not enabled.');
-    if (!visitors.remove(request.visitorId, owner, name)) throw new AppError('not-found', 'Unknown repository');
+    const removed=visitors.remove(request.visitorId, owner, name);
+    access?.forget(request,owner,name);
+    if (!removed) throw new AppError('not-found', 'Unknown repository');
     return { removed: `${owner}/${name}` };
   });
 
@@ -96,13 +98,13 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
   } }, async (request, reply) => {
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled.');
     const body = request.body && typeof request.body === 'object' ? request.body : {};
-    const repository = await imports.submit(body, request.visitorId);
+    const {verifiedAccess, ...repository} = await imports.submit(body, request.visitorId);
     if (!access) return reply.code(202).send({repository});
-    const metadata = access.currentMetadata(request,repository.owner,repository.name);
+    const metadata = repository.accessState ? undefined : access.importMetadata(request,repository.owner,repository.name,verifiedAccess);
     if (!metadata) {
       return reply.code(202).send({repository:{
         id:repository.id,owner:repository.owner,name:repository.name,
-        defaultBranch:'',branch:'',status:'queued',accessState:'needs-verification'
+        defaultBranch:'',branch:'',status:'queued',accessState:repository.accessState ?? 'needs-verification'
       }});
     }
     return reply.code(202).send({repository:{...repository,...metadata}});

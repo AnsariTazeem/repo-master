@@ -6,7 +6,7 @@ import { headRevision } from './explorer-source.ts';
 import { repositoryFailureMessage } from './start-failure.ts';
 import { failureMessage, RequestFailure } from './limits.ts';
 import { isIndexingState, type IndexingState } from './indexing.ts';
-import { assertRepositoryAccess, captureRepositoryAccess, checkRepositoryResponse, invalidateRepositoryAccess, hasKnownRepositoryAccess, observeRepositoryAccess, reconcileRepositoryAccess, repositoryIdForPath } from './repository-access.ts';
+import { assertRepositoryAccess, captureRepositoryAccess, checkRepositoryResponse, invalidateRepositoryAccess, hasKnownRepositoryAccess, observeRepositoryAccess, reconcileRepositoryAccess, repositoryIdForPath, RepositoryAccessLost, type AccessReason } from './repository-access.ts';
 import type { TreeEntry, TreeLevel } from '../server/git/tree.ts';
 import type { PackageMap } from '../server/packages/map.ts';
 import type { OverviewReport, OverviewResult, OverviewSymbol } from '../server/analysis/overview/report.ts';
@@ -309,7 +309,7 @@ export type ChatStreamEvent =
   | { type: 'delta'; text: string }
   | { type: 'citations'; citations: Citation[] }
   | { type: 'notice'; text: string }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; access?: AccessReason }
   | { type: 'done'; mode: 'model' | 'evidence' | 'direct' | 'refused'; unverified: string[] };
 
 /** Parses the data lines of a server-sent event stream into events; incomplete trailing text is returned for the next chunk. */
@@ -368,25 +368,38 @@ export async function streamChat(
   let buffer = '';
   let finished = false;
   const handle = (event: ChatStreamEvent) => {
+    // A server-side revocation can precede this browser's clock or next
+    // passive collection check. Do not render a terminal error as if the old
+    // workspace were still authorized.
+    if(event.type==='error'&&(event.access==='verify'||event.access==='reopen')){
+      invalidateRepositoryAccess(held.id,event.access,held.scope);
+      throw new RepositoryAccessLost();
+    }
     assertRepositoryAccess(held);
     if (event.type === 'done' || event.type === 'error') finished = true;
     onEvent(event);
   };
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    assertRepositoryAccess(held);
-    buffer += decoder.decode(value, { stream: true });
-    const parsed = parseEventStream(buffer);
-    buffer = parsed.rest;
-    parsed.events.forEach(handle);
+  let drained=false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {drained=true;break;}
+      assertRepositoryAccess(held);
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseEventStream(buffer);
+      buffer = parsed.rest;
+      parsed.events.forEach(handle);
+    }
+    parseEventStream(`${buffer}\n\n`).events.forEach(handle);
+    if (!finished) {
+      if(held.scope)invalidateRepositoryAccess(held.id,'verify',held.scope);
+      throw new RequestFailure('The connection ended before the answer was complete.');
+    }
+    return undefined;
+  } finally {
+    if(!drained)void reader.cancel().catch(()=>undefined);
+    reader.releaseLock();
   }
-  parseEventStream(`${buffer}\n\n`).events.forEach(handle);
-  if (!finished) {
-    if(held.scope)invalidateRepositoryAccess(held.id,'verify',held.scope);
-    throw new RequestFailure('The connection ended before the answer was complete.');
-  }
-  return undefined;
 }
 
 export const readPackageMap = (repository: RepositorySummary, revision: string, merge: number | undefined, signal: AbortSignal) =>

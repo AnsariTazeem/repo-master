@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { migrations, openStore } from '../src/server/store/store.ts';
+import { withRepositoryFence } from '../src/server/access/index.ts';
+import { indexerVersion } from '../src/server/indexing/index.ts';
 
 const legacy={owner:'sample',name:'legacy',defaultBranch:'main'};
 const artifact='00000000-0000-4000-a000-000000000001';
@@ -26,7 +28,7 @@ test('v23 upgrade retains old histories, queue rows, membership and parse bytes;
   db.exec("INSERT INTO collection_entries(visitor_id,repository_id,added_at) VALUES('a',1,1),('b',1,2),('a',2,3)");
   db.exec("INSERT INTO merges(repository_id,number,url,before,landed,basis) VALUES(1,12,'https://example.test/pr/12','before','after','merge-commit')");
   db.exec("INSERT INTO import_jobs(repository_id,branch,merge_limit,status,max_attempts,run_after) VALUES(1,'main',3,'queued',3,0)");
-  // Older cache schemas differ in the payload column spelling; use positional insert.
+  // The virtual quarantine preserves all original physical keys and payloads.
   for(const key of ['sample/legacy','sample/bound','Sample/Bound','orphan/missing']) {
     db.prepare("INSERT INTO graph_blob_parses VALUES(?,?,?,?,?)").run(key,'blob','x.ts','v',Buffer.from(key));
   }
@@ -44,11 +46,14 @@ test('v23 upgrade retains old histories, queue rows, membership and parse bytes;
   equal(inspect.prepare('SELECT status FROM import_jobs').get()!.status,'failed');
   equal(inspect.prepare('SELECT COUNT(*) count FROM graph_blob_parses').get()!.count,4);
   equal(inspect.prepare('SELECT COUNT(*) count FROM overview_summaries').get()!.count,1);
-  for(const key of ['sample/legacy','Sample/Bound','orphan/missing']){
+  for(const key of ['sample/legacy','sample/bound','Sample/Bound','orphan/missing']){
     const retained='retained:'+Buffer.from(key).toString('hex');
-    equal(inspect.prepare('SELECT COUNT(*) count FROM graph_blob_parses WHERE repository=?').get(retained)!.count,1);
+    equal(inspect.prepare('SELECT storage_key FROM retained_repository_keys WHERE original_key=?').get(key)!.storage_key,retained);
+    deepStrictEqual(Buffer.from(inspect.prepare('SELECT parse FROM graph_blob_parses WHERE repository=?').get(key)!.parse as Uint8Array),Buffer.from(key));
+    equal(inspect.prepare('SELECT COUNT(*) count FROM graph_blob_parses WHERE repository=?').get(retained)!.count,0);
   }
-  equal(inspect.prepare('SELECT COUNT(*) count FROM graph_blob_parses WHERE repository=?').get('artifact:'+artifact)!.count,1);
+  equal(inspect.prepare('SELECT COUNT(*) count FROM graph_blob_parses WHERE repository=?').get('artifact:'+artifact)!.count,0);
+  equal(inspect.prepare("SELECT body FROM overview_summaries WHERE cache_key='old-key'").get()!.body,'{}');
   deepStrictEqual(plain(inspect.prepare('PRAGMA foreign_key_check').all()),[]);
   deepStrictEqual(plain(inspect.prepare('PRAGMA integrity_check').all()),[{integrity_check:'ok'}]);
   const reopened=s.enqueueImport({...legacy,upstreamId:99},100);
@@ -64,8 +69,9 @@ test('generation retirement and reimport are sticky, membership epoch changes, s
   const s=openStore(database(t));t.after(()=>s.close());
   const first=s.enqueueImport({...legacy,upstreamId:7},1);
   const original=s.accessIdentity(legacy.owner,legacy.name)!;
-  ok(s.addBound('a',original));ok(s.addBound('b',original));
-  const epoch=s.memberIdentity('a',legacy.owner,legacy.name)!.membershipEpoch;
+  const receipt=s.addBoundReceipt('a',original)!;ok(receipt);ok(s.addBound('b',original));
+  const epoch=receipt.membershipEpoch;
+  equal(s.memberIdentity('a',legacy.owner,legacy.name)!.membershipEpoch,epoch);
   ok(s.addBound('a',original));equal(s.memberIdentity('a',legacy.owner,legacy.name)!.membershipEpoch,epoch);
   const job=s.claimJob(2,100)!;ok(s.ownsCurrentJob(job,2));equal(s.ownsCurrentJob(job,102),false);
   equal(s.retireIdentity(first.repositoryId,'wrong'),false);
@@ -82,8 +88,10 @@ test('generation retirement and reimport are sticky, membership epoch changes, s
   ok(s.addBound('a',fresh));
   notEqual(s.memberIdentity('a',legacy.owner,legacy.name)!.membershipEpoch,epoch);
   equal(s.memberIdentity('b',legacy.owner,legacy.name),undefined);
-  ok(s.remove('a',legacy.owner,legacy.name));ok(s.addBound('a',fresh));
-  notEqual(s.memberIdentity('a',legacy.owner,legacy.name)!.membershipEpoch,epoch);
+  const previousReceipt=s.addBoundReceipt('a',fresh)!;
+  ok(s.remove('a',legacy.owner,legacy.name));const newReceipt=s.addBoundReceipt('a',fresh)!;
+  notEqual(newReceipt.membershipEpoch,previousReceipt.membershipEpoch);
+  equal(s.memberIdentity('a',legacy.owner,legacy.name)!.membershipEpoch,newReceipt.membershipEpoch);
   equal(s.savedAddresses('b')[0].state,'reopen-required');
 });
 
@@ -132,4 +140,75 @@ test('active artifact eviction removes only its own unshared vectors, never reta
   ok(s.removeRepository(legacy.owner,legacy.name,binding.artifactKey));
   deepStrictEqual(raw.prepare('SELECT content_hash FROM embedding_vectors ORDER BY content_hash').all().map(row=>row.content_hash),['old-orphan','shared']);
   equal(raw.prepare("SELECT count(*) count FROM embedding_units WHERE repository='retained:old'").get()!.count,1);
+});
+
+
+test('verified namespace persists on reopen; old physical cache keys and blob bytes stay intact and inaccessible, including SQL write guards',t=>{
+  const path=database(t),old=new DatabaseSync(path);
+  old.exec('PRAGMA foreign_keys=ON');
+  for(const migration of migrations.slice(0,23))old.exec(migration);
+  old.exec('PRAGMA user_version=23');
+  old.prepare("INSERT INTO repositories(id,owner,name,default_branch,status,upstream_id,artifact_key) VALUES(2,'sample','bound','main','active',27,?)").run(artifact);
+  old.exec("INSERT INTO visitors(id,created_at) VALUES('a',1); INSERT INTO collection_entries(visitor_id,repository_id,added_at) VALUES('a',2,1)");
+  old.exec("INSERT INTO merges(repository_id,number,url,before,landed,basis) VALUES(2,12,'https://example.test/pr/12','before','after','merge-commit')");
+  old.prepare("INSERT INTO import_jobs(repository_id,branch,merge_limit,status,max_attempts,run_after,kind,merge_number,index_version) VALUES(2,'',0,'done',3,0,'index',12,?)").run(indexerVersion);
+  old.exec("INSERT INTO import_jobs(repository_id,branch,merge_limit,status,max_attempts,run_after,kind,merge_number) VALUES(2,'',0,'done',3,0,'embed',12),(2,'',0,'queued',3,0,'summary',12),(2,'',0,'running',3,0,'view',12)");
+  old.prepare("INSERT INTO graph_blob_parses VALUES(?,?,?,?,?)").run('sample/bound','blob','x.ts',indexerVersion,Buffer.from('legacy source'));
+  old.prepare("INSERT INTO overview_summaries(cache_key,repository,model,body,created_at) VALUES('old-key','sample/bound','model','{}',1)").run();
+  old.prepare("INSERT INTO sie_cache(key,value,created_at) VALUES('old-key','legacy cache',1)").run();
+  old.prepare("INSERT INTO embedding_vectors(content_hash,model,kind,dense,sparse,created_at) VALUES('old-key','model','query',?,'{}',1)").run(Buffer.alloc(4));
+  old.close();
+  const s=openStore(path,[],{verifiedRuntime:true});
+  const inspect=new DatabaseSync(path);t.after(()=>inspect.close());
+  equal(inspect.prepare("SELECT enforced FROM repository_namespace_settings WHERE id=1").get()!.enforced,1);
+  equal(s.repositories()[0].merges[0].index?.status,'inventory-ready');
+  equal(s.claimIndexJob(100,100),undefined);
+  equal(s.claimEmbedJob(100,100),undefined);
+  equal(s.claimSummaryJob(100,100,3),undefined);
+  equal(s.claimViewJob(100,100),undefined);
+  throws(()=>s.graph.readParse('sample/bound','blob','x.ts'));
+  throws(()=>s.summaries.get('old-key'));
+  throws(()=>s.sieCache.get('old-key'));
+  throws(()=>s.embeddings.getVectors('model',['old-key']));
+  throws(()=>inspect.exec("UPDATE graph_blob_parses SET parse=x'00' WHERE repository='sample/bound'"));
+  throws(()=>inspect.exec("DELETE FROM overview_summaries WHERE cache_key='old-key'"));
+  throws(()=>inspect.exec("DELETE FROM sie_cache WHERE key='old-key'"));
+  throws(()=>inspect.exec("DELETE FROM embedding_vectors WHERE content_hash='old-key'"));
+  throws(()=>inspect.exec("UPDATE repository_namespace_settings SET enforced=0 WHERE id=1"));
+  const grant=s.memberIdentity('a','sample','bound')!;ok(grant);
+  const scope={repository:'sample/bound',dataKey:'artifact:'+artifact,assert:()=>{
+    equal(s.memberIdentity('a','sample','bound')?.membershipEpoch,grant.membershipEpoch);
+  }};
+  withRepositoryFence(scope,()=>{
+    equal(s.graph.readParse('sample/bound','blob','x.ts'),undefined);
+    equal(s.summaries.get('old-key'),undefined);
+    equal(s.sieCache.get('old-key'),undefined);
+    equal(s.embeddings.getVectors('model',['old-key']).size,0);
+    s.graph.saveParse('sample/bound','blob','x.ts',Buffer.from('new exact artifact'));
+    s.sieCache.set('old-key','fresh');
+    equal(s.sieCache.get('old-key'),'fresh');
+    equal(s.reindexStale('sample','bound',12,100),true);
+  });
+  equal(Buffer.from(inspect.prepare("SELECT parse FROM graph_blob_parses WHERE repository='sample/bound'").get()!.parse as Uint8Array).toString(),'legacy source');
+  equal(inspect.prepare("SELECT count(*) n FROM graph_blob_parses WHERE repository=?").get('artifact:'+artifact)!.n,1);
+  equal(inspect.prepare("SELECT value FROM sie_cache WHERE key='old-key'").get()!.value,'legacy cache');
+  equal(inspect.prepare("SELECT count(*) n FROM import_jobs WHERE kind='index' AND artifact_data_epoch=0 AND status='done'").get()!.n,1);
+  equal(inspect.prepare("SELECT count(*) n FROM import_jobs WHERE kind='index' AND artifact_data_epoch=1 AND status='queued'").get()!.n,1);
+  const job=s.claimIndexJob(100,100)!;ok(job);
+  withRepositoryFence(scope,()=>equal(s.publishIndex(job,[],'indexed'),true));
+  equal(s.requestEmbedding('sample','bound',101),1);
+  equal(inspect.prepare("SELECT count(*) n FROM import_jobs WHERE kind='embed' AND artifact_data_epoch=0 AND status='done'").get()!.n,1);
+  s.close();
+  const reopened=openStore(path);t.after(()=>reopened.close());
+  throws(()=>reopened.graph.readParse('sample/bound','blob','x.ts'));
+  equal(reopened.savedAddresses('a')[0].state,'bound');
+  deepStrictEqual(plain(inspect.prepare('PRAGMA integrity_check').all()),[{integrity_check:'ok'}]);
+  deepStrictEqual(plain(inspect.prepare('PRAGMA foreign_key_check').all()),[]);
+});
+
+test('mixed foreground and background proof caps retry at the kth expiry, not the oldest',t=>{
+  const s=openStore(database(t));t.after(()=>s.close());
+  for(let i=0;i<48;i++)deepStrictEqual(s.reserveVisibilityCheck(1000+i,48),{reserved:true});
+  deepStrictEqual(s.reserveVisibilityCheck(1050,36),{reserved:false,retryAt:3_601_012});
+  deepStrictEqual(s.reserveVisibilityCheck(1050,48),{reserved:false,retryAt:3_601_000});
 });

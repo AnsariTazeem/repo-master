@@ -24,10 +24,55 @@ const distinctKeys = (table: (typeof orphanDerivedTables)[number]) => `WITH RECU
   UNION ALL SELECT (SELECT MIN(repository) FROM ${table} WHERE repository > names.key) FROM names WHERE key IS NOT NULL
 ) SELECT key FROM names WHERE key IS NOT NULL`;
 
-/** All legacy bytes and historical memberships remain in SQLite. The original address is
- * recorded separately before a retired row moves into a name that GitHub URLs cannot use.
- * Existing qualified bindings retain their exact canonical namespace, never a case alias. */
+/** The legacy physical namespaces are retained byte-for-byte. Only a confirmed
+ * active immutable artifact may be written by a verified runtime; the original
+ * slug rows are deliberately inaccessible through scoped reads. The persistent
+ * switch is one-way so a default/fixture-style reopen cannot downgrade a
+ * previously verified database. */
+const strict = "(COALESCE((SELECT enforced FROM repository_namespace_settings WHERE id=1),1)=1)";
+const activeRepository = (value: string) => `EXISTS(SELECT 1 FROM repositories r
+  WHERE r.artifact_key=substr(${value},10) AND r.identity_blocked=0 AND ${value}='artifact:'||r.artifact_key)`;
+const activeHash = (value: string) => `(length(${value})=110 AND substr(${value},47) NOT GLOB '*[^a-f0-9]*' AND EXISTS(SELECT 1 FROM repositories r
+  WHERE r.artifact_key=substr(${value},10,36) AND r.identity_blocked=0
+  AND substr(${value},1,46)='artifact:'||r.artifact_key||':'))`;
+const rowGuard = (table:string, valid:(row:string)=>string) => `
+  CREATE TRIGGER namespace_${table}_insert BEFORE INSERT ON ${table}
+    WHEN ${strict} AND NOT (${valid('NEW')}) BEGIN SELECT RAISE(ABORT,'Repository namespace is retained or unverified'); END;
+  CREATE TRIGGER namespace_${table}_update BEFORE UPDATE ON ${table}
+    WHEN ${strict} AND NOT ((${valid('OLD')}) AND (${valid('NEW')})) BEGIN SELECT RAISE(ABORT,'Repository namespace is retained or unverified'); END;
+  CREATE TRIGGER namespace_${table}_delete BEFORE DELETE ON ${table}
+    WHEN ${strict} AND NOT (${valid('OLD')}) BEGIN SELECT RAISE(ABORT,'Repository namespace is retained or unverified'); END;
+`;
+const repositoryGuard = (table:string) => rowGuard(table,row=>activeRepository(row+'.repository'));
+const childGuard = (table:string) => `
+  CREATE TRIGGER namespace_${table}_insert BEFORE INSERT ON ${table} WHEN ${strict}
+    AND NOT EXISTS(SELECT 1 FROM graph_snapshots s WHERE s.id=NEW.snapshot_id AND ${activeRepository('s.repository')})
+    BEGIN SELECT RAISE(ABORT,'Repository namespace is retained or unverified'); END;
+  CREATE TRIGGER namespace_${table}_update BEFORE UPDATE ON ${table} WHEN ${strict}
+    AND (NOT EXISTS(SELECT 1 FROM graph_snapshots s WHERE s.id=OLD.snapshot_id AND ${activeRepository('s.repository')})
+      OR NOT EXISTS(SELECT 1 FROM graph_snapshots s WHERE s.id=NEW.snapshot_id AND ${activeRepository('s.repository')}))
+    BEGIN SELECT RAISE(ABORT,'Repository namespace is retained or unverified'); END;
+  -- A parent cascade is valid only after the active parent itself passed the delete guard.
+  CREATE TRIGGER namespace_${table}_delete BEFORE DELETE ON ${table} WHEN ${strict}
+    AND EXISTS(SELECT 1 FROM graph_snapshots s WHERE s.id=OLD.snapshot_id AND NOT ${activeRepository('s.repository')})
+    BEGIN SELECT RAISE(ABORT,'Repository namespace is retained or unverified'); END;
+`;
+
 export const repositoryLifecycleMigration = `
+  CREATE TABLE repository_namespace_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    format TEXT NOT NULL CHECK(format='virtual-v24'),
+    enforced INTEGER NOT NULL CHECK(enforced IN (0,1))
+  );
+  INSERT INTO repository_namespace_settings(id,format,enforced) VALUES(1,'virtual-v24',0);
+  CREATE TRIGGER namespace_settings_no_replace BEFORE INSERT ON repository_namespace_settings
+    WHEN EXISTS(SELECT 1 FROM repository_namespace_settings WHERE id=1)
+    BEGIN SELECT RAISE(ABORT,'Namespace enforcement cannot be replaced'); END;
+  CREATE TRIGGER namespace_settings_no_delete BEFORE DELETE ON repository_namespace_settings
+    BEGIN SELECT RAISE(ABORT,'Namespace enforcement cannot be removed'); END;
+  CREATE TRIGGER namespace_settings_no_downgrade BEFORE UPDATE ON repository_namespace_settings
+    WHEN NEW.enforced<OLD.enforced OR NEW.format<>OLD.format OR NEW.id<>OLD.id
+    BEGIN SELECT RAISE(ABORT,'Namespace enforcement cannot be downgraded'); END;
   CREATE TABLE repository_visibility_budget (
     id INTEGER PRIMARY KEY CHECK(id=1),
     greatest_clock INTEGER NOT NULL DEFAULT 0,
@@ -47,6 +92,10 @@ export const repositoryLifecycleMigration = `
     retired_at INTEGER NOT NULL
   );
   CREATE INDEX retired_repository_addresses_slug ON retired_repository_addresses(owner COLLATE NOCASE,name COLLATE NOCASE);
+  CREATE TRIGGER retired_repository_no_update BEFORE UPDATE ON retired_repository_addresses
+    BEGIN SELECT RAISE(ABORT,'Retired address is immutable'); END;
+  CREATE TRIGGER retired_repository_no_delete BEFORE DELETE ON retired_repository_addresses
+    BEGIN SELECT RAISE(ABORT,'Retired address is retained'); END;
   CREATE TABLE visitor_saved_repository_addresses (
     epoch INTEGER PRIMARY KEY AUTOINCREMENT,
     visitor_id TEXT NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
@@ -63,39 +112,40 @@ export const repositoryLifecycleMigration = `
     SELECT c.visitor_id,r.owner,r.name,COALESCE(r.branch,r.default_branch),r.id,r.artifact_key,c.added_at
     FROM collection_entries c JOIN repositories r ON r.id=c.repository_id
     ORDER BY (r.artifact_key IS NOT NULL AND r.identity_blocked=0) DESC,c.added_at DESC,r.id DESC;
-  CREATE TABLE retained_repository_aliases (
-    storage_key TEXT PRIMARY KEY,
-    original_key TEXT NOT NULL
-  ) WITHOUT ROWID;
   CREATE TABLE retained_repository_keys (
     original_key TEXT PRIMARY KEY COLLATE BINARY,
-    storage_key TEXT UNIQUE,
-    CHECK (storage_key IS NULL OR storage_key LIKE 'retained:%' OR storage_key LIKE 'artifact:%')
+    storage_key TEXT UNIQUE NOT NULL CHECK(storage_key LIKE 'retained:%')
   ) WITHOUT ROWID;
-  ${orphanDerivedTables.map(table => `INSERT OR IGNORE INTO retained_repository_keys(original_key) ${distinctKeys(table)};`).join('\n  ')}
-  -- Refuse an unknown reserved namespace rather than overwrite even one old row.
+  ${orphanDerivedTables.map(table => `INSERT OR IGNORE INTO retained_repository_keys(original_key,storage_key)
+    SELECT key,'retained:'||lower(hex(key)) FROM (${distinctKeys(table)});`).join('\n  ')}
+  -- Guard disjoint physical namespace prefixes even if an unexpected legacy writer stored invalid keys.
   CREATE TABLE repository_lifecycle_migration_guard (safe INTEGER CHECK(safe=1));
   INSERT INTO repository_lifecycle_migration_guard SELECT CASE WHEN
     EXISTS(SELECT 1 FROM repositories WHERE owner='@retired' COLLATE NOCASE)
     OR EXISTS(SELECT 1 FROM retained_repository_keys WHERE original_key LIKE 'retained:%' OR original_key LIKE 'artifact:%')
-    OR EXISTS(SELECT 1 FROM overview_summaries WHERE cache_key LIKE 'retained:%')
+    OR EXISTS(SELECT 1 FROM overview_summaries WHERE cache_key>='artifact:' AND cache_key<'artifact;')
+    OR EXISTS(SELECT 1 FROM embedding_vectors WHERE content_hash>='artifact:' AND content_hash<'artifact;')
+    OR EXISTS(SELECT 1 FROM sie_cache WHERE key>='artifact:' AND key<'artifact;')
     THEN 0 ELSE 1 END;
-  UPDATE retained_repository_keys SET storage_key=COALESCE(
-    (SELECT 'artifact:' || r.artifact_key FROM repositories r
-      WHERE original_key=r.owner || '/' || r.name COLLATE BINARY AND r.upstream_id IS NOT NULL
-        AND r.artifact_key IS NOT NULL AND r.identity_blocked=0),
-    'retained:' || lower(hex(original_key)));
-  ${orphanDerivedTables.map(table => `UPDATE ${table} SET repository=(SELECT storage_key FROM retained_repository_keys
-      WHERE original_key=${table}.repository);`).join('\n  ')}
-  -- Existing summary digests were computed with the old address. Preserve them
-  -- without letting a new generation's hash accidentally overwrite those receipts.
-  UPDATE overview_summaries SET cache_key='retained:' || lower(hex(cache_key));
+  -- Historical derived work is preserved, not restarted in bulk. New jobs use
+  -- the artifact namespace; explicit authorized use schedules missing work.
+  ALTER TABLE import_jobs ADD COLUMN artifact_data_epoch INTEGER NOT NULL DEFAULT 1 CHECK(artifact_data_epoch IN (0,1));
+  UPDATE import_jobs SET artifact_data_epoch=0;
+  UPDATE import_jobs SET status='failed',attempt_token=NULL,lease_expires_at=NULL,
+    failure_reason='Derived data requires a fresh verified index.'
+    WHERE kind IN ('index','embed','summary','view') AND status IN ('queued','running');
   INSERT INTO retired_repository_addresses(repository_id,owner,name,branch,retired_at)
     SELECT id,owner,name,COALESCE(branch,default_branch),CAST(strftime('%s','now') AS INTEGER)*1000
     FROM repositories WHERE artifact_key IS NULL OR identity_blocked=1;
   UPDATE repositories SET identity_blocked=1,owner='@retired',name=CAST(id AS TEXT)
     WHERE id IN (SELECT repository_id FROM retired_repository_addresses);
   DROP TABLE repository_lifecycle_migration_guard;
+  ${orphanDerivedTables.filter(t=>t!=='overview_summaries').map(repositoryGuard).join('\n')}
+  ${rowGuard('overview_summaries',row=>activeRepository(row+'.repository')+' AND '+activeHash(row+'.cache_key')+
+    " AND substr("+row+".cache_key,1,46)="+row+".repository" + "||':'")}
+  ${rowGuard('embedding_vectors',row=>activeHash(row+'.content_hash'))}
+  ${rowGuard('sie_cache',row=>activeHash(row+'.key'))}
+  ${['graph_nodes','graph_edges','graph_gaps'].map(childGuard).join('\n')}
 `;
 
 export function createRepositoryLifecycle(db: DatabaseSync) {
@@ -148,7 +198,8 @@ export function createRepositoryLifecycle(db: DatabaseSync) {
   const advanceClock = db.prepare("UPDATE repository_visibility_budget SET greatest_clock=? WHERE id=1");
   const pause = db.prepare("UPDATE repository_visibility_budget SET paused_until=MAX(paused_until,?) WHERE id=1");
   const expireChecks = db.prepare("DELETE FROM repository_visibility_checks WHERE checked_at<=?");
-  const checkCount = db.prepare("SELECT count(*) total,min(checked_at) oldest FROM repository_visibility_checks");
+  const checkCount = db.prepare("SELECT count(*) total FROM repository_visibility_checks");
+  const maturity = db.prepare("SELECT checked_at FROM repository_visibility_checks ORDER BY checked_at,id LIMIT 1 OFFSET ?");
   const addCheck = db.prepare("INSERT INTO repository_visibility_checks(checked_at) VALUES(?)");
   return {
     // Caller holds BEGIN IMMEDIATE across inspect/prune/reserve. No refund on uncertain outcomes.
@@ -160,7 +211,7 @@ export function createRepositoryLifecycle(db: DatabaseSync) {
       expireChecks.run(nowMs-3_600_000);
       if (Number(b.paused_until)>nowMs) return {reserved:false,retryAt:Number(b.paused_until)};
       const usage=checkCount.get()!;
-      if (Number(usage.total)>=maxChecksPerHour) return {reserved:false,retryAt:Number(usage.oldest)+3_600_000};
+      if (Number(usage.total)>=maxChecksPerHour) return {reserved:false,retryAt:Number(maturity.get(Number(usage.total)-maxChecksPerHour)!.checked_at)+3_600_000};
       addCheck.run(nowMs);
       return {reserved:true};
     },

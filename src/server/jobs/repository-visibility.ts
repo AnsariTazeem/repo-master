@@ -14,7 +14,7 @@ export type VisibilityBinding = {
 export type VisibilityGrant = Readonly<{
   state: 'verified'; binding: Readonly<VisibilityBinding>; expiresAt: number; version: number; epoch: string;
 }>;
-export type VisibilityDecision = VisibilityGrant | { state: 'denied' | 'unavailable' };
+export type VisibilityDecision = VisibilityGrant | { state: 'denied' } | { state: 'unavailable'; retryAfterSeconds: number };
 type CheckOptions = { fresh?: boolean; background?: boolean };
 type Source = { repository(owner:string,name:string,signal?:AbortSignal):Promise<GithubRepository> };
 interface Options {
@@ -40,7 +40,13 @@ const valid=(b:VisibilityBinding):boolean =>
   validInt(b.repositoryId,1,Number.MAX_SAFE_INTEGER)&&validInt(b.upstreamId,1,Number.MAX_SAFE_INTEGER)&&
   typeof b.artifactKey==='string'&&b.artifactKey.length>0&&b.artifactKey.length<=128&&
   typeof b.owner==='string'&&typeof b.name==='string'&&isRepositoryNamePair(b.owner,b.name);
-const unavailable={state:'unavailable'} as const;
+// The public value is a bounded suggestion, never a claim that upstream will
+// grant access after exactly this interval. Internally a longer pause stays intact.
+const unavailable=(waitMs=5000):VisibilityDecision=>({
+  state:'unavailable',
+  retryAfterSeconds:Math.min(86_400,Math.max(1,Math.ceil((Number.isFinite(waitMs)?waitMs:60_000)/1000))),
+});
+const backgroundReserve=(cap:number)=>Math.max(1,Math.ceil(cap/4));
 const denied={state:'denied'} as const;
 
 /**
@@ -50,7 +56,8 @@ const denied={state:'denied'} as const;
  */
 export function createRepositoryProofChecker({
   store,github,now=Date.now,monotonicNow=()=>performance.now(),
-  ttlMs=maxTtl,timeoutMs=12_000,retryMs=60_000,maxConcurrent=2,maxChecksPerHour=24,maxGlobalChecksPerHour=48,maxProofs=512,
+  ttlMs=maxTtl,timeoutMs=12_000,retryMs=60_000,maxConcurrent=2,maxGlobalChecksPerHour=48,
+  maxChecksPerHour=store.reserveVisibilityCheck?maxGlobalChecksPerHour:24,maxProofs=512,
 }:Options) {
   if(!validInt(ttlMs,1,maxTtl)||!validInt(timeoutMs,1,ttlMs)||!validInt(retryMs,1,hour)||
     !validInt(maxConcurrent,1,16)||!validInt(maxChecksPerHour,1,58)||!validInt(maxGlobalChecksPerHour,1,48)||!validInt(maxProofs,1,10000)||
@@ -65,6 +72,7 @@ export function createRepositoryProofChecker({
   const transports=new Map<string,Promise<GithubRepository>>();
   let starts:number[]=[];
   let pauseUntil=0;
+  let backgroundPauseUntil=0;
   let epochVersion=0;
   let lastTick=-1;
   const keyFor=(b:VisibilityBinding)=>JSON.stringify([b.owner.toLowerCase(),b.name.toLowerCase(),b.repositoryId,b.upstreamId,b.artifactKey]);
@@ -131,7 +139,7 @@ export function createRepositoryProofChecker({
   }
   async function acquire(input:VisibilityBinding,options:CheckOptions={}):Promise<VisibilityDecision>{
     const at=clock();
-    if(!at||!valid(input))return unavailable;
+    if(!at||!valid(input))return unavailable(retryMs);
     // Freeze the caller's binding before any await.
     const binding:VisibilityBinding=Object.freeze({...input});
     if(!same(read(binding),binding))return denied;
@@ -142,27 +150,42 @@ export function createRepositoryProofChecker({
     // join a previous request's observation. A bounded retry is intentional.
     const already=active.get(key);
     if(already){
-      if(options.fresh)return unavailable;
+      if(options.fresh)return unavailable(timeoutMs);
       const result=await already;
       if(result.state!=='verified')return result;
-      return current(binding)??(same(read(binding),binding)?unavailable:denied);
+      return current(binding)??(same(read(binding),binding)?unavailable():denied);
     }
     starts=starts.filter(t=>at.tick-t<hour);
-    const reserve=options.background?1:0;
-    if(at.tick<pauseUntil||at.tick<(retries.get(key)??0)||starts.length>=maxChecksPerHour-reserve||
-      transports.size>=maxConcurrent-reserve||transports.has(key)||maxGlobalChecksPerHour<=reserve)return unavailable;
-    // Reserve before calling the network. The real store shares this quota
-    // across main, standalone worker and restarts; every failed/unknown request
-    // consumes its receipt. Independent local fixture stores can omit the pair.
+    // The durable table shares one 48/hour proof budget across all server and
+    // worker processes. Keep a per-process monotonic ceiling as a second defense
+    // against local clock jumps, not an artificial 24/hour production bottleneck.
+    const localCap=Math.min(maxChecksPerHour,maxGlobalChecksPerHour);
+    const localAllowance=localCap-(options.background?backgroundReserve(localCap):0);
+    const globalAllowance=maxGlobalChecksPerHour-(options.background?backgroundReserve(maxGlobalChecksPerHour):0);
+    const concurrencyAllowance=maxConcurrent-(options.background?1:0);
+    const quotaWait=localAllowance<1?hour:starts.length>=localAllowance
+      ?starts[starts.length-localAllowance]+hour-at.tick:0;
+    // Transport settlement after its timeout is not guaranteed. Retry guidance
+    // is conservative, and a still-running transport always keeps its slot.
+    const noSlot=transports.size>=concurrencyAllowance||transports.has(key);
+    const slotWait=noSlot?([...transports.keys()].some(k=>!active.has(k))?retryMs:timeoutMs):0;
+    const wait=Math.max(0,pauseUntil-at.tick,options.background?backgroundPauseUntil-at.tick:0,
+      (retries.get(key)??0)-at.tick,quotaWait,slotWait,globalAllowance<1?hour:0);
+    if(wait>0||localAllowance<1||globalAllowance<1||noSlot)return unavailable(wait||retryMs);
+    // Reserve before calling the network. Background waits leave at least one
+    // quarter of the durable budget available to explicit visitor requests.
+    // Failed and uncertain checks consume their receipt, never a refund.
     if(store.reserveVisibilityCheck){
       try{
-        const reservation=store.reserveVisibilityCheck(at.wall,maxGlobalChecksPerHour-reserve);
+        const reservation=store.reserveVisibilityCheck(at.wall,globalAllowance);
         if(!reservation.reserved){
-          if(!options.background)pauseUntil=Math.max(pauseUntil,at.tick+Math.max(retryMs,
-            Number.isFinite(reservation.retryAt)?reservation.retryAt-at.wall:0));
-          return unavailable;
+          const delay=Number.isSafeInteger(reservation.retryAt)&&reservation.retryAt>at.wall
+            ?reservation.retryAt-at.wall:retryMs;
+          if(options.background)backgroundPauseUntil=Math.max(backgroundPauseUntil,at.tick+delay);
+          else pauseUntil=Math.max(pauseUntil,at.tick+delay);
+          return unavailable(delay);
         }
-      }catch{return unavailable;}
+      }catch{return unavailable(retryMs);}
     }
     starts.push(at.tick);
     const controller=new AbortController();
@@ -181,7 +204,7 @@ export function createRepositoryProofChecker({
           }),
         ]);
       }catch(error){
-        const end=clock();if(!end)return unavailable;
+        const end=clock();if(!end)return unavailable(retryMs);
         if(!same(read(binding),binding))return denied;
         if(error instanceof GithubError&&error.status===404)return block(binding,key);
         let retryAt=end.tick+retryMs;
@@ -193,18 +216,18 @@ export function createRepositoryProofChecker({
           pauseUntil=Math.max(pauseUntil,retryAt);
           try{store.pauseVisibilityChecks?.(Math.ceil(end.wall+retryAt-end.tick));}catch{/* keep local backoff; unconfirmed shared pause never grants access */}
         }
-        rememberRetry(key,retryAt,end);return unavailable;
+        rememberRetry(key,retryAt,end);return unavailable(Math.max(retryAt,pauseUntil)-end.tick);
       }finally{clearTimeout(timer);}
       const end=clock();
-      if(!end)return unavailable;
+      if(!end)return unavailable(retryMs);
       if(!same(read(binding),binding))return denied;
       if(end.wall<at.wall||end.wall-at.wall>=ttlMs||end.tick-at.tick>=ttlMs){
-        rememberRetry(key,end.tick+retryMs,end);return unavailable;
+        rememberRetry(key,end.tick+retryMs,end);return unavailable(Math.max(retryMs,pauseUntil-end.tick));
       }
       if(!result||typeof result.owner!=='string'||typeof result.name!=='string'||
         !validInt(result.upstreamId??0,1,Number.MAX_SAFE_INTEGER)||typeof result.defaultBranch!=='string'||
         !result.defaultBranch||result.defaultBranch.length>255||/[\x00-\x1f\x7f]/.test(result.defaultBranch)){
-        rememberRetry(key,end.tick+retryMs,end);return unavailable;
+        rememberRetry(key,end.tick+retryMs,end);return unavailable(Math.max(retryMs,pauseUntil-end.tick));
       }
       if(result.owner.toLowerCase()!==binding.owner.toLowerCase()||result.name.toLowerCase()!==binding.name.toLowerCase()||
         result.upstreamId!==binding.upstreamId)return block(binding,key);
@@ -221,7 +244,7 @@ export function createRepositoryProofChecker({
       const result=await running;
       // An unknown fresh observation cannot report an older cached proof as fresh.
       if(result.state!=='verified')return result;
-      return current(binding)??(same(read(binding),binding)?unavailable:denied);
+      return current(binding)??(same(read(binding),binding)?unavailable():denied);
     }finally{if(active.get(key)===running)active.delete(key);}
   }
   return {acquire,current,isCurrent,assertCurrent,deadline,remainingMs,repository};

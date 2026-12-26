@@ -113,6 +113,14 @@ test('migrated saved addresses reveal no old content; explicit reimport builds a
   equal(f.store.importIdentity('acme', 'widgets')?.artifactKey, binding.artifactKey);
   equal((await f.request(otherSaved, workspace + '/merges')).status, 409);
   equal(f.fetches(), 1);
+  f.advance();
+  equal((await f.post(owner, access, {})).status, 200);
+  const beforePassive = f.anonymous.calls.length;
+  equal((await f.request(stranger, workspace + '/map?revision=' + f.head)).status, 503,
+    'another visitor cannot passively adopt the refreshed shared proof');
+  equal(f.anonymous.calls.length, beforePassive);
+  equal((await f.post(stranger, access, {})).status, 200);
+  equal((await f.request(stranger, workspace + '/map?revision=' + f.head)).status, 200);
 });
 
 test('expired proof and an authoritative denial reject stale ETags and previously obtained content handles', async t => {
@@ -220,18 +228,17 @@ test('a map computed before revocation is rejected at the final ordinary HTTP re
 
 test('a restored database cannot lend old proof to normal reads or queued workers', async t => {
   const f = await savedAccessFixture(t);
-  const binding = await f.importFresh();
-  const job = f.store.enqueueImport({
-    owner: 'acme', name: 'widgets', defaultBranch: 'main', branch: 'main', upstreamId: binding.upstreamId,
-    expectedRepositoryId: binding.repositoryId, expectedArtifactKey: binding.artifactKey,
-  }, f.now());
-  ok(job.created);
+  await f.importFresh();
+  // Queue real normal importer work through the explicit branch route, never through
+  // an unscoped store write in a verified runtime.
+  const queued = await f.post(f.visitor.owner, collection, { url: repositoryUrl, branch: 'alternate' });
+  equal(queued.status, 202);
   const restore = join(dirname(f.path), 'saved-copy.sqlite');
   const raw = new DatabaseSync(f.path, { readOnly: true });
   try { await backup(raw, restore); } finally { raw.close(); }
   f.advance(); f.serve('denied');
   equal((await f.post(f.visitor.owner, access, {})).status, 409);
-  const restored = openStore(restore);
+  const restored = openStore(restore, [], { verifiedRuntime: true });
   const checker = createRepositoryProofChecker({ store: restored, github: f.publicGithub, now: f.now, monotonicNow: f.tick });
   const app = createApp({ store: restored, visitors: restored, gitRoot: f.gitRoot, graph: restored.graph, repositoryAccess: { store: restored, checker } });
   t.after(async () => { await app.close(); restored.close(); });

@@ -16,6 +16,13 @@ export interface ImportService {
   loadOlder(owner: string, name: string): ImportSummary;
 }
 
+/** Server-only provenance for a POST response. Never serialize or substitute a
+ * different generation/current proof after the asynchronous import finishes. */
+export interface ImportVerifiedAccess {
+  readonly binding: VisibilityBinding;
+  readonly membershipEpoch: number;
+  readonly grant: VisibilityGrant;
+}
 export interface ImportSummary {
   id: string;
   owner: string;
@@ -29,6 +36,7 @@ export interface ImportSummary {
   failureReason?: string;
   /** A saved address was accepted but no current proof may expose its contents. */
   accessState?: 'needs-verification' | 'needs-reimport';
+  readonly verifiedAccess?: ImportVerifiedAccess;
 }
 
 export interface ImportLimits {
@@ -130,7 +138,7 @@ export function createImportService({
   };
   const expected = (binding: VisibilityBinding | undefined) => binding
     ? { expectedArtifactKey: binding.artifactKey, expectedRepositoryId: binding.repositoryId } : {};
-  const needsVerification = () => new RetryableAppError('unavailable', 'GitHub could not confirm that the repository is public. Verify it and try again.', 60);
+  const needsVerification = (retryAfter=60) => new RetryableAppError('unavailable', 'GitHub could not confirm that the repository is public. Verify it and try again.', retryAfter);
   const safeAccepted = (owner: string, name: string, state: 'needs-verification' | 'needs-reimport'): ImportSummary => ({
     id: `${owner}/${name}`, owner, name, defaultBranch: '', branch: '', status: 'queued', accessState: state,
   });
@@ -143,7 +151,7 @@ export function createImportService({
       if (visibility && (!binding || !visibility.current(binding))) throw needsVerification();
       if (repository.olderAvailable) {
         store.enqueueImport(
-          { owner, name, defaultBranch: repository.defaultBranch, branch: repository.branch ?? repository.defaultBranch, mode: 'older', ...expected(binding) },
+          { owner, name, defaultBranch: repository.defaultBranch, branch: repository.branch ?? repository.defaultBranch, mode: 'older', ...(binding ? {upstreamId: binding.upstreamId}: {}), ...expected(binding) },
           now(),
         );
         importer.kick();
@@ -183,7 +191,7 @@ export function createImportService({
         if (!visibility || !bound) throw needsVerification();
         const result = await visibility.acquire(bound, { fresh });
         if (result.state === 'denied') throw new RequestError('The saved repository access changed. Reopen its public address.', 'conflict');
-        if (result.state !== 'verified') throw needsVerification();
+        if (result.state !== 'verified') throw needsVerification('retryAfterSeconds' in result && typeof result.retryAfterSeconds==='number' ? result.retryAfterSeconds : 60);
         grant = result;
         const metadata = visibility.repository(result);
         if (!metadata) throw needsVerification();
@@ -256,14 +264,19 @@ export function createImportService({
         }
         return result;
       };
+      // Keep the exact enrollment epoch returned inside the membership
+      // transaction. Finishing proof must never adopt a later re-add.
+      let membershipEpoch: number | undefined;
       const addVisitor = () => {
         if (visibility) {
           assertGrant();
           const active = exactBinding(identity.owner, identity.name);
           if (!active || !enrolled || active.upstreamId !== identity.upstreamId ||
-            active.repositoryId !== enrolled.repositoryId || active.artifactKey !== enrolled.artifactKey ||
-            !store.addBound(visitorId!, { ...enrolled, blocked: false }))
+            active.repositoryId !== enrolled.repositoryId || active.artifactKey !== enrolled.artifactKey)
             throw new RequestError('The repository changed during verification. Reopen its current URL.', 'conflict');
+          const receipt = store.addBoundReceipt(visitorId!, { ...enrolled, blocked: false });
+          if (!receipt) throw new RequestError('The repository changed during verification. Reopen its current URL.', 'conflict');
+          membershipEpoch = receipt.membershipEpoch;
           return;
         }
         if (verify) {
@@ -286,11 +299,23 @@ export function createImportService({
           const result = await visibility.acquire(active);
           if (result.state !== 'verified' || !visibility.isCurrent(result))
             return safeAccepted(identity.owner, identity.name, result.state === 'denied' ? 'needs-reimport' : 'needs-verification');
-          if (visitorId) {
-            const member = store.memberIdentity(visitorId, identity.owner, identity.name);
-            if (!member || member.repositoryId !== active.repositoryId || member.artifactKey !== active.artifactKey)
-              return safeAccepted(identity.owner, identity.name, 'needs-verification');
-          }
+          if (!visitorId) return safeAccepted(identity.owner, identity.name, 'needs-verification');
+          const member = store.memberIdentity(visitorId, identity.owner, identity.name);
+          if (!member || member.membershipEpoch !== membershipEpoch ||
+              member.repositoryId !== active.repositoryId || member.artifactKey !== active.artifactKey ||
+              member.upstreamId !== active.upstreamId || member.owner !== active.owner || member.name !== active.name)
+            return safeAccepted(identity.owner, identity.name, 'needs-verification');
+          const repository = findRepository(store, identity.owner, identity.name);
+          if (!repository || repository.artifactKey !== active.artifactKey)
+            return safeAccepted(identity.owner, identity.name, 'needs-reimport');
+          const summary = summarize(repository);
+          const after = store.memberIdentity(visitorId, identity.owner, identity.name);
+          if (!after || after.membershipEpoch !== member.membershipEpoch || after.repositoryId !== member.repositoryId ||
+            after.artifactKey !== member.artifactKey || after.upstreamId !== member.upstreamId || !visibility.isCurrent(result))
+            return safeAccepted(identity.owner, identity.name, 'needs-verification');
+          const evidence:ImportVerifiedAccess=Object.freeze({binding:Object.freeze({...active}),membershipEpoch:member.membershipEpoch,grant:result});
+          Object.defineProperty(summary,'verifiedAccess',{value:evidence,enumerable:false});
+          return summary;
         }
         const repository = findRepository(store, identity.owner, identity.name);
         if (!repository) return safeAccepted(identity.owner, identity.name, 'needs-reimport');
