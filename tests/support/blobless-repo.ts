@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { registerLocalGitCheckout } from '../../src/server/git/public-fetch-policy.ts';
+
 const env = { ...process.env, GIT_CONFIG_COUNT: '0', GIT_NO_LAZY_FETCH: '1' };
 export const gitIn = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env }).trim();
 
@@ -33,14 +35,16 @@ export function createSourceRepository(prefix = 'repo-master-source-') {
 }
 
 /** A bare repository holding the given commits without file contents, with `origin` pointing at `remote`. */
-export function createBloblessCopy(remote: string, commits: string[]) {
-  const root = mkdtempSync(join(tmpdir(), 'repo-master-blobless-'));
-  const path = join(root, 'repo.git');
+export function createBloblessCopy(remote: string, commits: string[], destination?: string) {
+  const root = destination === undefined ? mkdtempSync(join(tmpdir(), 'repo-master-blobless-')) : dirname(destination);
+  const path = destination ?? join(root, 'repo.git');
+  mkdirSync(root, { recursive: true });
   gitIn(root, 'init', '--quiet', '--bare', path);
   gitIn(path, 'config', 'remote.origin.url', remote);
   gitIn(path, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', '--depth=1', '--filter=blob:none', 'origin',
     ...commits.map((commit, index) => `${commit}:refs/pinned/${index}`));
-  return { path, remove: () => rmSync(root, { recursive: true, force: true }) };
+  const release = registerLocalGitCheckout(path);
+  return { path, remove: () => { release(); rmSync(destination === undefined ? root : path, { recursive: true, force: true }); } };
 }
 
 /** Blob IDs that the trees of the given commits reference but the repository does not store. */

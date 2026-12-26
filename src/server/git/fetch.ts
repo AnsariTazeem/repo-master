@@ -1,14 +1,36 @@
-import { mkdir } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { isLocalGitPath, isRegisteredLocalCheckout, publicGitConfig, registerLocalGitCheckout, requirePublicGitOrigin, verifyPublicGitCheckout } from './public-fetch-policy.ts';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { runGit } from './run-git.ts';
 
 async function git(repository: string, remote: string | undefined, args: string[], timeout = 15_000, signal?: AbortSignal) {
-  const stdout = await runGit(repository, args, { network: { remote }, maxBuffer: 8 * 1024 * 1024, timeout, signal });
+  const publicNetwork = remote !== undefined && !isLocalGitPath(remote);
+  if (remote !== undefined) {
+    if (publicNetwork) await verifyPublicGitCheckout(repository, remote);
+    else if (!isRegisteredLocalCheckout(repository)) throw new Error('Local Git checkout was not configured.');
+  }
+  const policy = publicNetwork ? { publicNetwork: true } : remote ? { network: { remote } } : {};
+  const stdout = await runGit(repository, args, { ...policy, maxBuffer: 8 * 1024 * 1024, timeout, signal });
   return stdout.toString('utf8');
 }
 
 /** Creates the bare repository if needed and points `origin` at the remote. */
 export async function prepareRepository(path: string, remote: string): Promise<void> {
+  if (!isLocalGitPath(remote)) {
+    requirePublicGitOrigin(path, remote);
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    if (await realpath(dirname(path)) !== resolve(dirname(path))) throw new Error('Public Git checkout could not be verified.');
+    let created = false;
+    try { await mkdir(path, { mode: 0o700 }); created = true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    if (created) {
+      await runGit(path, ['init', '--bare', '--quiet', '--template='], { publicNetwork: true });
+      await writeFile(join(path, 'config'), publicGitConfig(remote), { mode: 0o600 });
+    }
+    await verifyPublicGitCheckout(path, remote);
+    return;
+  }
+  registerLocalGitCheckout(path);
   await mkdir(dirname(path), { recursive: true });
   await runGit(dirname(resolve(path)), ['init', '--bare', '--quiet', resolve(path)], { network: { remote } });
   await git(path, remote, ['config', 'remote.origin.url', remote]);

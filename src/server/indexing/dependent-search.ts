@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { posix } from 'node:path';
 import { inheritedEnvironment } from '../config/index.ts';
-import { type FetchLimits, fetchBlobs, missingBlobIds, runGit } from '../git/index.ts';
+import { readOnlyPolicy, type FetchLimits, fetchBlobs, missingBlobIds, runGit } from '../git/index.ts';
 import { classifyPath, fileKind, isIndexInput } from './file-kinds.ts';
 import { adapterConfigured } from './languages/index.ts';
 import { sourceExtensions } from './source-paths.ts';
@@ -164,7 +164,7 @@ function gitGrep(repository: string, commit: string, patterns: string[], extensi
     commit, '--', ...extensions.map((extension) => `*${extension}`),
   ];
   const child = spawn('git', args, {
-    env: { ...inheritedEnvironment(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
+    env: { ...inheritedEnvironment(), ...readOnlyPolicy.env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   return new Promise((resolve) => {

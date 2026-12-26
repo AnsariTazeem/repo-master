@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createApp } from './app.ts';
 import { loadConfig } from './config/index.ts';
-import { createGithubClient, tokenNotice } from './repositories/index.ts';
+import { createGithubClient, createPublicGithubClient, tokenNotice } from './repositories/index.ts';
 import { createEmbedWorker, createImportService, createQueueHooks, createImporter, createIndexWorker, createSummaryWorker, createViewWorker } from './jobs/index.ts';
 import type { SieUsageEntry } from './sie/index.ts';
 import { createSemanticService, dailyEmbedBudget, embedSettings } from './embeddings/index.ts';
@@ -17,6 +17,7 @@ const clientRoot = resolve(import.meta.dirname, '../client');
 const { gitRoot } = config;
 const store = openStore(config.databasePath);
 const github = createGithubClient({ token: config.github.token });
+const publicGithub = createPublicGithubClient();
 const usage = {
   record: (entry: SieUsageEntry) => {
     store.sieUsage.record(entry);
@@ -38,6 +39,7 @@ const indexWorker = config.workers > 0 ? createIndexWorker({ store, gitRoot, con
 const importer = createImporter({
   store,
   github,
+  publicGithub,
   gitRoot,
   mergeConcurrency: config.imports.mergeConcurrency,
   onIndexQueued: () => indexWorker?.pump(),
@@ -68,7 +70,7 @@ const app = createApp({
   store,
   originSecret: config.originSecret,
   github,
-  imports: createImportService({ store, github, importer, gitRoot, limits: config.imports }),
+  imports: createImportService({ store, github, publicGithub, importer, gitRoot, limits: config.imports }),
   clientRoot: existsSync(resolve(clientRoot, 'index.html')) ? clientRoot : undefined,
   gitRoot,
   mapNodeCap: config.tree.mapNodes,

@@ -2,6 +2,7 @@
 // Repositories hold pinned commits without file contents, and every other Git call has lazy fetching disabled,
 // so this is the only place file contents are transferred. Nothing from the repository is ever executed.
 import { defaultFetchLimits, loadConfig } from '../config/index.ts';
+import { isLocalGitPath, isRegisteredLocalCheckout, publicGitOrigin, verifyPublicGitCheckout } from './public-fetch-policy.ts';
 import { commitPattern, runGit } from './run-git.ts';
 
 export interface FetchLimits {
@@ -92,7 +93,13 @@ async function blobSizes(repository: string, ids: string[], signal?: AbortSignal
 
 async function originUrl(repository: string, signal?: AbortSignal): Promise<string | undefined> {
   try {
-    return (await runGit(repository, ['config', '--get', 'remote.origin.url'], { signal })).toString('utf8').trim() || undefined;
+    if (!isRegisteredLocalCheckout(repository)) {
+      const canonical = publicGitOrigin(repository);
+      await verifyPublicGitCheckout(repository, canonical);
+      return canonical;
+    }
+    const local = (await runGit(repository, ['config', '--get', 'remote.origin.url'], { signal })).toString('utf8').trim();
+    return isLocalGitPath(local) ? local : undefined;
   } catch {
     signal?.throwIfAborted();
     return undefined;
@@ -101,6 +108,8 @@ async function originUrl(repository: string, signal?: AbortSignal): Promise<stri
 
 /** Fetches exactly the given blob IDs. No history is negotiated, so nothing but these objects is sent. */
 async function fetchIds(repository: string, remote: string, ids: string[], signal?: AbortSignal) {
+  const local = isRegisteredLocalCheckout(repository) && isLocalGitPath(remote);
+  if (!local) await verifyPublicGitCheckout(repository, remote);
   await runGit(
     repository,
     [
@@ -108,7 +117,7 @@ async function fetchIds(repository: string, remote: string, ids: string[], signa
       'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-gc',
       'origin', ...ids,
     ],
-    { network: { remote }, timeout: fetchTimeout, signal },
+    { ...(local ? { network: { remote } } : { publicNetwork: true }), timeout: fetchTimeout, signal },
   );
 }
 

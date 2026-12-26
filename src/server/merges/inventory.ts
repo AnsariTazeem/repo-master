@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { type ChangedPath, countLandedLinesByPath, inspectLandedChanges } from '../git/index.ts';
-import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { type MergeRecord, type RepositoryRecord, isRepositoryNamePair, repositoryId } from '../repositories/index.ts';
 
 export interface PinnedComparison {
   before: string;
@@ -18,14 +18,19 @@ export type MergeInventory =
   | (InventoryBase & { state: 'available'; files: ChangedPath[]; lineCounts?: Record<string, { added: number; removed: number }> })
   | (InventoryBase & { state: 'unavailable'; reason: string });
 
-/** Local Git data for `owner/name` lives at `<gitRoot>/<owner>/<name>.git`. */
+type ArtifactLocator = Pick<RepositoryRecord, 'owner' | 'name' | 'artifactKey'>;
 /** Returns the local Git directory of a repository, or undefined when no data root is set or the directory is missing. */
-export function localGitPath(gitRoot: string | undefined, repository: Pick<RepositoryRecord, 'owner' | 'name'>) {
+export function localGitPath(gitRoot: string | undefined, repository: ArtifactLocator) {
   const path = gitRoot && localRepositoryPath(gitRoot, repository);
   return path && existsSync(path) ? path : undefined;
 }
 
-export function localRepositoryPath(gitRoot: string, repository: Pick<RepositoryRecord, 'owner' | 'name'>) {
+export function localRepositoryPath(gitRoot: string, repository: ArtifactLocator) {
+  if (repository.artifactKey !== undefined) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(repository.artifactKey)) throw new Error('Invalid repository storage address');
+    if (!isRepositoryNamePair(repository.owner,repository.name)) throw new Error('Invalid repository storage address');
+    return join(gitRoot, '.public-imports', repository.artifactKey, repository.owner, repository.name + '.git');
+  }
   return join(gitRoot, repository.owner, `${repository.name}.git`);
 }
 

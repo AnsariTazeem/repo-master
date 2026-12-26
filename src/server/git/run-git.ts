@@ -1,5 +1,7 @@
 import { execFile, execFileSync, type StdioOptions } from 'node:child_process';
+import { resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { publicGitEnv, publicGitRules } from './public-fetch-policy.ts';
 import { inheritedEnvironment } from '../config/index.ts';
 
 const exec = promisify(execFile);
@@ -15,7 +17,7 @@ export const defaultGitTimeout = 15_000;
 /** Arguments and environment applied to every Git command. */
 export const readOnlyPolicy = {
   args: ['--literal-pathspecs'],
-  env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
+  env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0', GIT_ALLOW_PROTOCOL: '' },
 } as const;
 
 /** Configuration and environment for commands that touch an untrusted repository or remote. */
@@ -31,6 +33,8 @@ export interface GitOptions {
   timeout?: number;
   /** Applies the network policy. A remote that is not an https URL also enables the local file transport. */
   network?: { remote?: string };
+  /** An already-verified production GitHub checkout; no inherited environment or credentials. */
+  publicNetwork?: boolean;
   /** Text written to the command's standard input. */
   input?: string;
   /** Stops the command when aborted: the process is terminated, then killed after a short grace period. */
@@ -42,15 +46,20 @@ export function decode(output: Buffer): string {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(output);
 }
 
-function invocation(repository: string, args: string[], network: GitOptions['network']) {
+function invocation(repository: string, args: string[], network: GitOptions['network'], publicNetwork = false) {
+  if (publicNetwork) return {
+    args: [...readOnlyPolicy.args, '--git-dir=' + resolve(repository), ...publicGitRules.flatMap(entry => ['-c', entry]), ...args],
+    env: { ...publicGitEnv },
+  };
   const config: string[] = [];
+  const local = network?.remote !== undefined && !network.remote.startsWith('https://');
   if (network) {
     config.push(...networkPolicy.config);
-    if (network.remote?.startsWith('https://') === false) config.push(...networkPolicy.localTransportConfig);
+    if (local) config.push(...networkPolicy.localTransportConfig);
   }
   return {
     args: [...readOnlyPolicy.args, '-C', repository, ...config.flatMap((entry) => ['-c', entry]), ...args],
-    env: { ...inheritedEnvironment(), ...readOnlyPolicy.env, ...(network ? networkPolicy.env : {}) },
+    env: { ...inheritedEnvironment(), ...readOnlyPolicy.env, ...(network ? { ...networkPolicy.env, GIT_ALLOW_PROTOCOL: local ? 'file' : 'https' } : {}) },
   };
 }
 
@@ -58,11 +67,11 @@ function invocation(repository: string, args: string[], network: GitOptions['net
 export async function runGit(
   repository: string,
   args: string[],
-  { maxBuffer = 8 * 1024 * 1024, timeout = defaultGitTimeout, network, input, signal }: GitOptions = {},
+  { maxBuffer = 8 * 1024 * 1024, timeout = defaultGitTimeout, network, publicNetwork, input, signal }: GitOptions = {},
 ): Promise<Buffer> {
   signal?.throwIfAborted();
-  const call = invocation(repository, args, network);
-  const running = exec('git', call.args, { encoding: 'buffer', env: call.env, maxBuffer, timeout });
+  const call = invocation(repository, args, network, publicNetwork);
+  const running = exec(publicNetwork ? '/usr/bin/git' : 'git', call.args, { encoding: 'buffer', env: call.env, maxBuffer, timeout });
   const { child } = running;
   child.stdin?.on('error', () => {});
   child.stdin?.end(input ?? '');
