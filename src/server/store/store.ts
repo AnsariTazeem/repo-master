@@ -535,6 +535,27 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   };
   const atAddress=db.prepare(`SELECT id,owner,name,upstream_id,artifact_key,identity_blocked FROM repositories
     WHERE owner=? COLLATE NOCASE AND name=? COLLATE NOCASE ORDER BY identity_blocked DESC,id LIMIT 2`);
+  // Run under the caller's write transaction. A newly bound identity must not
+  // inherit any slug-keyed derived data left by a deleted legacy catalog entry.
+  const clearDerived = (repository:string, includeAliases=false) => {
+    if(includeAliases){
+      // Qualified enrollment uses the provider's canonical spelling. Clear all
+      // spelling variants only after the caller proves that no catalog slot exists.
+      const tables=['graph_snapshots','graph_blob_parses','embedding_units','embedding_progress','overview_summaries','merge_views'] as const;
+      let embeddingsRemoved=false;
+      for(const table of tables){
+        const result=db.prepare(`DELETE FROM ${table} WHERE repository=? COLLATE NOCASE`).run(repository);
+        if(table==='embedding_units'&&result.changes>0)embeddingsRemoved=true;
+      }
+      if(embeddingsRemoved)db.exec("DELETE FROM embedding_vectors WHERE kind='code' AND content_hash NOT IN (SELECT content_hash FROM embedding_units)");
+      return;
+    }
+    db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(repository);
+    graph.removeParses(repository);
+    embeddings.removeRepository(repository);
+    summaries.removeRepository(repository);
+    viewCache.removeRepository(repository);
+  };
   const conflict=()=>new AppError('conflict','Repository identity changed or could not be confirmed. Its saved contents were not reused.');
   const block=db.prepare('UPDATE repositories SET identity_blocked=1 WHERE id=? AND artifact_key=? AND identity_blocked=0');
   const jobArtifact=(r:Record<string,unknown>)=> r.artifact_key==null?{}:{artifactKey:String(r.artifact_key),upstreamId:Number(r.upstream_id)};
@@ -860,9 +881,12 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           throw new AppError('conflict', 'The tracked branch changed while opening this PR. Try its link again.');
         }
         if(saved) db.prepare('UPDATE repositories SET default_branch=?,branch=? WHERE id=?').run(request.defaultBranch,branch,saved.id);
-        else db.prepare(`INSERT INTO repositories(owner,name,default_branch,branch,status,upstream_id,artifact_key)
-          VALUES(?,?,?,?,'queued',?,?)`).run(request.owner,request.name,request.defaultBranch,branch,request.upstreamId??null,
-          request.upstreamId===undefined?null:randomUUID());
+        else {
+          if(request.upstreamId!==undefined)clearDerived(request.owner+'/'+request.name,true);
+          db.prepare(`INSERT INTO repositories(owner,name,default_branch,branch,status,upstream_id,artifact_key)
+            VALUES(?,?,?,?,'queued',?,?)`).run(request.owner,request.name,request.defaultBranch,branch,request.upstreamId??null,
+            request.upstreamId===undefined?null:randomUUID());
+        }
         db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, request.owner, request.name);
         const repositoryId = Number(
           db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ?').get(request.owner, request.name)?.id,
@@ -1347,14 +1371,16 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
     removeRepository: (owner, name, expectedArtifactKey) =>
       transaction(() => {
-        const row=db.prepare('SELECT artifact_key,identity_blocked FROM repositories WHERE owner=? AND name=?').get(owner,name);
-        if(!row||row.identity_blocked===1||(row.artifact_key??undefined)!==expectedArtifactKey)return false;
-        db.prepare('DELETE FROM graph_snapshots WHERE repository = ?').run(`${owner}/${name}`);
-        graph.removeParses(`${owner}/${name}`);
-        embeddings.removeRepository(`${owner}/${name}`);
-        summaries.removeRepository(`${owner}/${name}`);
-        viewCache.removeRepository(`${owner}/${name}`);
-        return db.prepare('DELETE FROM repositories WHERE owner = ? AND name = ?').run(owner, name).changes===1;
+        const matching=atAddress.all(owner,name);
+        if(matching.length>1)return false;
+        const row=matching[0];
+        if(!row){
+          if(expectedArtifactKey===undefined)clearDerived(owner+'/'+name);
+          return false;
+        }
+        if(row.owner!==owner||row.name!==name||row.identity_blocked===1||(row.artifact_key??undefined)!==expectedArtifactKey)return false;
+        clearDerived(owner+'/'+name);
+        return db.prepare('DELETE FROM repositories WHERE id=?').run(row.id).changes===1;
       }),
 
     setRepositoryStatus: (repositoryId, status, reason) => {

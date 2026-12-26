@@ -79,3 +79,35 @@ test('all derived jobs stay in the bound artifact and blocking cancels in-flight
   throws(()=>localRepositoryPath('/git',{...ref,artifactKey:'../legacy'}));
   throws(()=>localRepositoryPath('/git',{...ref,name:'../another',artifactKey:key}));
 });
+
+test('orphan cleanup is retained and a newly bound import never adopts old slug caches',t=>{
+  const s=openStore(':memory:');t.after(()=>s.close());
+  const pin='c'.repeat(40), userRepository='sample/atlas', alias='Sample/Atlas';
+  const summary={summary:'Old synthetic summary',facts:[],risk:{level:'low' as const,reasons:[]},downstream:[]};
+  const record=(slug:string)=>{
+    s.graph.saveParse(slug,'blob','old.ts',Buffer.from('old'));
+    s.embeddings.setProgress(slug,pin,'model',{status:'done',done:1,total:1});
+    s.summaries.put(slug,slug,'model',summary,0);
+    s.viewCache.put({repository:slug,merge:1,before:pin,landed:pin},'old',0);
+  };
+  const check=(slug:string,present:boolean)=>{
+    equal(s.graph.countParses(slug),present?1:0);
+    equal(!!s.embeddings.progress(slug,pin,'model'),present);
+    equal(!!s.summaries.get(slug),present);
+    equal(!!s.viewCache.get({repository:slug,merge:1,before:pin,landed:pin}),present);
+  };
+  record(userRepository);record(alias);record('other/repository');
+  equal(s.removeRepository(ref.owner,ref.name,'invalid'),false);check(userRepository,true);
+  equal(s.removeRepository(ref.owner,ref.name),false);check(userRepository,false);check(alias,true);
+  record(userRepository);
+  const bound=s.enqueueImport({...ref,upstreamId:194},1),binding=s.importIdentity(ref.owner,ref.name)!;
+  check(userRepository,false);check(alias,false);check('other/repository',true);
+  record(userRepository);record(alias);
+  // Neither incorrect casing nor a mismatched key can remove a verified row or its caches.
+  equal(s.removeRepository('Sample','Atlas'),false); check(alias,true);
+  equal(s.removeRepository('Sample','Atlas',binding.artifactKey),false); check(alias,true);
+  equal(s.removeRepository(ref.owner,ref.name,'invalid'),false);check(userRepository,true);
+  s.blockImportIdentity(bound.repositoryId,binding.artifactKey);
+  equal(s.removeRepository(ref.owner,ref.name,binding.artifactKey),false); check(userRepository,true);
+  equal(s.removeRepository('Sample','Atlas'),false);check(alias,true);
+});
