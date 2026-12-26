@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { inheritedEnvironment } from '../config/index.ts';
-import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
+import { commitPattern, missingBlobIds, requireCommit, runGit, streamTreePaths, treeBlobs, readOnlyPolicy } from '../git/index.ts';
 import { isSourcePath, sourceExtensions } from './source-paths.ts';
 
 export const maxBlobBytes = 1024 * 1024;
@@ -62,7 +62,7 @@ export async function readBlobsById(repository: string, files: ReadonlyArray<{ p
 async function readBlobBatch(repository: string, specs: string[], paths: string[]): Promise<RevisionBlob[]> {
   if (paths.length === 0) return [];
   const child = spawn('git', ['--literal-pathspecs', '-C', repository, 'cat-file', '--batch'], {
-    env: { ...inheritedEnvironment(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_COUNT: '0' },
+    env: { ...inheritedEnvironment(), ...readOnlyPolicy.env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const chunks: Buffer[] = [];

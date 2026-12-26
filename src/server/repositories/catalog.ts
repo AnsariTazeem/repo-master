@@ -41,6 +41,8 @@ export const mergeBases = ['merge-commit', 'squash', 'rebase', 'submitted-patch'
 export type MergeBasis = (typeof mergeBases)[number];
 
 export interface RepositoryRecord {
+  /** Server-only locator. Never emitted in an API response; absent for legacy repositories. */
+  readonly artifactKey?: string;
   owner: string;
   name: string;
   defaultBranch: string;

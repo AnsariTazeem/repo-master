@@ -1,3 +1,4 @@
+import { publicImportProof } from './public-import-proof.ts';
 import { directoryBytes, fetchBranchHead, prepareRepository } from '../git/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
 import { type GithubClient, GithubError, ImportFailure, type ImportStatus, type PinRequest, pinBatch, resolveLanding } from '../repositories/index.ts';
@@ -6,6 +7,8 @@ import { isStoreBusy, releaseLockedJob, type ImportCursor, type ImportJob, type 
 export interface ImporterOptions {
   store: Store;
   github: GithubClient;
+  /** Anonymous transport for newly provenance-bound imports; never falls back to the legacy client. */
+  publicGithub?: GithubClient;
   /** Directory that receives `<owner>/<name>.git` repositories. */
   gitRoot: string;
   remoteUrl?: (owner: string, name: string) => string;
@@ -105,7 +108,8 @@ const resetTime = (resetAtMs: number) => new Date(resetAtMs).toISOString();
 
 export function createImporter({
   store,
-  github,
+  github: legacyGithub,
+  publicGithub,
   gitRoot,
   remoteUrl = (owner, name) => `https://github.com/${owner}/${name}.git`,
   now = Date.now,
@@ -140,7 +144,7 @@ export function createImporter({
     for (const repository of store.unmeasuredRepositories()) await measure(repository.id, localRepositoryPath(gitRoot, repository));
   }
 
-  async function importJob(job: ImportJob, startedAt: number): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor?: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
+  async function importJob(job: ImportJob, startedAt: number, github: GithubClient, recheck?: () => Promise<unknown>): Promise<'retry' | 'lost' | { outcome: 'finished'; cursor?: ImportCursor; stopped?: string } | { outcome: 'rate-limited'; retryAfterMs: number; reason: string }> {
     const { owner, name, repositoryId } = job;
     const gitPath = localRepositoryPath(gitRoot, job);
     const remote = remoteUrl(owner, name);
@@ -148,13 +152,18 @@ export function createImporter({
 
     // Phase 1: the branch tip alone makes the repository browsable; merged pull requests follow.
     if (job.mode === 'refresh' && !job.targetNumber) {
+      let head: string | undefined;
       try {
-        const head = await fetchBranchHead(gitPath, remote, job.branch);
+        head = await fetchBranchHead(gitPath, remote, job.branch);
         await measure(repositoryId, gitPath);
-        if (!store.writeImport(job, () => store.setBrowsable(repositoryId, head))) return 'lost';
       } catch (error) {
         if (isStoreBusy(error)) throw error;
         // Without a fetched tip the merges still resolve, and the repository is read through them.
+      }
+      if (head) {
+        if (recheck) await recheck();
+        const verifiedHead = head;
+        if (!store.writeImport(job, () => store.setBrowsable(repositoryId, verifiedHead))) return 'lost';
       }
     }
 
@@ -176,6 +185,8 @@ export function createImporter({
     type Stop = 'lost' | 'stopped' | { outcome: 'rate-limited'; retryAfterMs: number; reason: string };
     /** Resolves the listed pulls that are not done yet; returns when the job must stop early. */
     const resolve = async (pulls: Awaited<ReturnType<GithubClient['mergedPulls']>>): Promise<Stop | undefined> => {
+      // List results may have arrived after the address was transferred. Verify before staging any metadata.
+      if (recheck) await recheck();
       const known = store.mergeStatuses(repositoryId);
       const pending = pulls.filter((pull) => !done(known.get(pull.number) ?? 'queued'));
       if (!store.writeImport(job, () => {
@@ -269,6 +280,9 @@ export function createImporter({
         const pinFailures = fetchable.length
           ? await exclusive(() => pinBatch({ gitPath, remote }, fetchable.map((item) => item.pin!), () => measure(repositoryId, gitPath)))
           : new Map<number, ImportFailure>();
+        if (recheck) {
+          try { await recheck(); } catch (error) { await settleAll(); throw error; }
+        }
         let rateLimit: GithubError | undefined;
         const unresolved: typeof pending = [];
         let publishedInBatch = 0;
@@ -414,7 +428,12 @@ export function createImporter({
     try {
       const startedAt = performance.now();
       // A queued job can outlive admission. Verify its original identity before any Git or PR work.
-      const identity = await github.repository(job.owner, job.name);
+      const binding = store.importIdentity(job.owner, job.name);
+      if (job.artifactKey && (!binding || job.artifactKey !== binding.artifactKey)) return;
+      const github = binding ? publicGithub : legacyGithub;
+      if (!github) throw new GithubError('Anonymous import verification is unavailable.', 503, true);
+      const recheck = binding ? () => publicImportProof(store, publicGithub, job, binding) : undefined;
+      const identity = recheck ? await recheck() : await github.repository(job.owner, job.name);
       if (identity.owner.toLowerCase() !== job.owner.toLowerCase() || identity.name.toLowerCase() !== job.name.toLowerCase()) {
         throw new GithubError('The repository has moved. Open its current GitHub URL to import it.', 404, false);
       }
@@ -424,12 +443,13 @@ export function createImporter({
         store.setDefaultBranch(job, identity.defaultBranch);
         job = { ...job, branch: identity.defaultBranch };
       }
-      const outcome = await importJob(job, startedAt);
+      const outcome = await importJob(job, startedAt, github, recheck);
       if (typeof outcome === 'object' && outcome.outcome === 'rate-limited') {
         retry(job, outcome.reason, outcome.retryAfterMs, outcome.reason);
       } else if (outcome === 'retry') {
         retry(job, 'Some commits could not be fetched.', backoffAt(job));
       } else if (typeof outcome === 'object') {
+        if (recheck) await recheck();
         store.writeImport(job, () => {
           if (outcome.cursor) store.saveImportCursor(job.repositoryId, job.branch, outcome.cursor);
           store.completeJob(job);

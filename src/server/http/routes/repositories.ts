@@ -75,8 +75,8 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
       const repository = find(request, owner, name);
       const target = repository?.merges.find((m) => m.number === body.pullNumber);
       const usable = target && (!target.status || target.status === 'ready' || target.status === 'partial');
-      if (repository && target && (usable || source.hasRequestedImport?.(owner, name, target.number))) {
-        // Reopening a visitor's own recorded PR is a read, not a new GitHub request or import.
+      if (repository && !repository.artifactKey && target && (usable || source.hasRequestedImport?.(owner, name, target.number))) {
+        // Legacy bookmarks keep their read-only shortcut. Bound workspaces renew proof on explicit reopen.
         return reply.code(202).send({ repository: { ...summarize(repository), branch: repository.branch ?? repository.defaultBranch } });
       }
     }

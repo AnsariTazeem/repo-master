@@ -1,3 +1,4 @@
+import { isRepositoryNamePair } from './repository-url.ts';
 import { loadConfig } from '../config/index.ts';
 import { createRateBudget, type RateBudget, type RateBudgetStatus } from './rate-budget.ts';
 
@@ -18,6 +19,8 @@ export class GithubError extends Error {
 }
 
 export interface GithubRepository {
+  /** Immutable public identity, present for anonymously verified imports. */
+  upstreamId?: number;
   owner: string;
   name: string;
   defaultBranch: string;
@@ -113,31 +116,81 @@ function toCommit(value: unknown): CommitInfo {
   };
 }
 
-export function createGithubClient({
-  fetch: fetchImpl = globalThis.fetch,
-  token = loadConfig().github.token,
-  baseUrl = 'https://api.github.com',
-  timeoutMs = 15_000,
-  budget = createRateBudget(),
-}: GithubClientOptions = {}): GithubClient {
+type PublicRepository = GithubRepository & { upstreamId: number };
+type ClientFor<R extends GithubRepository> = Omit<GithubClient, 'repository'> & {
+  repository(owner: string, name: string): Promise<R>;
+};
+
+/** All metadata and content reads for a verified import are anonymous, even if a server token exists. */
+export function createPublicGithubClient(options: Omit<GithubClientOptions, 'token'> = {}): ClientFor<PublicRepository> {
+  return buildClient({ ...options, token: undefined }, true, (body, identity, owner, name) => {
+    const id = body.id;
+    if (body.visibility !== 'public' || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw unverified();
+    const slug = identity.owner + '/' + identity.name;
+    if (!isRepositoryNamePair(identity.owner, identity.name)) throw unverified();
+    if (Object.hasOwn(body, 'full_name') && (typeof body.full_name !== 'string' || body.full_name.toLowerCase() !== slug.toLowerCase())) throw unverified();
+    if (slug.toLowerCase() !== (owner + '/' + name).toLowerCase()) throw missing();
+    return { ...identity, upstreamId: id };
+  });
+}
+
+export function createGithubClient(options: GithubClientOptions = {}): GithubClient {
+  return buildClient({ ...options, token: options.token ?? loadConfig().github.token }, false, (_body, identity) => identity);
+}
+
+/** A primary limit and a secondary pause are independent. Ignore an unrelated primary
+ * reset when the primary quota isn't exhausted, and never shorten a retry-after interval. */
+function anonymousPause(headers: Headers): number {
+  const now = Math.ceil(Date.now() / 1000);
+  const whole = (name: string) => {
+    const value = headers.get(name);
+    return value && /^[0-9]{1,12}$/.test(value) ? Number(value) : 0;
+  };
+  const retry = whole('retry-after');
+  const reset = headers.get('x-ratelimit-remaining') === '0' ? whole('x-ratelimit-reset') : 0;
+  const until = Math.max(retry > 0 ? now + retry : 0, reset);
+  return until > now ? until : now + 60;
+}
+
+function buildClient<R extends GithubRepository>(
+  { fetch: fetchImpl = globalThis.fetch, token, baseUrl = 'https://api.github.com', timeoutMs = 15_000, budget = createRateBudget() }: GithubClientOptions,
+  publicOnly: boolean,
+  checked: (body: Record<string, unknown>, identity: GithubRepository, owner: string, name: string) => R,
+): ClientFor<R> {
+  // Shared by every method of the process-wide public transport, not by slug or job.
+  // The authenticated legacy client retains its original budget behavior.
+  let pauseUntil = 0;
+  const paused = () => publicOnly && Date.now() < pauseUntil * 1000;
+  const limitError = (until: number) => new GithubError('The GitHub API rate limit was reached.', 429, true, until);
   async function get(path: string, signal?: AbortSignal, invalidJson = bad): Promise<unknown> {
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
       'user-agent': 'repo-master',
     };
-    if (token) headers.authorization = `Bearer ${token}`;
+    if (publicOnly) headers['cache-control'] = 'no-cache';
+    if (token && !publicOnly) headers.authorization = `Bearer ${token}`;
+    if (paused()) throw limitError(pauseUntil);
     const waitUntil = budget.acquire();
-    if (waitUntil !== undefined) throw new GithubError('The GitHub API rate limit was reached.', 429, true, waitUntil);
+    if (waitUntil !== undefined) throw limitError(waitUntil);
     let response: Response;
     try {
-      response = await fetchImpl(`${baseUrl}${path}`, { headers, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
+      const deadline = AbortSignal.timeout(timeoutMs);
+      response = await fetchImpl(`${baseUrl}${path}`, {
+        headers,
+        ...(publicOnly && { redirect: 'manual', cache: 'no-store', credentials: 'omit' }),
+        signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      });
     } catch {
       throw new GithubError('GitHub could not be reached.', 503, true);
     } finally {
       budget.release();
     }
     budget.record(response.headers);
+    if (publicOnly && (response.redirected || (response.status >= 300 && response.status < 400))) {
+      await response.body?.cancel().catch(() => {});
+      throw unverified();
+    }
     if (response.ok) {
       try {
         return await response.json();
@@ -145,9 +198,14 @@ export function createGithubClient({
         throw invalidJson();
       }
     }
-    const limited =
-      response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0');
+    const secondaryLimit = publicOnly && response.status === 403 && /^[0-9]{1,8}$/.test(response.headers.get('retry-after') ?? '');
+    const limited = response.status === 429 || secondaryLimit || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0');
     if (limited) {
+      if (publicOnly) {
+        pauseUntil = Math.max(pauseUntil, anonymousPause(response.headers));
+        void response.body?.cancel().catch(() => {});
+        throw limitError(pauseUntil);
+      }
       const reset = Number(response.headers.get('x-ratelimit-reset'));
       const wait = Number(response.headers.get('retry-after'));
       const resetAt = reset > 0 ? reset : wait > 0 ? Math.ceil(Date.now() / 1000) + wait : undefined;
@@ -157,20 +215,29 @@ export function createGithubClient({
     throw new GithubError(`GitHub request failed (${response.status}).`, response.status, response.status >= 500);
   }
 
-  const repo = (owner: string, name: string) => `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+  const repo = (owner: string, name: string) => {
+    if (publicOnly && !isRepositoryNamePair(owner, name)) throw missing();
+    return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+  };
 
   return {
-    status: () => ({ authenticated: !!token, ...budget.status() }),
+    status: () => {
+      const state = budget.status();
+      return {
+        authenticated: !!token,
+        ...(paused() ? { remaining: 0, resetAt: Math.max(state.remaining === 0 ? state.resetAt ?? 0 : 0, pauseUntil) } : state),
+      };
+    },
 
     async repository(owner, name) {
       const body = object(await get(repo(owner, name), undefined, unverified), unverified);
       if (body.private === true || body.visibility === 'private' || body.visibility === 'internal') throw missing();
       if (body.private !== false || (Object.hasOwn(body, 'visibility') && body.visibility !== 'public')) throw unverified();
-      return {
+      return checked(body, {
         owner: text(object(body.owner, unverified).login, unverified),
         name: text(body.name, unverified),
         defaultBranch: text(body.default_branch, unverified),
-      };
+      }, owner, name);
     },
 
     async branchExists(owner, name, branch) {
