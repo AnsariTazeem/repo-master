@@ -479,7 +479,7 @@ export interface Store extends CatalogSource, VisitorCollections {
   /** Earliest merge time among merges that are not yet imported, if any. */
   earliestUnfinished(repositoryId: number): string | undefined;
   /** Records that the repository was just used, for least-recently-used eviction. */
-  touchRepository(owner: string, name: string, now: number, artifactKey?:string): void;
+  touchRepository(owner: string, name: string, now: number, artifactKey?:string, memberScope?:RepositoryMemberScope): void;
   /** The least recently used repository without a queued or running job, other than the excluded one. */
   evictionCandidate(exclude?: { owner: string; name: string }): { owner: string; name: string; artifactKey?:string } | undefined;
   /** Records the default branch learned after the import was queued, and points a job without a branch at it. */
@@ -1453,13 +1453,29 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         db.prepare("UPDATE import_jobs SET branch = ? WHERE id = ? AND branch = ''").run(defaultBranch, job.id);
       }),
 
-    touchRepository: (owner, name, now, artifactKey) => {
+    touchRepository: (owner, name, now, artifactKey, memberScope) => {
       // Access recency is useful housekeeping, never a prerequisite for showing
       // an already authorized cached source/map/result during low disk.
       try {
         assertStorageCapacity('database',storageMetadataBytes,storageMetadataInodes);
-        // A strict exact-read may race address replacement after the snapshot.
-        if(artifactKey!==undefined)db.prepare('UPDATE repositories SET last_used_at=? WHERE owner=? AND name=? AND artifact_key=? AND identity_blocked=0')
+        // A strict read may race both address and membership replacement.
+        // Condition housekeeping on the exact captured generation in the
+        // update itself; a previous SELECT cannot guarantee write ownership.
+        if(memberScope!==undefined){
+          const member=memberScope.member;
+          if(!memberScope.visitorId||!member||artifactKey===undefined||artifactKey!==member.artifactKey||
+            owner!==member.owner||name!==member.name||!Number.isSafeInteger(member.repositoryId)||
+            !Number.isSafeInteger(member.upstreamId)||!Number.isSafeInteger(member.membershipEpoch))return;
+          db.prepare(`UPDATE repositories SET last_used_at=? WHERE owner=? AND name=? AND artifact_key=? AND identity_blocked=0
+            AND id=? AND upstream_id=? AND EXISTS(
+              SELECT 1 FROM visitor_saved_repository_addresses s
+              JOIN collection_entries c ON c.repository_id=s.repository_id AND c.visitor_id=s.visitor_id
+              WHERE s.repository_id=repositories.id AND s.visitor_id=? AND s.epoch=?
+                AND s.owner=repositories.owner COLLATE NOCASE AND s.name=repositories.name COLLATE NOCASE
+                AND s.artifact_key=repositories.artifact_key
+            ) AND NOT EXISTS(SELECT 1 FROM retired_repository_addresses a WHERE a.repository_id=repositories.id)`)
+            .run(now,owner,name,artifactKey,member.repositoryId,member.upstreamId,memberScope.visitorId,member.membershipEpoch);
+        }else if(artifactKey!==undefined)db.prepare('UPDATE repositories SET last_used_at=? WHERE owner=? AND name=? AND artifact_key=? AND identity_blocked=0')
           .run(now,owner,name,artifactKey);
         else db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, owner, name);
       } catch(error) {

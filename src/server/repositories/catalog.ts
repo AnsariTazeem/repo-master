@@ -105,7 +105,7 @@ export interface CatalogSource {
   /** True only while a job for this exact requested PR is queued or leased. */
   hasRequestedImport?(owner: string, name: string, number: number): boolean;
   /** Notes that a repository was read, so unused ones can be evicted first. */
-  touchRepository?(owner: string, name: string, now: number, artifactKey?:string): void;
+  touchRepository?(owner: string, name: string, now: number, artifactKey?:string, memberScope?:RepositoryMemberScope): void;
   /** Place of the repository's waiting import in the job queue, starting at 1. */
   queuePosition?(owner: string, name: string, now: number): number | undefined;
 }
