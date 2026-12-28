@@ -174,14 +174,18 @@ async function gitGrep(repository: string, commit: string, patterns: string[], e
     if(bytes>64*1024*1024){overflow=true;stop();return;}
     chunks.push(chunk);
   });
-  child.stderr.resume();
+  // Some Git versions emit an unreadable-blob diagnostic and still return
+  // 0 or 1. A match/exit status alone cannot certify whole-revision search.
+  // Drain diagnostics without retaining or exposing any repository data.
+  let diagnostic = false;
+  child.stderr.on('data', (chunk: Buffer) => { if (chunk.length) diagnostic = true; });
   let code:number|null;
   try{code=await wait;}catch(error){
     // The fallback may never turn a lost or changed grant into partial results.
     assertRequiredRepositoryFence();throw error;
   }
   assertRequiredRepositoryFence();
-  if(overflow||(code!==0&&code!==1))return undefined;
+  if(overflow||diagnostic||(code!==0&&code!==1))return undefined;
   const prefix=commit+':';
   return Buffer.concat(chunks).toString('utf8').split('\0').filter(Boolean)
     .map(entry=>entry.startsWith(prefix)?entry.slice(prefix.length):entry);
