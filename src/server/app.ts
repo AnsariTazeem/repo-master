@@ -1,6 +1,6 @@
-import fastify from 'fastify';
+import fastify, { type FastifyRequest } from 'fastify';
 import { registerRepositoryAccess, type RepositoryAccessOptions } from './http/repository-access.ts';
-import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, type RepositorySummaryRecord, isIndexing, useRepository } from './repositories/index.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, type RepositorySummaryRecord, type RepositoryMemberScope, findRepository, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
@@ -95,6 +95,15 @@ export function createApp({
   if (repositoryAccess && !visitors) throw new Error('Repository access requires collections.');
   const access = repositoryAccess ? registerRepositoryAccess(app, repositoryAccess) : undefined;
   const source: CatalogSource = store ?? { repositories: () => catalog };
+  const touchScoped = (request: FastifyRequest, record: Pick<RepositoryRecord, 'owner' | 'name' | 'artifactKey'>,
+    member: RepositoryMemberScope['member']): boolean => {
+    if (!access || !request.visitorId || record.artifactKey !== member.artifactKey || !access.matchesArtifact(request, record)) return false;
+    // A read snapshot is not a renewed grant. Recheck immediately before
+    // recency; the store separately fences the original member at its write.
+    access.assert(request);
+    source.touchRepository?.(member.owner, member.name, Date.now(), member.artifactKey, { visitorId: request.visitorId, member });
+    return true;
+  };
 
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
   const awaitingIndex = (repository: RepositorySummaryRecord, merge: MergeRecord) => {
@@ -142,8 +151,8 @@ export function createApp({
       const scoped = access?.capture(request, owner, name);
       const canonicalOwner = scoped?.member.owner ?? owner, canonicalName = scoped?.member.name ?? name;
       if (!access && visitors && !(request.visitorId && visitors.members(request.visitorId).has(`${owner}/${name}`))) return undefined;
-      const record = useRepository(source, canonicalOwner, canonicalName);
-      if (access && record && !access.matchesArtifact(request, record)) return undefined;
+      const record = access ? findRepository(source, canonicalOwner, canonicalName) : useRepository(source, canonicalOwner, canonicalName);
+      if (access && record && (!scoped || !touchScoped(request, record, scoped.member))) return undefined;
       return record;
     },
     findMerge: (request,owner,name,number) => {
@@ -152,13 +161,12 @@ export function createApp({
       if(!access&&visitors&&!(request.visitorId&&visitors.members(request.visitorId).has(owner+'/'+name)))return undefined;
       if(scoped&&request.visitorId&&source.memberMerge){
         const selected=source.memberMerge({visitorId:request.visitorId,member:scoped.member},number);
-        if(selected&&(!access!.matchesArtifact(request,selected.repository)||selected.repository.artifactKey!==scoped.member.artifactKey))return undefined;
-        if(selected)source.touchRepository?.(selected.repository.owner,selected.repository.name,Date.now(),scoped.member.artifactKey);
+        if(selected&&!touchScoped(request,selected.repository,scoped.member))return undefined;
         return selected;
       }
       // Existing in-memory and compatibility callers retain their legacy lookup.
-      const repository=useRepository(source,canonicalOwner,canonicalName);
-      if(access&&repository&&!access.matchesArtifact(request,repository))return undefined;
+      const repository=access?findRepository(source,canonicalOwner,canonicalName):useRepository(source,canonicalOwner,canonicalName);
+      if(access&&repository&&(!scoped||!touchScoped(request,repository,scoped.member)))return undefined;
       const merge=repository?.merges.find(candidate=>candidate.number===number);
       return repository&&merge?{repository,merge}:undefined;
     },
