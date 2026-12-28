@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { readProcessDiagnostics } from '../src/server/http/process-diagnostics.ts';
 import { createViewService, summaryJobWriter } from '../src/server/views/index.ts';
 import { createSummaryService } from '../src/server/summary/index.ts';
 import { openStore } from '../src/server/store/index.ts';
@@ -168,16 +169,18 @@ test('a hover request starts the summary under the same budget and the same dedu
   strictEqual(sie.calls.length, 1);
 });
 
-test('health reports per-route percentiles and the view cache hit rate, and replies carry server timing', async (context) => {
+test('private diagnostics report per-route percentiles and the view cache hit rate, and replies carry server timing', async (context) => {
   const { get, app } = setup(context);
   await settled(get);
   const last = await get();
   ok(/total;dur=\d/.test(String(last.headers['server-timing'])), String(last.headers['server-timing']));
-  const health = (await app.inject('/api/health')).json();
+  const health = readProcessDiagnostics(app);
   const route = health.routes['/api/repositories/:owner/:name/merges/:number/view'];
   ok(route.count >= 2 && route.p50Ms >= 0 && route.p95Ms >= route.p50Ms);
   ok(health.cache.mergeViews.hits >= 1);
-  ok(health.cache.mergeViews.hitRate > 0);
+  const hitRate=health.cache.mergeViews.hitRate;
+  ok(typeof hitRate==='number');
+  ok(hitRate > 0);
 });
 
 test('an unknown merge is not found', async (context) => {

@@ -1,6 +1,7 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { readProcessDiagnostics } from '../src/server/http/process-diagnostics.ts';
 import { loadConfig } from '../src/server/config/index.ts';
 import { callSie } from '../src/server/sie/index.ts';
 import { openStore } from '../src/server/store/index.ts';
@@ -26,11 +27,11 @@ test('counts tokens per UTC day from each reply and keeps days apart', () => {
   store.close();
 });
 
-test('the health report shows tokens used and the budget left', async () => {
+test('in-process diagnostics show tokens used and the budget left', async () => {
   const store = openStore(':memory:', []);
   const app = createApp({ store, sieUsage: store.sieUsage, sieBudget: { inputTokens: 1000, outputTokens: 100 } });
   store.sieUsage.record({ model: 'm', operation: 'chat', latencyMs: 5, creditsCharged: 0.5, ok: true, inputTokens: 400, outputTokens: 150 });
-  const { sie } = (await app.inject('/api/health')).json();
+  const { sie } = readProcessDiagnostics(app);
   strictEqual(sie.creditsToday, 0.5);
   strictEqual(sie.inputTokensToday, 400);
   strictEqual(sie.outputTokensToday, 150);

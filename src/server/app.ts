@@ -13,7 +13,7 @@ import type { SummaryService } from './summary/index.ts';
 import type { RankOptions } from './retrieval/index.ts';
 import type { QueueHooks } from './jobs/index.ts';
 import { type ViewCache, createMemoryViewCache, createViewService } from './views/index.ts';
-import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, applyTiming, createRouteMetrics, registerErrorHandler, registerClientPages, registerRoutes, registerVisitors } from './http/index.ts';
+import { type RateLimitSettings, applySecurity, createRateLimiter, maxBodyBytes, applyTiming, createRouteMetrics, registerErrorHandler, registerClientPages, registerRoutes, registerVisitors, registerProcessDiagnostics } from './http/index.ts';
 export interface AppOptions {
   clientRoot?: string;
   originSecret?: string;
@@ -29,7 +29,7 @@ export interface AppOptions {
   store?: CatalogSource;
   /** Accepts repository imports; without it importing is disabled. */
   imports?: ImportService;
-  /** GitHub client whose token and rate limit status `/api/health` reports. */
+  /** GitHub client for in-process rate-limit diagnostics. */
   github?: Pick<GithubClient, 'status'>;
   /** Revision-pinned graph snapshots used for impact analysis; without it changes stay file-level. */
   graph?: GraphStore;
@@ -41,15 +41,15 @@ export interface AppOptions {
   rerank?: RankOptions;
   /** Semantic search over embedded code; without it search stays lexical. */
   semantic?: SemanticSearch;
-  /** Per-day record of hosted model calls; its credit total is part of the health report. */
+  /** Per-day record of hosted model calls used by in-process diagnostics. */
   sieUsage?: Pick<SieUsageStore, 'creditsToday'> & Partial<Pick<SieUsageStore, 'usageToday'>>;
   /** Language model services for chat: usage log, daily token budget, result cache, and transport overrides for tests. */
   chat?: ChatServices;
   /** Writes the overview summary of a merge; without it only the computed overview is served. */
   summaries?: SummaryService;
-  /** Site-wide daily generation budget that `/api/health` reports against. */
+  /** Site-wide daily generation budget for in-process diagnostics. */
   sieBudget?: DailyBudget;
-  /** Background job queue hooks: priority for merges in use, embedding on use, and the health report. */
+  /** Background job queue hooks for priority, embedding and in-process diagnostics. */
   queue?: QueueHooks;
   /** Per-client request limits for a public deployment; without them requests are not limited. */
   limits?: RateLimitSettings;
@@ -117,29 +117,27 @@ export function createApp({
 
   const views = createViewService({ gitRoot, graph, patchLimit, cache: viewCache ?? createMemoryViewCache(), summaries, awaitingIndex });
 
+  registerProcessDiagnostics(app,{github,sieUsage,sieBudget,chat,queue,metrics,views});
+
   registerRoutes(app, {
     source,
     gitRoot,
     mapNodeCap,
     workspaceBudget,
     imports,
-    github,
     graph,
     backgroundIndexing,
     patchLimit,
     rerank,
     semantic,
-    sieUsage,
     chat,
     summaries,
-    sieBudget,
     queue,
     limiter: createRateLimiter(limits),
     chatLogs: createChatLogs(),
     visitors,
     access,
     views,
-    metrics,
     find: (request, owner, name) => {
       const scoped = access?.capture(request, owner, name);
       const canonicalOwner = scoped?.member.owner ?? owner, canonicalName = scoped?.member.name ?? name;

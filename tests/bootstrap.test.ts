@@ -5,15 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { readProcessDiagnostics } from '../src/server/http/process-diagnostics.ts';
 import { inspectLandedChanges } from '../src/server/git/landed-changes.ts';
 
 test('exposes a health endpoint', async (context) => {
   const app = createApp();
   context.after(() => app.close());
 
+  const diagnostics=readProcessDiagnostics(app);
   const response = await app.inject('/api/health');
   strictEqual(response.statusCode, 200);
-  const { routes, cache, ...health } = response.json();
+  deepStrictEqual(response.json(),{status:'ok'});
+  const { routes, cache, ...health } = diagnostics;
   deepStrictEqual(routes, {});
   deepStrictEqual(cache, { mergeViews: { hits: 0, misses: 0, hitRate: null } });
   deepStrictEqual(health, { status: 'ok', github: { authenticated: false, remaining: null, resetAt: null }, sie: { creditsToday: 0, inputTokensToday: 0, outputTokensToday: 0, remaining: { inputTokens: 2_000_000, outputTokens: 200_000 } } });

@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { readProcessDiagnostics } from '../src/server/http/process-diagnostics.ts';
 import { createSummaryService } from '../src/server/summary/index.ts';
 import { openStore } from '../src/server/store/index.ts';
 import { visitorCookieName } from '../src/server/visitors/index.ts';
@@ -100,13 +101,13 @@ test('a visitor reaching the daily cap on generated overviews gets the fallback,
   strictEqual(sie.calls.length, 1);
 });
 
-test('the site-wide token budget stops generation and health reports what is left', async (context) => {
+test('the site-wide token budget stops generation and private diagnostics report what is left', async (context) => {
   const { get, app } = setup(context, { budget: { inputTokens: 1_000, outputTokens: 10_000 } });
   strictEqual((await get()).json().state, 'ready');
   const regenerate = (await app.inject({ method: 'POST', url })).json();
   strictEqual(regenerate.reason, 'daily-budget');
   strictEqual(regenerate.message, 'Daily AI limit reached; showing source evidence');
-  const { sie: health } = (await app.inject('/api/health')).json();
+  const { sie: health } = readProcessDiagnostics(app);
   strictEqual(health.inputTokensToday, 1500);
   strictEqual(health.remaining.inputTokens, 0);
   strictEqual(health.remaining.outputTokens, 9_800);
