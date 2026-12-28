@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { readProcessDiagnostics } from '../src/server/http/process-diagnostics.ts';
 import { createQueueHooks } from '../src/server/jobs/queue-hooks.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { createMergeRepo } from './support/merge-repo.ts';
@@ -20,15 +21,15 @@ function setup(context: TestContext, dailyEmbedTokens = 200_000) {
   return { app, store };
 }
 
-test('reports queue length, running count, oldest waiting age and the day\'s embedding tokens in the health report', async (context) => {
+test('reports queue length, running count, oldest waiting age and the day\'s embedding tokens in private diagnostics', async (context) => {
   const { app, store } = setup(context, 1000);
   store.addEmbedTokens(40);
   store.claimIndexJob(Date.now(), 60_000);
-  const health = (await app.inject('/api/health')).json();
+  const health = readProcessDiagnostics(app);
   strictEqual(health.status, 'ok');
-  strictEqual(health.index.queued, 1);
-  strictEqual(health.index.running, 1);
-  ok(health.index.oldestWaitSeconds >= 0);
+  strictEqual(health.index?.queued, 1);
+  strictEqual(health.index?.running, 1);
+  ok(health.index && health.index.oldestWaitSeconds >= 0);
   deepStrictEqual(health.embed, { queued: 0, running: 0, oldestWaitSeconds: 0 });
   deepStrictEqual(health.embeddingTokens, { today: 40, dailyLimit: 1000 });
 });

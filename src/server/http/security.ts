@@ -16,6 +16,11 @@ export function isApiRequest(request: FastifyRequest): boolean {
   return request.routeOptions.url?.startsWith('/api/') || request.url.startsWith('/api/');
 }
 
+/** Only the registered liveness GET/HEAD is session-independent. */
+export function isHealthRequest(request: FastifyRequest): boolean {
+  return request.routeOptions.url === '/api/health' && (request.method === 'GET' || request.method === 'HEAD');
+}
+
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const forwardedHeaders = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'x-origin-secret'];
 

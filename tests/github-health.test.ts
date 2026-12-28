@@ -1,13 +1,14 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { readProcessDiagnostics } from '../src/server/http/process-diagnostics.ts';
 import { createGithubClient, tokenNotice } from '../src/server/repositories/github.ts';
 import { mockGithubFetch } from './support/mock-github.ts';
 import { startServer } from './support/start-server.ts';
 
 const secret = 'ghp_health_secret_456';
 
-test('health reports the token state and the latest rate limit without the token', async (context) => {
+test('in-process diagnostics retain token/rate state; public health cannot reveal it', async (context) => {
   const { fetch } = mockGithubFetch({
     '/repos/acme/widgets': {
       headers: { 'x-ratelimit-remaining': '4990', 'x-ratelimit-reset': '4000000000' },
@@ -18,10 +19,11 @@ test('health reports the token state and the latest rate limit without the token
   const app = createApp({ github });
   context.after(() => app.close());
 
-  deepStrictEqual((await app.inject('/api/health')).json().github, { authenticated: true, remaining: null, resetAt: null });
+  deepStrictEqual(readProcessDiagnostics(app).github, { authenticated: true, remaining: null, resetAt: null });
   await github.repository('acme', 'widgets');
   const response = await app.inject('/api/health');
-  const { routes, cache, ...health } = response.json();
+  deepStrictEqual(response.json(),{status:'ok'});
+  const { routes, cache, ...health } = readProcessDiagnostics(app);
   deepStrictEqual(Object.keys(routes), ['/api/health']);
   deepStrictEqual(cache.mergeViews.hits, 0);
   deepStrictEqual(health, {

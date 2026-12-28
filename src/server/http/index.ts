@@ -9,3 +9,6 @@ export { registerVisitors } from './visitor.ts';
 export { registerRoutes } from './routes/index.ts';
 export { applyTiming, createRouteMetrics } from './metrics.ts';
 export type { RouteMetrics } from './metrics.ts';
+
+// In-process operational diagnostics. Not an HTTP endpoint.
+export { registerProcessDiagnostics, readProcessDiagnostics } from './process-diagnostics.ts';

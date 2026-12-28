@@ -57,8 +57,12 @@ daily budget is unavailable the view carries a `fallback` summary with the reaso
 
 ## Observability
 
-`/api/health` reports per-route request count with p50 and p95 response time over the latest 512 requests, and the merge
-view cache hit rate. Every API reply carries a `server-timing` header with the handling time.
+The public `GET /api/health` endpoint is a small service-liveness probe returning `{"status":"ok"}`. An authorized HEAD
+request returns only headers. It does not inspect visitors, upstream services or operational counters.
+
+Detailed per-route request counts and p50/p95 response times over the latest 512 requests, merge-view cache statistics,
+queue state and usage remain available to in-process operational diagnostics, not a public endpoint. Every API reply
+still carries a `server-timing` header with its own handling time.
 
 ## Decision record
 

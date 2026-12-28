@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { readProcessDiagnostics } from '../src/server/http/process-diagnostics.ts';
 import { fitPrompt, trimHistory } from '../src/server/chat/conversation.ts';
 import type { SemanticSearch } from '../src/server/embeddings/index.ts';
 import { createThinkFilter } from '../src/server/sie/index.ts';
@@ -293,12 +294,13 @@ test('reports a mid-answer failure instead of ending silently', async (context) 
   ok(events.some((event) => event.type === 'notice' || event.type === 'error'));
 });
 
-test('counts tokens against the site-wide daily budget and reports them in health', async (context) => {
+test('counts tokens against the site-wide daily budget and reports them in private diagnostics', async (context) => {
   const { ask, app } = setup(context);
   model.script = [{ text: 'RoomView uses it [1].' }];
   await ask('What depends on loadRoom?');
-  const health = (await app.inject('/api/health')).json();
+  const health = readProcessDiagnostics(app);
   // The answer used 1000 input and 50 output tokens; screening calls add their own.
+  ok(health.sie.tokens);
   ok(health.sie.tokens.inputToday > 1000);
   ok(health.sie.tokens.outputToday >= 50);
   strictEqual(health.sie.tokens.inputRemaining, 2_000_000 - health.sie.tokens.inputToday);
