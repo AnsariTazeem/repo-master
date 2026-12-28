@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { localGitPath, prepareMergeBlobs, readFilePatch, skipDetail } from '../../merges/index.ts';
 import { type ChangedPath, inspectLandedChanges } from '../../git/index.ts';
 import { type GraphEdge, type GraphNode, type GraphStore, type SnapshotKey, type SnapshotRecord, type SourceSpan, adapterConfigured, fileKind, fileNodeId, indexRevision, isReferenceTarget, isSourcePath, searchDepth } from '../../indexing/index.ts';
-import { type MergeRecord, type RepositoryRecord, repositoryId } from '../../repositories/index.ts';
+import { type MergeRecord, type RepositoryComparisonInput, repositoryId } from '../../repositories/index.ts';
 import { collectFileEffects } from './collect-effects.ts';
 import type { EffectSection } from './file-effects.ts';
 import { mapHunksToSymbols, type ChangedLines, type HunkRef } from './changed-symbols.ts';
@@ -138,7 +138,7 @@ const fileLevelOnly = 'These file types are compared at file level; their depend
 const unsupportedCode = 'The dependency index does not support the language of these changed files.';
 
 export async function buildImpactReport(
-  repository: RepositoryRecord,
+  repository: RepositoryComparisonInput,
   merge: MergeRecord,
   options: ImpactOptions,
 ): Promise<ImpactResult> {

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { type ChangedPath, countLandedLinesByPath, inspectLandedChanges } from '../git/index.ts';
-import { type MergeRecord, type RepositoryRecord, isRepositoryNamePair, repositoryId } from '../repositories/index.ts';
+import { type MergeRecord, type RepositoryComparisonInput, isRepositoryNamePair, repositoryId } from '../repositories/index.ts';
 
 export interface PinnedComparison {
   before: string;
@@ -18,7 +18,7 @@ export type MergeInventory =
   | (InventoryBase & { state: 'available'; files: ChangedPath[]; lineCounts?: Record<string, { added: number; removed: number }> })
   | (InventoryBase & { state: 'unavailable'; reason: string });
 
-type ArtifactLocator = Pick<RepositoryRecord, 'owner' | 'name' | 'artifactKey'>;
+type ArtifactLocator = Pick<RepositoryComparisonInput, 'owner' | 'name' | 'artifactKey'>;
 /** Returns the local Git directory of a repository, or undefined when no data root is set or the directory is missing. */
 export function localGitPath(gitRoot: string | undefined, repository: ArtifactLocator) {
   const path = gitRoot && localRepositoryPath(gitRoot, repository);
@@ -36,7 +36,7 @@ export function localRepositoryPath(gitRoot: string, repository: ArtifactLocator
 
 export async function readMergeInventory(
   gitRoot: string | undefined,
-  repository: RepositoryRecord,
+  repository: RepositoryComparisonInput,
   merge: MergeRecord,
 ): Promise<MergeInventory> {
   const base: InventoryBase = {
