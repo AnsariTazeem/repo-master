@@ -59,12 +59,31 @@ export interface RepositoryRecord {
   merges: MergeRecord[];
 }
 
+/** Header-only projection of exact current collection membership. */
+export type RepositorySummaryRecord = Omit<RepositoryRecord, 'merges'>;
+
+export interface RepositorySummaryScope {
+  readonly visitorId: string;
+  /** The exact member generations already captured by the access gate. The
+   * store rechecks these bindings, but does not create or renew public proof. */
+  readonly members: readonly {
+    readonly owner: string;
+    readonly name: string;
+    readonly repositoryId: number;
+    readonly upstreamId: number;
+    readonly artifactKey: string;
+    readonly membershipEpoch: number;
+  }[];
+}
+
 export const repositoryId = (repository: Pick<RepositoryRecord, 'owner' | 'name'>) =>
   `${repository.owner}/${repository.name}`;
 
 /** Read access to repositories and their merges; backed by memory or SQLite. */
 export interface CatalogSource {
   repositories(): RepositoryRecord[];
+  /** Header-only read of originally verified current members; no authorization or writes. */
+  repositorySummaries?(scope: RepositorySummaryScope): RepositorySummaryRecord[];
   /** True only while a job for this exact requested PR is queued or leased. */
   hasRequestedImport?(owner: string, name: string, number: number): boolean;
   /** Notes that a repository was read, so unused ones can be evicted first. */

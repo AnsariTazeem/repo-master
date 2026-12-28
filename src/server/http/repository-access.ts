@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, RetryableAppError } from '../errors.ts';
 import { isRepositoryNamePair } from '../repositories/index.ts';
+import type { RepositorySummaryScope } from '../repositories/index.ts';
 import type { VisibilityGrant, VisibilityChecker, ImportVerifiedAccess } from '../jobs/index.ts';
 import type { AccessMemberIdentity, SavedRepositoryAddress } from '../store/index.ts';
 import { withRepositoryFence, repositoryDataKey } from '../access/index.ts';
@@ -176,8 +177,11 @@ export function registerRepositoryAccess(app: FastifyInstance, { store, checker 
       if (result.state !== 'verified') throw pending(result.retryAfterSeconds);
       remember(request,install(request,before,result));
     },
-    list(request: FastifyRequest): { visible: Map<string,{accessRemainingMs:number;accessScope:string}>; intents: SavedAccessIntent[] } {
+    list(request: FastifyRequest): { visible: Map<string,{accessRemainingMs:number;accessScope:string}>; intents: SavedAccessIntent[]; scope?: RepositorySummaryScope } {
       const visible = new Map<string,{accessRemainingMs:number;accessScope:string}>(), intents: SavedAccessIntent[] = [];
+      // The collection projection uses only the exact original leases held by
+      // this request. This is server-internal and never part of its response.
+      const members: Membership[] = [];
       for (const address of request.visitorId ? store.savedAddresses(request.visitorId) : []) {
         const {owner, name, branch} = address;
         const m = store.memberIdentity(request.visitorId!, owner, name);
@@ -187,9 +191,15 @@ export function registerRepositoryAccess(app: FastifyInstance, { store, checker 
         }
         const lease=current(request.visitorId!,m);
         if (!lease) { intents.push({owner,name,...(branch ? {branch}:{}),state:'needs-verification'}); continue; }
-        visible.set(key(m.owner,m.name),grantMetadata(remember(request,lease)));
+        const original = remember(request,lease);
+        visible.set(key(m.owner,m.name),grantMetadata(original));
+        members.push(original.member);
       }
-      return {visible,intents};
+      const result: { visible: typeof visible; intents: typeof intents; scope?: RepositorySummaryScope } = {visible,intents};
+      // Defensive: even accidental serialization of the helper's result may
+      // not expose the exact internal visitor/member bindings.
+      if(request.visitorId&&members.length)Object.defineProperty(result,'scope',{value:{visitorId:request.visitorId,members},enumerable:false});
+      return result;
     },
     matchesArtifact(request: FastifyRequest, repo: {owner:string;name:string;artifactKey?:string}) {
       return held.get(request)?.get(key(repo.owner,repo.name))?.member.artifactKey === repo.artifactKey && !!repo.artifactKey;

@@ -2,10 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { defaultDailyInputTokens, defaultDailyOutputTokens, loadConfig } from '../../config/index.ts';
 import { AppError } from '../../errors.ts';
 import { type PageQuery, isPaged, pageMerges } from '../../merges/index.ts';
-import { type RepositoryRecord, listRepositories, parseRepositoryUrl, repositoryId } from '../../repositories/index.ts';
+import { listRepositories, parseRepositoryUrl, repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
+import type { RepositorySummaryRecord } from '../../repositories/index.ts';
 
-const describe = (repository: RepositoryRecord) => ({
+const describe = (repository: RepositorySummaryRecord) => ({
   id: repositoryId(repository),
   owner: repository.owner,
   name: repository.name,
@@ -24,7 +25,7 @@ function chatTokens(budget: NonNullable<RouteContext['chat']>['budget'] & object
 }
 
 export function registerRepositoryRoutes(app: FastifyInstance, { source, github, imports, limiter, find, visitors, sieUsage, sieBudget, chat, queue, metrics, views, access }: RouteContext) {
-  const summarize = (repository: RepositoryRecord) => {
+  const summarize = (repository: RepositorySummaryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
     return position ? { ...summary, queuePosition: position } : summary;
@@ -56,9 +57,15 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, github,
 
   app.get('/api/repositories', (request) => {
     if (access) {
-      const {visible,intents} = access.list(request);
+      const {visible,intents,scope} = access.list(request);
+      // Empty/expired strict collections need no catalogue hydration. A persistent
+      // store projects only the originally verified members; the unscoped legacy
+      // in-memory adapter remains available for existing callers/tests.
+      const repositories = scope?.members.length
+        ? source.repositorySummaries ? source.repositorySummaries(scope) : listRepositories(source)
+        : [];
       return {
-        repositories: listRepositories(source).filter(repository => visible.has(repositoryId(repository)) && access.matchesArtifact(request,repository)).map(repository => ({...summarize(repository),...visible.get(repositoryId(repository))})),
+        repositories: repositories.filter(repository => visible.has(repositoryId(repository)) && access.matchesArtifact(request,repository)).map(repository => ({...summarize(repository),...visible.get(repositoryId(repository))})),
         savedAddresses: intents,
       };
     }
