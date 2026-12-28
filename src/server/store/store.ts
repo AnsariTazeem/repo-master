@@ -2,6 +2,7 @@ import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes, Sto
 import { createStorageCapacityLedger, storageCapacityMigration, type StorageReservationRecord, type StorageCapacityOutstanding } from './storage-capacity.ts';
 import { archiveFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
 import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIdentity, type AccessMemberIdentity, type SavedRepositoryAddress, type VisibilityReservation } from './repository-lifecycle.ts';
+import { createCollectionSummaryReader } from './collection-summaries.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
 import { assertRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +19,7 @@ import { type SummaryStore, createSummaryStore, summaryMigration } from '../summ
 import { type ViewCache, createViewCache, viewCacheMigration } from '../views/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
+import type { RepositorySummaryRecord, RepositorySummaryScope } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
 
@@ -373,6 +375,7 @@ export interface JobState {
 }
 
 export interface Store extends CatalogSource, VisitorCollections {
+  repositorySummaries(scope: RepositorySummaryScope): RepositorySummaryRecord[];
   /** Number of stored visitors. */
   visitorCount(): number;
   /** Revision-pinned source graph snapshots. */
@@ -829,6 +832,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       `SELECT 1 FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
        WHERE r.owner = ? AND r.name = ? AND j.kind = 'import' AND j.merge_number = ? AND j.status IN ('queued','running') LIMIT 1`,
     ).get(owner, name, number)),
+    repositorySummaries: createCollectionSummaryReader(db),
     repositories: () => {
       const olderRepositories = new Set(
         db
