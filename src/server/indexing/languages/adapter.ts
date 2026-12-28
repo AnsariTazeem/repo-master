@@ -57,7 +57,7 @@ export type ImportLocation =
   | { state: 'resolved'; paths: string[]; /** The paths are every file of a package, so an edge needs a used name to pick one. */ package: boolean }
   | { state: 'external' | 'unresolved' | 'out-of-scope' };
 
-export interface LanguageAdapter {
+interface AdapterDefinition {
   /** Language name shown in coverage text. */
   name: string;
   /** Value stored as the language of nodes. */
@@ -65,8 +65,12 @@ export interface LanguageAdapter {
   extensions: readonly string[];
   grammar: GrammarId;
   parse(path: string, text: string): AdapterFile;
-  /** Finds the indexed files an import refers to. */
-  locate(from: string, specifier: string, context: RevisionContext): ImportLocation;
   /** Specifier of a module nested in `specifier`, for languages where a name imported from a module can itself be a module. */
   member?(specifier: string, name: string): string;
 }
+
+/** Only a resolver that does not receive an importing path can share a result across files. */
+export type LanguageAdapter = AdapterDefinition & (
+  | { locate(from: string, specifier: string, context: RevisionContext): ImportLocation; locateInRevision?: never }
+  | { locateInRevision(specifier: string, context: RevisionContext): ImportLocation; locate?: never }
+);

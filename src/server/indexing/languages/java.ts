@@ -121,7 +121,7 @@ function readFile(_path: string, text: string) {
 }
 
 /** A Java package is the set of files declared in the directories that end with its path. */
-function locate(_from: string, specifier: string, context: RevisionContext) {
+function locateInRevision(specifier: string, context: RevisionContext) {
   const suffix = specifier.split('.').join('/');
   const matches = [...context.revisionPaths].filter((path) => {
     if (!path.endsWith('.java')) return false;
@@ -133,4 +133,4 @@ function locate(_from: string, specifier: string, context: RevisionContext) {
   return indexed.length ? ({ state: 'resolved', paths: indexed, package: true } as const) : ({ state: 'out-of-scope' } as const);
 }
 
-export const javaAdapter: LanguageAdapter = { name: 'Java', id: 'java', extensions: ['.java'], grammar: 'java', parse: readFile, locate };
+export const javaAdapter: LanguageAdapter = { name: 'Java', id: 'java', extensions: ['.java'], grammar: 'java', parse: readFile, locateInRevision };

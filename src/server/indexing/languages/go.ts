@@ -120,7 +120,7 @@ function readFile(path: string, text: string) {
 }
 
 /** Go packages are directories, so an import path is matched to the longest directory it ends with. */
-function locate(_from: string, specifier: string, context: RevisionContext) {
+function locateInRevision(specifier: string, context: RevisionContext) {
   const dotted = specifier.split('/')[0].includes('.');
   if (!dotted) return { state: 'external' } as const;
   const directories = new Map<string, string[]>();
@@ -140,4 +140,4 @@ function locate(_from: string, specifier: string, context: RevisionContext) {
   return { state: 'external' } as const;
 }
 
-export const goAdapter: LanguageAdapter = { name: 'Go', id: 'go', extensions: ['.go'], grammar: 'go', parse: readFile, locate };
+export const goAdapter: LanguageAdapter = { name: 'Go', id: 'go', extensions: ['.go'], grammar: 'go', parse: readFile, locateInRevision };

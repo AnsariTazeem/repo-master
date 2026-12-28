@@ -76,11 +76,27 @@ export function linkAdapterFiles(sources: AdapterSource[], context: RevisionCont
   const methodOf = (source: AdapterSource, container: string, name: string) => methods.get(`${unitKey(source)}\0${container}\0${name}`);
 
   const locations = new Map<string, ImportLocation>();
+  // These maps belong to this link pass, never to the adapter, process, or another source scope.
+  let revisionLocations: Map<LanguageAdapter, Map<string, ImportLocation>> | undefined;
   const locate = (source: AdapterSource, specifier: string) => {
+    const adapter = source.adapter;
+    if (adapter.locateInRevision) {
+      revisionLocations ??= new Map();
+      let bySpecifier = revisionLocations.get(adapter);
+      if (!bySpecifier) {
+        bySpecifier = new Map();
+        revisionLocations.set(adapter, bySpecifier);
+      }
+      const cached = bySpecifier.get(specifier);
+      if (cached) return cached;
+      const location = adapter.locateInRevision(specifier, context);
+      bySpecifier.set(specifier, location);
+      return location;
+    }
     const key = `${source.path}\0${specifier}`;
     let known = locations.get(key);
     if (!known) {
-      known = source.adapter.locate(source.path, specifier, context);
+      known = adapter.locate(source.path, specifier, context);
       locations.set(key, known);
     }
     return known;
