@@ -1,6 +1,6 @@
 import fastify from 'fastify';
 import { registerRepositoryAccess, type RepositoryAccessOptions } from './http/repository-access.ts';
-import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, isIndexing, useRepository } from './repositories/index.ts';
+import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, type RepositorySummaryRecord, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
 import { indexingState, unavailableMerge } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
@@ -97,7 +97,7 @@ export function createApp({
   const source: CatalogSource = store ?? { repositories: () => catalog };
 
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
-  const awaitingIndex = (repository: RepositoryRecord, merge: MergeRecord) => {
+  const awaitingIndex = (repository: RepositorySummaryRecord, merge: MergeRecord) => {
     if (!backgroundIndexing) return undefined;
     // A metadata-only cutover deliberately leaves old physical snapshots inert.
     // A verified request touching stale inventory queues only this comparison;
@@ -147,6 +147,22 @@ export function createApp({
       const record = useRepository(source, canonicalOwner, canonicalName);
       if (access && record && !access.matchesArtifact(request, record)) return undefined;
       return record;
+    },
+    findMerge: (request,owner,name,number) => {
+      const scoped=access?.capture(request,owner,name);
+      const canonicalOwner=scoped?.member.owner??owner,canonicalName=scoped?.member.name??name;
+      if(!access&&visitors&&!(request.visitorId&&visitors.members(request.visitorId).has(owner+'/'+name)))return undefined;
+      if(scoped&&request.visitorId&&source.memberMerge){
+        const selected=source.memberMerge({visitorId:request.visitorId,member:scoped.member},number);
+        if(selected&&(!access!.matchesArtifact(request,selected.repository)||selected.repository.artifactKey!==scoped.member.artifactKey))return undefined;
+        if(selected)source.touchRepository?.(selected.repository.owner,selected.repository.name,Date.now(),scoped.member.artifactKey);
+        return selected;
+      }
+      // Existing in-memory and compatibility callers retain their legacy lookup.
+      const repository=useRepository(source,canonicalOwner,canonicalName);
+      if(access&&repository&&!access.matchesArtifact(request,repository))return undefined;
+      const merge=repository?.merges.find(candidate=>candidate.number===number);
+      return repository&&merge?{repository,merge}:undefined;
     },
     awaitingIndex,
   });

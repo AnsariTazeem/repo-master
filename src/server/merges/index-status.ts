@@ -1,4 +1,4 @@
-import { type IndexStatus, type MergeIndex, type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { type IndexStatus, type MergeIndex, type MergeRecord, type RepositoryComparisonInput, repositoryId } from '../repositories/index.ts';
 
 export interface IndexStatusBody {
   repository: string;
@@ -21,7 +21,7 @@ export interface IndexingState {
 /** Merges that were never queued for background indexing count as inventory ready. */
 export const indexOf = (merge: MergeRecord): MergeIndex => merge.index ?? { status: 'inventory-ready' };
 
-export const indexStatusBody = (repository: RepositoryRecord, merge: MergeRecord): IndexStatusBody => {
+export const indexStatusBody = (repository: RepositoryComparisonInput, merge: MergeRecord): IndexStatusBody => {
   const { status, reason, progress } = indexOf(merge);
   return {
     repository: repositoryId(repository),
@@ -32,7 +32,7 @@ export const indexStatusBody = (repository: RepositoryRecord, merge: MergeRecord
   };
 };
 
-export const indexingState = (repository: RepositoryRecord, merge: MergeRecord): IndexingState => ({
+export const indexingState = (repository: RepositoryComparisonInput, merge: MergeRecord): IndexingState => ({
   repository: repositoryId(repository),
   merge: merge.number,
   comparison: { before: merge.before, landed: merge.landed },

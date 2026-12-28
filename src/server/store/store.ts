@@ -3,6 +3,7 @@ import { createStorageCapacityLedger, storageCapacityMigration, type StorageRese
 import { archiveFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
 import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIdentity, type AccessMemberIdentity, type SavedRepositoryAddress, type VisibilityReservation } from './repository-lifecycle.ts';
 import { createCollectionSummaryReader } from './collection-summaries.ts';
+import { createSelectedMergeReader } from './selected-merge.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
 import { assertRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,7 @@ import { type SummaryStore, createSummaryStore, summaryMigration } from '../summ
 import { type ViewCache, createViewCache, viewCacheMigration } from '../views/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
-import type { RepositorySummaryRecord, RepositorySummaryScope } from '../repositories/index.ts';
+import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
 
@@ -376,6 +377,7 @@ export interface JobState {
 
 export interface Store extends CatalogSource, VisitorCollections {
   repositorySummaries(scope: RepositorySummaryScope): RepositorySummaryRecord[];
+  memberMerge(scope:RepositoryMemberScope,number:number):RepositoryMergeSelection|undefined;
   /** Number of stored visitors. */
   visitorCount(): number;
   /** Revision-pinned source graph snapshots. */
@@ -477,7 +479,7 @@ export interface Store extends CatalogSource, VisitorCollections {
   /** Earliest merge time among merges that are not yet imported, if any. */
   earliestUnfinished(repositoryId: number): string | undefined;
   /** Records that the repository was just used, for least-recently-used eviction. */
-  touchRepository(owner: string, name: string, now: number): void;
+  touchRepository(owner: string, name: string, now: number, artifactKey?:string): void;
   /** The least recently used repository without a queued or running job, other than the excluded one. */
   evictionCandidate(exclude?: { owner: string; name: string }): { owner: string; name: string; artifactKey?:string } | undefined;
   /** Records the default branch learned after the import was queued, and points a job without a branch at it. */
@@ -833,6 +835,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
        WHERE r.owner = ? AND r.name = ? AND j.kind = 'import' AND j.merge_number = ? AND j.status IN ('queued','running') LIMIT 1`,
     ).get(owner, name, number)),
     repositorySummaries: createCollectionSummaryReader(db),
+    memberMerge: createSelectedMergeReader(db,indexOf),
     repositories: () => {
       const olderRepositories = new Set(
         db
@@ -1450,12 +1453,15 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         db.prepare("UPDATE import_jobs SET branch = ? WHERE id = ? AND branch = ''").run(defaultBranch, job.id);
       }),
 
-    touchRepository: (owner, name, now) => {
+    touchRepository: (owner, name, now, artifactKey) => {
       // Access recency is useful housekeeping, never a prerequisite for showing
       // an already authorized cached source/map/result during low disk.
       try {
         assertStorageCapacity('database',storageMetadataBytes,storageMetadataInodes);
-        db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, owner, name);
+        // A strict exact-read may race address replacement after the snapshot.
+        if(artifactKey!==undefined)db.prepare('UPDATE repositories SET last_used_at=? WHERE owner=? AND name=? AND artifact_key=? AND identity_blocked=0')
+          .run(now,owner,name,artifactKey);
+        else db.prepare('UPDATE repositories SET last_used_at = ? WHERE owner = ? AND name = ?').run(now, owner, name);
       } catch(error) {
         const full=error instanceof Error&&'code' in error&&(error.code==='SQLITE_FULL'||
           (error.code==='ERR_SQLITE_ERROR'&&'errcode' in error&&typeof error.errcode==='number'&&(error.errcode&0xff)===13));

@@ -62,6 +62,11 @@ export interface RepositoryRecord {
 /** Header-only projection of exact current collection membership. */
 export type RepositorySummaryRecord = Omit<RepositoryRecord, 'merges'>;
 
+/** Shared comparison helpers accept either the exact header or a genuine
+ * full-record caller. A supplied history remains typed, but is not required
+ * or used by exact comparison analysis; the selected reader returns only a header. */
+export type RepositoryComparisonInput = RepositorySummaryRecord & Partial<Pick<RepositoryRecord, 'merges'>>;
+
 export interface RepositorySummaryScope {
   readonly visitorId: string;
   /** The exact member generations already captured by the access gate. The
@@ -76,6 +81,17 @@ export interface RepositorySummaryScope {
   }[];
 }
 
+export interface RepositoryMemberScope {
+  readonly visitorId: string;
+  readonly member: RepositorySummaryScope['members'][number];
+}
+
+export interface RepositoryMergeSelection {
+  /** Header metadata only: no representation of an incomplete merge list. */
+  repository: RepositorySummaryRecord;
+  merge: MergeRecord;
+}
+
 export const repositoryId = (repository: Pick<RepositoryRecord, 'owner' | 'name'>) =>
   `${repository.owner}/${repository.name}`;
 
@@ -84,10 +100,12 @@ export interface CatalogSource {
   repositories(): RepositoryRecord[];
   /** Header-only read of originally verified current members; no authorization or writes. */
   repositorySummaries?(scope: RepositorySummaryScope): RepositorySummaryRecord[];
+  /** Only the selected merge and its header under the exact original member. */
+  memberMerge?(scope: RepositoryMemberScope, number: number): RepositoryMergeSelection | undefined;
   /** True only while a job for this exact requested PR is queued or leased. */
   hasRequestedImport?(owner: string, name: string, number: number): boolean;
   /** Notes that a repository was read, so unused ones can be evicted first. */
-  touchRepository?(owner: string, name: string, now: number): void;
+  touchRepository?(owner: string, name: string, now: number, artifactKey?:string): void;
   /** Place of the repository's waiting import in the job queue, starting at 1. */
   queuePosition?(owner: string, name: string, now: number): number | undefined;
 }

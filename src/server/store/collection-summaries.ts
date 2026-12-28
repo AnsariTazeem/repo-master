@@ -6,15 +6,15 @@ import type { RepositorySummaryRecord, RepositorySummaryScope } from '../reposit
  * indexed aggregate counts for admitted browsable repositories. In particular
  * a collection refresh must not read or decode any merge/index/checkpoint rows
  * to describe another visitor's repository. */
-export const scopedCollectionSummarySql = `
+const scopedCollectionSql = (includeProgress:boolean) => `
   SELECT r.owner,r.name,r.default_branch,r.status,r.branch,r.failure_reason,r.head_revision,r.artifact_key,
     c.exhausted,
-    CASE WHEN r.status='browsable' THEN
+    ${includeProgress ? `CASE WHEN r.status='browsable' THEN
       (SELECT count(*) FROM merges m WHERE m.repository_id=r.id)
     END AS merge_total,
     CASE WHEN r.status='browsable' THEN
       (SELECT count(*) FROM merges m WHERE m.repository_id=r.id AND m.status IN ('ready','partial','failed'))
-    END AS merge_done
+    END AS merge_done` : 'NULL AS merge_total,NULL AS merge_done'}
   FROM json_each(?) AS captured
   CROSS JOIN visitor_saved_repository_addresses s
   CROSS JOIN repositories r
@@ -30,6 +30,9 @@ export const scopedCollectionSummarySql = `
     AND e.visitor_id=s.visitor_id AND e.repository_id=r.id
     AND r.identity_blocked=0 AND NOT EXISTS(SELECT 1 FROM retired_repository_addresses a WHERE a.repository_id=r.id)
   ORDER BY r.owner,r.name`;
+
+export const scopedCollectionSummarySql=scopedCollectionSql(true);
+export const scopedCollectionHeaderSql=scopedCollectionSql(false);
 
 const positiveId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 function memberTuple(member: RepositorySummaryScope['members'][number]) {
@@ -55,8 +58,8 @@ export function describeRepositorySummaryRow(row: Record<string,unknown>): Repos
   return record;
 }
 
-export function createCollectionSummaryReader(db: DatabaseSync) {
-  const select = db.prepare(scopedCollectionSummarySql);
+export function createCollectionSummaryReader(db: DatabaseSync, includeProgress=true) {
+  const select = db.prepare(includeProgress ? scopedCollectionSummarySql : scopedCollectionHeaderSql);
   return (scope: RepositorySummaryScope): RepositorySummaryRecord[] => {
     if (!scope.visitorId || !scope.members.length) return [];
     // Only serialize the exact internal member fields; duplicate tuples should

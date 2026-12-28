@@ -6,7 +6,7 @@ import { buildImpactReport, buildOverviewReport } from '../analysis/index.ts';
 import type { ImpactResult, OverviewResult } from '../analysis/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
 import { type IndexStatusBody, type MergeInventory, indexStatusBody, readMergeInventory } from '../merges/index.ts';
-import { type CatalogSource, type MergeRecord, type RepositoryRecord, repositoryId, useRepository } from '../repositories/index.ts';
+import { type CatalogSource, type MergeRecord, type RepositorySummaryRecord, type RepositoryComparisonInput, repositoryId, useRepository } from '../repositories/index.ts';
 import type { SummaryOutcome, SummaryService } from '../summary/index.ts';
 import type { ViewCache, ViewKey } from './cache.ts';
 import { summaryInput } from './prepare-summary.ts';
@@ -48,9 +48,9 @@ export interface ViewServiceOptions {
   cache: ViewCache;
   summaries?: SummaryService;
   /** Answer for a merge whose background indexing has not finished; such parts are never cached. */
-  awaitingIndex: (repository: RepositoryRecord, merge: MergeRecord) => object | undefined;
+  awaitingIndex: (repository: RepositorySummaryRecord, merge: MergeRecord) => object | undefined;
   /** Replaces the reads behind a view; tests use it to count them. */
-  compute?: (repository: RepositoryRecord, merge: MergeRecord) => Promise<Pick<ViewParts, 'files' | 'overview' | 'impact'>>;
+  compute?: (repository: RepositorySummaryRecord, merge: MergeRecord) => Promise<Pick<ViewParts, 'files' | 'overview' | 'impact'>>;
   /** How long a failed summary is reported before the model is asked again. */
   failureHoldMs?: number;
   now?: () => number;
@@ -68,11 +68,11 @@ export function createViewService(options: ViewServiceOptions) {
 
   const read =
     options.compute
-      ? async (repository: RepositoryRecord, merge: MergeRecord) => {
+      ? async (repository: RepositorySummaryRecord, merge: MergeRecord) => {
           const result = await options.compute!(repository, merge);
           return { ...result, partMs: undefined as { files: number; overview: number; impact: number } | undefined };
         }
-      : async (repository: RepositoryRecord, merge: MergeRecord) => {
+      : async (repository: RepositorySummaryRecord, merge: MergeRecord) => {
           const timed = async <T>(read: () => Promise<T>) => {
             const start = performance.now();
             const value = await read();
@@ -91,7 +91,7 @@ export function createViewService(options: ViewServiceOptions) {
           };
         };
 
-  async function compute(repository: RepositoryRecord, merge: MergeRecord, key: ViewKey) {
+  async function compute(repository: RepositorySummaryRecord, merge: MergeRecord, key: ViewKey) {
     assertRepositoryFence();
     const began = performance.now();
     const waiting = awaitingIndex(repository, merge);
@@ -126,7 +126,7 @@ export function createViewService(options: ViewServiceOptions) {
     return { parts, pinned: whole && !capacityDeferred, capacityDeferred, source: 'computed' as const, ms: performance.now() - began, partMs };
   }
 
-  const request = (repository: RepositoryRecord, merge: MergeRecord) => ({
+  const request = (repository: RepositorySummaryRecord, merge: MergeRecord) => ({
     repository: repositoryId(repository),
     merge: merge.number,
     before: merge.before,
@@ -134,7 +134,7 @@ export function createViewService(options: ViewServiceOptions) {
   });
 
   /** Writes the summary, or joins the write already running for the same revision. */
-  function write(repository: RepositoryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<SummaryOutcome> {
+  function write(repository: RepositorySummaryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<SummaryOutcome> {
     assertRepositoryFence();
     const key = summaries!.cacheKey(request(repository, merge));
     const running = writing.get(key);
@@ -156,12 +156,12 @@ export function createViewService(options: ViewServiceOptions) {
   }
 
   /** The view carries only what the stored record fixes; a ready summary is always read back from the store. */
-  function storedSummary(repository: RepositoryRecord, merge: MergeRecord): ViewSummary | undefined {
+  function storedSummary(repository: RepositorySummaryRecord, merge: MergeRecord): ViewSummary | undefined {
     const stored = summaries?.peek(request(repository, merge));
     return stored && { state: 'ready', summary: stored.summary, model: stored.model, generatedAt: stored.generatedAt };
   }
 
-  async function summaryOf(repository: RepositoryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<ViewSummary> {
+  async function summaryOf(repository: RepositorySummaryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<ViewSummary> {
     assertRepositoryFence();
     if (!summaries) return unavailable;
     const stored = storedSummary(repository, merge);
@@ -185,7 +185,7 @@ export function createViewService(options: ViewServiceOptions) {
     return storedSummary(repository, merge) ?? { state: 'pending' };
   }
 
-  async function getParts(repository: RepositoryRecord, merge: MergeRecord) {
+  async function getParts(repository: RepositorySummaryRecord, merge: MergeRecord) {
     const key: ViewKey = { repository: scopedRepositoryKey(repositoryId(repository)), merge: merge.number, before: merge.before, landed: merge.landed };
     const id = `${key.repository}#${key.merge}#${key.before}#${key.landed}`;
     let work = computing.get(id);
@@ -201,14 +201,14 @@ export function createViewService(options: ViewServiceOptions) {
 
   return {
     /** Stores revision-dependent parts without generating a written summary. */
-    async warm(repository: RepositoryRecord, merge: MergeRecord): Promise<boolean> {
+    async warm(repository: RepositoryComparisonInput, merge: MergeRecord): Promise<boolean> {
       const { done } = await getParts(repository, merge);
       if (done.capacityDeferred) throw new StorageCapacityError();
       return done.pinned;
     },
 
     async view(
-      repository: RepositoryRecord,
+      repository: RepositoryComparisonInput,
       merge: MergeRecord,
       { takeVisitorCap = () => undefined as number | undefined } = {},
     ): Promise<MergeViewResult> {
@@ -231,7 +231,7 @@ export function createViewService(options: ViewServiceOptions) {
     },
 
     /** Writes the summary for the background queue, sharing a write already running for a visitor. */
-    generate: (repository: RepositoryRecord, merge: MergeRecord) => write(repository, merge, () => undefined),
+    generate: (repository: RepositoryComparisonInput, merge: MergeRecord) => write(repository, merge, () => undefined),
 
     stats: () => ({ ...stats, hitRate: stats.hits + stats.misses ? stats.hits / (stats.hits + stats.misses) : null }),
   };

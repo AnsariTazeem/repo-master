@@ -5,7 +5,7 @@ import type { DailyBudget, SieUsageStore } from '../sie/index.ts';
 import type { SummaryService } from '../summary/index.ts';
 import type { RankOptions } from '../retrieval/index.ts';
 import type { ChatServices, createChatLogs } from '../chat/index.ts';
-import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
+import type { CatalogSource, GithubClient, MergeRecord, RepositoryRecord, RepositorySummaryRecord, RepositoryMergeSelection } from '../repositories/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { WorkspaceBudget } from '../packages/index.ts';
 import type { FastifyRequest } from 'fastify';
@@ -52,8 +52,10 @@ export interface RouteContext {
   access?: RepositoryAccess;
   /** Finds a repository by owner and name, only when it is in the requesting visitor's collection. */
   find: (request: FastifyRequest, owner: string, name: string) => RepositoryRecord | undefined;
+  /** Exact comparison lookup; no need for a full repository history. */
+  findMerge:(request:FastifyRequest,owner:string,name:string,number:number)=>RepositoryMergeSelection|undefined;
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
-  awaitingIndex: (repository: RepositoryRecord, merge: MergeRecord) => object | undefined;
+  awaitingIndex: (repository: RepositorySummaryRecord, merge: MergeRecord) => object | undefined;
 }
 
 export interface RepositoryParams {

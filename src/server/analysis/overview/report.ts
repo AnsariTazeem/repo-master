@@ -1,6 +1,6 @@
 import type { ChangedPath } from '../../git/index.ts';
 import { type FileKind, type GraphNode, type GraphStore, fileKind } from '../../indexing/index.ts';
-import type { MergeRecord, RepositoryRecord } from '../../repositories/index.ts';
+import type { MergeRecord, RepositoryComparisonInput } from '../../repositories/index.ts';
 import { countLandedLines } from '../../git/index.ts';
 import { localGitPath, readMergeInventory } from '../../merges/index.ts';
 import { buildImpactReport } from '../impact/report.ts';
@@ -52,7 +52,7 @@ export type OverviewResult =
 export const shortRevision = (revision: string) => revision.slice(0, 7);
 
 export async function buildOverviewReport(
-  repository: RepositoryRecord,
+  repository: RepositoryComparisonInput,
   merge: MergeRecord,
   options: { gitRoot?: string; graph?: GraphStore },
 ): Promise<OverviewResult> {
@@ -117,7 +117,7 @@ export async function buildOverviewReport(
   };
 }
 
-async function readLineCounts(gitRoot: string | undefined, repository: RepositoryRecord, merge: MergeRecord) {
+async function readLineCounts(gitRoot: string | undefined, repository: RepositoryComparisonInput, merge: MergeRecord) {
   const path = localGitPath(gitRoot, repository);
   if (!path) return {};
   try {

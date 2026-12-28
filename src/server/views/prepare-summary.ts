@@ -2,7 +2,7 @@ import { buildImpactReport } from '../analysis/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
 import { isSourcePath } from '../indexing/index.ts';
 import { type PatchHunk, localGitPath, readFilePatch, readMergeInventory } from '../merges/index.ts';
-import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { type MergeRecord, type RepositoryComparisonInput, repositoryId } from '../repositories/index.ts';
 import { buildPrompt, promptBudget, systemPrompt } from '../summary/index.ts';
 
 const statusWords = { A: 'added', D: 'deleted', M: 'modified', T: 'type changed' } as const;
@@ -14,7 +14,7 @@ export interface SummaryInputOptions {
 }
 
 /** Reads what the model is asked about for one merge: its landed paths, changed lines and impact. */
-export function summaryInput(repository: RepositoryRecord, merge: MergeRecord, { gitRoot, graph, patchLimit }: SummaryInputOptions) {
+export function summaryInput(repository: RepositoryComparisonInput, merge: MergeRecord, { gitRoot, graph, patchLimit }: SummaryInputOptions) {
   return async () => {
     const inventory = await readMergeInventory(gitRoot, repository, merge);
     const repositoryPath = localGitPath(gitRoot, repository);
