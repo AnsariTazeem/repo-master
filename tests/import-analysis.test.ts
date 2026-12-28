@@ -231,8 +231,16 @@ test('a rate limit keeps the merges queued with the reset time, then the retry i
   const finished = store.repositories()[0];
   deepStrictEqual(
     finished.merges.map((merge) => merge.status),
-    ['ready', 'ready', 'ready', 'partial', 'partial', 'ready'],
+    ['ready', 'partial', 'ready', 'partial', 'partial', 'ready'],
   );
+  // A rate-limit recovery must produce the same exact comparisons and may not
+  // turn repeated subject strings or an unavailable branch point into full PR proof.
+  for (const merge of finished.merges) if (merge.status === 'partial') {
+    const pull = Object.values(landing.pulls).find(item => item.number === merge.number)!;
+    strictEqual(merge.basis, 'submitted-patch');
+    strictEqual(merge.before, landing.git('merge-base', '--all', pull.baseSha, pull.headSha));
+    strictEqual(merge.landed, pull.headSha);
+  }
   strictEqual(finished.merges.some((merge) => merge.reason), false);
 });
 

@@ -90,7 +90,7 @@ test('merges resolve with bounded concurrency and a bounded number of fetches', 
   enqueue();
   await importer.drain();
   strictEqual(repository().status, 'ready');
-  strictEqual(repository().merges.every((merge) => merge.status === 'ready' && merge.basis === 'squash'), true);
+  strictEqual(repository().merges.every((merge) => merge.status === 'ready' && !merge.basis && merge.label?.includes('first-parent')), true);
   ok(github.stats.peak <= 4, `peak ${github.stats.peak}`);
   ok(github.stats.peak >= 2, `peak ${github.stats.peak}`);
   // One fetch for the branch head and one per group of merges that are resolved together, far fewer than 30.

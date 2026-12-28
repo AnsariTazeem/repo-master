@@ -25,6 +25,10 @@ test('direct intake queues only the requested historical PR and preserves the no
     [prefix + '/pulls/77']: { merged_at: null },
     [prefix + '/pulls/8']: { ...routes[prefix + '/pulls/1'] as object, number: 8, base: { sha: remote.pulls.mergeCommit.baseSha, ref: 'release' } },
   });
+  // Advertised parents disagree with native Git, including a nonexistent commit.
+  // The actual importer must not update the row with its preliminary planned pins.
+  const commitRoute = prefix + '/commits/' + remote.expected.mergeCommit.landed;
+  routes[commitRoute] = { ...routes[commitRoute] as object, parents: [{ sha: 'f'.repeat(40) }, { sha: remote.pulls.mergeCommit.headSha }] };
   const { fetch, calls } = mockGithubFetch(routes);
   const github = createGithubClient({ fetch });
   const worker = createImporter({ store, github, gitRoot: root, remoteUrl: () => remote.path });
@@ -69,7 +73,11 @@ test('direct intake queues only the requested historical PR and preserves the no
   ok(store.releaseJob(lease, Date.now()));
   strictEqual(store.repositories()[0].status, 'ready');
   await worker.drain();
-  strictEqual((await exact(2)).json().merge.status, 'ready');
+  const submitted = (await exact(2)).json().merge;
+  strictEqual(submitted.status, 'partial');
+  strictEqual(submitted.basis, 'submitted-patch');
+  strictEqual(submitted.before, remote.pulls.squash.baseSha);
+  strictEqual(submitted.landed, remote.pulls.squash.headSha);
   deepStrictEqual(store.importCursor(1, 'main')?.oldest, { number: 3, mergedAt: '2026-02-03T00:00:00Z' });
   strictEqual(calls.filter(call => call.url.includes('state=closed')).length, 1);
   strictEqual((await exact(3)).json().merge.status, 'ready');

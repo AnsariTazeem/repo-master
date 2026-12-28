@@ -61,7 +61,7 @@ test('rejects invalid submissions and reports when importing is disabled', async
 });
 
 test('returns a queued repository promptly, then publishes every landed merge', async (context) => {
-  const { app, importer, post, calls } = setup(context);
+  const { app, importer, post, calls, remote } = setup(context);
   const response = await post({ url });
   strictEqual(response.statusCode, 202);
   deepStrictEqual(response.json(), {
@@ -77,15 +77,48 @@ test('returns a queued repository promptly, then publishes every landed merge', 
     body.merges.map((merge: { basis: string; status: string }) => [merge.basis, merge.status]),
     [
       ['merge-commit', 'ready'],
-      ['squash', 'ready'],
-      ['rebase', 'ready'],
+      ['submitted-patch', 'partial'],
+      [undefined, 'ready'],
       ['submitted-patch', 'partial'],
       ['submitted-patch', 'partial'],
-      ['squash', 'ready'],
+      [undefined, 'ready'],
     ],
   );
+  // Production clients display every 'partial' row as a submitted patch.
+  // API inventory and exact revisions must honor that contract, even where the native
+  // first parent is known but cannot stand for the entire multi-commit PR.
+  for (const row of body.merges) if (row.status === 'partial') {
+    strictEqual(row.basis, 'submitted-patch');
+    const pull = Object.values(remote.pulls).find(p => p.number === row.number)!;
+    strictEqual(row.before, remote.git('merge-base', '--all', pull.baseSha, pull.headSha));
+    strictEqual(row.landed, pull.headSha);
+  }
+  for (const n of [2, 6] as const) {
+    const route = '/api/repositories/acme/widgets/merges/' + n;
+    const row = (await app.inject(route)).json().merge;
+    if (n === 2) {
+      strictEqual(row.before, remote.pulls.squash.baseSha);
+      strictEqual(row.landed, remote.pulls.squash.headSha);
+      strictEqual(row.basis, 'submitted-patch');
+      strictEqual(row.label, 'Submitted patch: the landed range could not be proven');
+    } else {
+      const native = remote.expected.squash.landed;
+      const first = remote.git('cat-file', 'commit', native).split('\n').find(line => line.startsWith('parent '))!.slice(7);
+      strictEqual(row.before, first);
+      strictEqual(row.landed, native);
+      strictEqual(row.basis, undefined);
+      strictEqual(row.label, 'Landed first-parent comparison; merge method unverified');
+    }
+    const inventory = (await app.inject(route + '/inventory')).json();
+    strictEqual(inventory.state, 'available');
+    deepStrictEqual(inventory.files.map((f: { path: string }) => f.path), ['squash.txt']);
+  }
   strictEqual(body.merges[3].label, 'Submitted patch: the landed range could not be proven');
 
+  const verified = (await app.inject('/api/repositories/acme/widgets/merges/3')).json().merge;
+  strictEqual(verified.before, remote.expected.rebase.before);
+  strictEqual(verified.landed, remote.expected.rebase.landed);
+  strictEqual(verified.label, 'Landed range matches the submitted commits in order; merge method unverified');
   const inventory = (await app.inject('/api/repositories/acme/widgets/merges/3/inventory')).json();
   strictEqual(inventory.state, 'available');
   deepStrictEqual(inventory.files, [

@@ -301,11 +301,11 @@ export function createImporter({
           return 'lost';
         }
         const fetchable = batch.filter((item) => item.landing && item.pin && !item.error && Date.now() <= item.deadline);
-        let pinFailures: Map<number, ImportFailure>;
+        let pinned: Awaited<ReturnType<typeof pinBatch>>;
         try {
-          pinFailures = fetchable.length
+          pinned = fetchable.length
             ? await exclusive(() => pinBatch({ gitPath, remote }, fetchable.map((item) => item.pin!), () => measure(repositoryId, gitPath)))
-            : new Map<number, ImportFailure>();
+            : { failures: new Map(), verified: new Map() };
         } catch (error) {
           await settleAll();
           throw error;
@@ -320,15 +320,15 @@ export function createImporter({
           const { listed } = item;
           const failed = item.error
             ?? (item.landing && item.pin && Date.now() > item.deadline ? new MergeTimeout() : undefined)
-            ?? pinFailures.get(listed.number)
-            ?? (item.landing && item.pin ? undefined : new ImportFailure(unexpected, true));
+            ?? pinned.failures.get(listed.number)
+            ?? (pinned.verified.has(listed.number) ? undefined : new ImportFailure(unexpected, true));
           // Once one pull request hit the rate limit, the ones after it wait too, as they would have in order.
           if (rateLimit) {
             unresolved.push(listed);
             continue;
           }
           if (!failed) {
-            const published = store.publishImportedMerge(job, { ...mergeOf(listed), ...item.landing! }, now());
+            const published = store.publishImportedMerge(job, { ...mergeOf(listed), ...pinned.verified.get(listed.number)! }, now());
             if (!published) {
               await settleAll();
               return 'lost';
