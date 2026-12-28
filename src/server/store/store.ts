@@ -486,6 +486,8 @@ export interface Store extends CatalogSource, VisitorCollections {
   setDefaultBranch(job: Pick<ImportJob, 'id' | 'repositoryId'>, defaultBranch: string): void;
   /** Deletes a repository with its merges, jobs, cursors and graph snapshots. */
   removeRepository(owner: string, name: string, expectedArtifactKey?: string): boolean;
+  /** Rechecks the existing active-job protection atomically before logical cache eviction. */
+  evictRepository(owner: string, name: string, expectedArtifactKey?: string): boolean;
   /** Records the fetched tip of the tracked branch and makes the repository browsable. */
   setBrowsable(repositoryId: number, headRevision: string): void;
   /** True when the repository's branch tip is known. */
@@ -598,6 +600,35 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     summaries.removeRepository(repository);
     viewCache.removeRepository(repository);
   };
+  // This is the existing nomination policy, not a broader retention policy.
+  const evictionProtectedJob = `(
+    (j.kind NOT IN ('embed', 'summary', 'view') AND j.status IN ('queued', 'running'))
+    OR (j.kind = 'view' AND j.status = 'running' AND j.lease_expires_at > ?)
+  )`;
+  const protectedEvictionJob = db.prepare(`SELECT 1 FROM import_jobs j WHERE j.repository_id=? AND ${evictionProtectedJob} LIMIT 1`);
+  const removeCatalogRepository = (owner:string,name:string,expectedArtifactKey:string|undefined,eviction:boolean) =>
+    transaction(() => {
+      const matching=atAddress.all(owner,name);
+      if(matching.length>1)return false;
+      const row=matching[0];
+      if(!row){
+        if(eviction)return false;
+        // Only a new, unconfigured fixture orphan may be cleaned up by exact key.
+        // A missing verified slot or a registered retained key is never deletion authority.
+        const slug=owner+'/'+name;
+        if(!namespaceEnforced&&expectedArtifactKey===undefined&&!lifecycle.wasRetired(owner,name)&&!lifecycle.isRetainedKey(slug)){
+          clearDerived(slug);
+        }
+        return false;
+      }
+      if(row.owner!==owner||row.name!==name||row.identity_blocked===1||(row.artifact_key??undefined)!==expectedArtifactKey || (namespaceEnforced&&!row.artifact_key))return false;
+      // The nomination was a read outside this write transaction. A peer may
+      // have queued or claimed protected work since then. Refuse before any
+      // derived/catalogue writes, using the same policy and clock as selection.
+      if(eviction&&protectedEvictionJob.get(row.id,Date.now()))return false;
+      clearDerived(row.artifact_key!=null?'artifact:'+String(row.artifact_key):owner+'/'+name);
+      return db.prepare('DELETE FROM repositories WHERE id=?').run(row.id).changes===1;
+    });
   const conflict=()=>new AppError('conflict','Repository identity changed or could not be confirmed. Its saved contents were not reused.');
   const jobArtifact=(r:Record<string,unknown>)=> r.artifact_key==null?{}:{artifactKey:String(r.artifact_key),upstreamId:Number(r.upstream_id)};
   const toJob = (row: Record<string, unknown>, token: string): ImportJob => ({
@@ -1491,10 +1522,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           `SELECT owner, name, artifact_key FROM repositories r
            WHERE r.identity_blocked=0 AND NOT (owner = ? AND name = ?)
              AND NOT EXISTS (
-               SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND (
-                 (j.kind NOT IN ('embed', 'summary', 'view') AND j.status IN ('queued', 'running'))
-                 OR (j.kind = 'view' AND j.status = 'running' AND j.lease_expires_at > ?)
-               )
+               SELECT 1 FROM import_jobs j WHERE j.repository_id = r.id AND ${evictionProtectedJob}
              )
            ORDER BY COALESCE(last_used_at, 0), id LIMIT 1`,
         )
@@ -1502,24 +1530,8 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       return row ? { owner: String(row.owner), name: String(row.name), ...(row.artifact_key!=null && {artifactKey:String(row.artifact_key)}) } : undefined;
     },
 
-    removeRepository: (owner, name, expectedArtifactKey) =>
-      transaction(() => {
-        const matching=atAddress.all(owner,name);
-        if(matching.length>1)return false;
-        const row=matching[0];
-        if(!row){
-          // Only a new, unconfigured fixture orphan may be cleaned up by exact key.
-          // A missing verified slot or a registered retained key is never deletion authority.
-          const slug=owner+'/'+name;
-          if(!namespaceEnforced&&expectedArtifactKey===undefined&&!lifecycle.wasRetired(owner,name)&&!lifecycle.isRetainedKey(slug)){
-            clearDerived(slug);
-          }
-          return false;
-        }
-        if(row.owner!==owner||row.name!==name||row.identity_blocked===1||(row.artifact_key??undefined)!==expectedArtifactKey || (namespaceEnforced&&!row.artifact_key))return false;
-        clearDerived(row.artifact_key!=null?'artifact:'+String(row.artifact_key):owner+'/'+name);
-        return db.prepare('DELETE FROM repositories WHERE id=?').run(row.id).changes===1;
-      }),
+    removeRepository: (owner, name, expectedArtifactKey) => removeCatalogRepository(owner,name,expectedArtifactKey,false),
+    evictRepository: (owner, name, expectedArtifactKey) => removeCatalogRepository(owner,name,expectedArtifactKey,true),
 
     setRepositoryStatus: (repositoryId, status, reason) => {
       db.prepare('UPDATE repositories SET status = ?, failure_reason = ? WHERE id = ?').run(status, reason ?? null, repositoryId);

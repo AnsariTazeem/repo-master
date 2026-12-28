@@ -96,7 +96,7 @@ export function createImportService({
         );
       }
       const path = localRepositoryPath(gitRoot, victim);
-      if (!store.removeRepository(victim.owner, victim.name, victim.artifactKey)) {
+      if (!store.evictRepository(victim.owner, victim.name, victim.artifactKey)) {
         throw new RequestError('The repository collection changed during cleanup. Try again.', 'unavailable');
       }
       forgetWorkspaces(path);
