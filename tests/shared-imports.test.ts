@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/server/app.ts';
-import { directoryBytes } from '../src/server/git/index.ts';
+import { directoryBytes, inspectLandedChanges } from '../src/server/git/index.ts';
 import { createImportService } from '../src/server/jobs/import-service.ts';
 import { createImporter } from '../src/server/jobs/importer.ts';
 import { localRepositoryPath } from '../src/server/merges/index.ts';
@@ -244,15 +244,42 @@ test('an import that reaches its time limit ends as partial with the reason and 
   const stopped = store.repositories()[0];
   strictEqual(stopped.status, 'partial');
   ok(stopped.failureReason?.includes('time limit'), stopped.failureReason);
-  deepStrictEqual(stopped.merges.map((merge) => merge.status).sort(), ['queued', 'ready']);
+  // #2 is newest and must settle first. Its multiple submitted commits and
+  // differently identified native single-parent landing prove only the submitted
+  // comparison, not the full landed range. The one-millisecond repository limit
+  // must still leave #1 queued with no published comparison pins.
+  deepStrictEqual(stopped.merges.map(({ number, status }) => [number, status]), [[1, 'queued'], [2, 'partial']]);
+  const waiting = stopped.merges.find(m => m.number === 1)!;
+  strictEqual(waiting.before, '');
+  strictEqual(waiting.landed, '');
+  const submitted = small.pulls.squash;
+  const branchPoint = small.git('merge-base', '--all', submitted.baseSha, submitted.headSha);
+  const submittedPins = stopped.merges.find(m => m.number === 2)!;
+  strictEqual(submittedPins.basis, 'submitted-patch');
+  strictEqual(submittedPins.before, branchPoint);
+  strictEqual(submittedPins.landed, submitted.headSha);
+  strictEqual(submittedPins.label, 'Submitted patch: the landed range could not be proven');
+  deepStrictEqual((await inspectLandedChanges(localRepositoryPath(root, stopped), submittedPins.before, submittedPins.landed)).files.map(f => f.path), ['squash.txt']);
 
   budget = { repositoryMs: 0 };
   importer = make();
   await createImportService({ store, github, importer, gitRoot: root }).submit({ url: 'https://github.com/acme/b1' }, 'ann');
   await importer.idle();
   const resumed = store.repositories()[0];
-  deepStrictEqual(resumed.merges.map((merge) => merge.status), ['ready', 'ready']);
-  strictEqual(resumed.status, 'ready');
+  deepStrictEqual(resumed.merges.map(({ number, status }) => [number, status]), [[1, 'ready'], [2, 'partial']]);
+  const preserved = resumed.merges.find(m => m.number === 2)!;
+  deepStrictEqual([preserved.before, preserved.landed, preserved.basis, preserved.label],
+    [branchPoint, submitted.headSha, 'submitted-patch', submittedPins.label]);
+  const landed = small.pulls.mergeCommit.mergeCommit!;
+  const realFirst = small.git('cat-file', 'commit', landed).split('\n').find(line => line.startsWith('parent '))!.slice(7);
+  const exact = resumed.merges.find(m => m.number === 1)!;
+  strictEqual(exact.before, realFirst);
+  strictEqual(exact.landed, landed);
+  strictEqual(exact.basis, 'merge-commit');
+  deepStrictEqual((await inspectLandedChanges(localRepositoryPath(root, resumed), exact.before, exact.landed)).files.map(f => f.path), ['merged.txt']);
+  strictEqual(resumed.status, 'partial');
+  ok(resumed.failureReason?.includes('uses the submitted patch'), resumed.failureReason);
+  ok(!resumed.failureReason?.includes('time limit'), resumed.failureReason);
 });
 
 /** Git processes started for a directory that are still running. */

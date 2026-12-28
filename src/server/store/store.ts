@@ -5,7 +5,7 @@ import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIde
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
 import { assertRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -502,15 +502,18 @@ export interface Store extends CatalogSource, VisitorCollections {
 
 export function openStore(path: string = defaultDatabasePath, seed: RepositoryRecord[] = [], options: { verifiedRuntime?: boolean } = {}): Store {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  // A crash may leave committed pages in the WAL. Read the SQLite snapshot
+  // before opening a writable handle that could checkpoint it on close.
+  if (path !== ':memory:' && existsSync(path + '-wal')) {
+    const probe = new DatabaseSync(path, { readOnly: true, timeout: 500 });
+    try { supportedSchemaVersion(probe); } finally { probe.close(); }
+  }
   const db = new DatabaseSync(path, { timeout: 500 });
   let namespaceEnforced=false;
   try {
+    supportedSchemaVersion(db);
     db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-    migrate(db,options.verifiedRuntime===true);
-    const marker=db.prepare('SELECT format,enforced FROM repository_namespace_settings WHERE id=1').get();
-    if(marker?.format!=='virtual-v24')throw new Error('Unsupported repository namespace format; use a verified compatible database.');
-    if(options.verifiedRuntime)db.prepare('UPDATE repository_namespace_settings SET enforced=1 WHERE id=1').run();
-    namespaceEnforced=options.verifiedRuntime===true||marker.enforced===1;
+    namespaceEnforced = migrate(db, options.verifiedRuntime === true);
     if (namespaceEnforced&&seed.length)throw new Error('A verified runtime cannot seed unverified repository content.');
     if (seed.length) seedCatalog(db, seed);
   } catch (error) {
@@ -1636,19 +1639,32 @@ export async function releaseLockedJob(store: Store, job: JobLease, runAfter: nu
   } while (performance.now() < deadline);
 }
 
-function migrate(db: DatabaseSync,verifiedRuntime=false) {
-  const versionStatement = db.prepare('PRAGMA user_version');
-  const current = () => Number(versionStatement.get()?.user_version ?? 0);
-  if (current() >= migrations.length) return;
+function supportedSchemaVersion(db: DatabaseSync): number {
+  const version = db.prepare('PRAGMA user_version').get()?.user_version;
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0 || version > migrations.length) {
+    throw new Error('Unsupported database schema version; use a compatible release or a verified backup.');
+  }
+  return version;
+}
+
+function migrate(db: DatabaseSync, verifiedRuntime: boolean): boolean {
   db.exec('BEGIN IMMEDIATE');
   try {
-    // A second process may have migrated while we waited for the write lock.
-    for (let version = current(); version < migrations.length; version += 1) {
+    // A peer may have migrated while this handle waited for the writer lock.
+    // Check under the same lock used to change the schema and namespace.
+    for (let version = supportedSchemaVersion(db); version < migrations.length; version += 1) {
       db.exec(migrations[version]);
-      db.exec(`PRAGMA user_version = ${version + 1}`);
+      db.exec('PRAGMA user_version = ' + (version + 1));
     }
-    if(verifiedRuntime)db.prepare('UPDATE repository_namespace_settings SET enforced=1 WHERE id=1').run();
+    const marker = db.prepare('SELECT format,enforced FROM repository_namespace_settings WHERE id=1').get();
+    if (marker?.format !== 'virtual-v24') {
+      throw new Error('Unsupported repository namespace format; use a verified compatible database.');
+    }
+    if (verifiedRuntime && marker.enforced !== 1) {
+      db.prepare('UPDATE repository_namespace_settings SET enforced=1 WHERE id=1').run();
+    }
     db.exec('COMMIT');
+    return verifiedRuntime || marker.enforced === 1;
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
