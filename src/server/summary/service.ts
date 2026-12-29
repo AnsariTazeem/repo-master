@@ -19,6 +19,12 @@ export type SummaryOutcome =
   | { state: 'ready'; summary: PullRequestSummary; model: string; generatedAt: string; cached: boolean }
   | { state: 'fallback'; reason: 'unavailable' | 'visitor-cap' | 'daily-budget'; message: string };
 
+// Exactly the existing wire shape. The internal singleton lets the view avoid
+// holding one request's transient pressure as a failure for the entire revision.
+export const transientAdmissionFallback = Object.freeze({
+  state: 'fallback', reason: 'unavailable', message: unavailableMessage,
+} as const);
+
 export interface SummaryRequest {
   repository: string;
   merge: number;
@@ -27,8 +33,8 @@ export interface SummaryRequest {
   regenerate?: boolean;
   /** Reads the merge's landed paths and the user message; called only when a model call is needed. */
   prepare: () => Promise<{ paths: ReadonlySet<string>; prompt: string; system: string } | undefined>;
-  /** Takes one of the visitor's daily generations; returns the seconds to wait when none is left. */
-  takeVisitorCap: () => number | undefined;
+  /** A personal wait is distinct from shared admission pressure. */
+  takeVisitorCap: () => number | 'busy' | undefined;
 }
 
 export interface SummaryServiceOptions {
@@ -122,7 +128,9 @@ export function createSummaryService(options: SummaryServiceOptions) {
       const running = inflight.get(key);
       if (running) { const outcome = await running; assertRepositoryFence(); return outcome; }
       const work=withProviderResultStorage('chat',null,async storage=>{
-        if(request.takeVisitorCap()!==undefined)return {state:'fallback',reason:'visitor-cap',message:capMessage} as SummaryOutcome;
+        const admission = request.takeVisitorCap();
+        if (admission === 'busy') return transientAdmissionFallback;
+        if (admission !== undefined) return { state: 'fallback', reason: 'visitor-cap', message: capMessage } as const;
         return generate(request,key,model,storage);
       }).finally(()=>inflight.delete(key));
       inflight.set(key, work);
