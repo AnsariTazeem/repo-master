@@ -50,7 +50,8 @@ export async function streamTreePaths(repository: string, revision: string, { di
   try{
     const code=await wait;
     if(!stoppedBy&&code!==0)throw new Error('Git could not list the tree: '+(failure.trim()||'exit '+code));
-    if(!stoppedBy&&rest)accept(rest);
+    // A successful -z listing still has to end at a complete NUL-delimited path.
+    if(!stoppedBy&&rest)throw new Error('Git returned an incomplete tree path frame.');
     return {paths,...(stoppedBy?{stoppedBy}:{})};
   }finally{clearTimeout(timer);}
 }

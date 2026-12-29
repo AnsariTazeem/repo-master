@@ -10,11 +10,20 @@ export { isSourcePath, sourceExtensions };
 /** Most files and longest time spent listing one revision's tree. */
 const listingLimits = { limit: 2_000_000, timeoutMs: 120_000 };
 
-/** Lists the blob paths of a commit straight from Git objects, streamed so a very large tree is never buffered whole. */
-export async function listRevisionFiles(repository: string, commit: string): Promise<string[]> {
+/** Lists the entire revision tree, or fails rather than returning a prefix as a complete inventory.
+ * An internal caller may use a smaller budget; the normal ceiling is unchanged.
+ */
+export async function listRevisionFiles(repository: string, commit: string, limits = listingLimits): Promise<string[]> {
   if (!commitPattern.test(commit)) throw new Error('Revision must be a full lowercase Git commit ID');
+  if (!Number.isSafeInteger(limits.limit) || limits.limit < 1 || !Number.isSafeInteger(limits.timeoutMs) || limits.timeoutMs < 1)
+    throw new Error('Invalid revision file listing budget.');
   await requireCommit(repository, commit);
-  return (await streamTreePaths(repository, commit, listingLimits)).paths;
+  const listing = await streamTreePaths(repository, commit, {
+    limit: Math.min(listingLimits.limit, limits.limit), timeoutMs: Math.min(listingLimits.timeoutMs, limits.timeoutMs),
+  });
+  if (listing.stoppedBy === 'files') throw new Error('The revision file inventory exceeded its file limit.');
+  if (listing.stoppedBy === 'time') throw new Error('The revision file inventory exceeded its time limit.');
+  return listing.paths;
 }
 
 export interface RevisionBlob {
