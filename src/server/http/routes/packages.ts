@@ -52,6 +52,10 @@ export function registerPackageRoutes(app: FastifyInstance, { find, gitRoot, map
       const page = await streamTreePaths(path, revision, { directory, skip: offset, limit: limit + 1, timeoutMs: workspaceBudget.timeMs }).catch(() => {
         throw new AppError('not-found', 'The package could not be read from the local Git data');
       });
+      // A lookahead path proves another page even if listing stops immediately after it.
+      // Otherwise only a successful end of the Git stream can prove the terminal page.
+      if (page.stoppedBy && page.paths.length <= limit)
+        throw new AppError('unavailable', 'The package file listing did not finish. Try again.');
       const files = page.paths.slice(0, limit);
       return {
         repository: repositoryId(repository),
