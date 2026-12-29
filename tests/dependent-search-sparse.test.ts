@@ -54,23 +54,46 @@ for (const scoped of [false, true]) {
     const nativeResult = spawnSync(git, ['-C', local, 'grep', '-l', '-z', '-I', '-F', '--no-color',
       '-e', '/target', revision, '--', '*.ts'], { env, encoding: 'utf8' });
     ok(nativeResult.stderr.length > 0, 'fixture must expose the real unreadable-blob diagnostic');
+    let fenceChecks = 0;
     const proof = async () => {
       const before = [...await missingBlobIds(local, revision)].sort();
       ok(before.includes(missingOid), 'eligible source was absent before the search');
       const objects = native(['count-objects', '-v']);
+      const baselineStart = fenceChecks;
       const found = await searchRevision(local, revision, [{ patterns: ['/target'], extensions: ['.ts'] }]);
+      const baselineChecks = fenceChecks - baselineStart;
       deepStrictEqual([...found.paths].sort(), ['src/a-present.ts']);
       equal(found.notDownloaded, 2, 'count each eligible unreadable path, not one shared object or the generated path');
       equal(found.oversized, 0);
       const none = await searchRevision(local, revision, [{ patterns: ['not-a-match'], extensions: ['.ts'] }]);
       deepStrictEqual([...none.paths], []);
       equal(none.notDownloaded, 2, 'no resident match must not mean all eligible files were searched');
+      const many = [...Array.from({length: 2_400}, (_, i) => 'generated-prefix-'+i+'/target'), '/target'];
+      const groups = [
+        { patterns: many, extensions: ['.ts'] },
+        { patterns: ['unrelated'], extensions: ['.ts'], words: true },
+      ];
+      const knownMissingStart = fenceChecks;
+      const noSpeculation = await searchRevision(local, revision, groups, false);
+      const knownMissingChecks = fenceChecks - knownMissingStart;
+      deepStrictEqual([...noSpeculation.paths].sort(), ['src/a-present.ts', 'src/b-resident-unmatched.ts']);
+      equal(noSpeculation.notDownloaded, 2, 'known missing data uses original sparse diagnostic coverage');
+      equal(noSpeculation.oversized, 0);
+      if (scoped) {
+        equal(knownMissingChecks, baselineChecks, 'known missing input performs the original native and sparse proof checks, with no speculative plan or read');
+        const uncertainStart = fenceChecks;
+        const compact = await searchRevision(local, revision, groups, true);
+        deepStrictEqual([...compact.paths].sort(), [...noSpeculation.paths].sort());
+        equal(compact.notDownloaded, noSpeculation.notDownloaded, 'speculation cannot hide original sparse diagnostic coverage');
+        equal(compact.oversized, noSpeculation.oversized);
+        ok(fenceChecks - uncertainStart > knownMissingChecks, 'enabled but unproven source state still exercises original native replay');
+      }
       deepStrictEqual([...await missingBlobIds(local, revision)].sort(), before);
       equal(native(['count-objects', '-v']), objects, 'passive search must not add any Git object or pack');
     };
     if (scoped) {
       const controller = new AbortController();
-      await withRepositoryFence({ repository: 'acme/widgets', dataKey: 'artifact:' + artifact, signal: controller.signal, assert() {} }, proof);
+      await withRepositoryFence({ repository: 'acme/widgets', dataKey: 'artifact:' + artifact, signal: controller.signal, assert() { fenceChecks++; } }, proof);
     } else await proof();
   });
 }

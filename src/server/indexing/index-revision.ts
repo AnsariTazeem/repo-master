@@ -204,6 +204,10 @@ export async function buildRevisionSnapshot(
   };
 
   await load(seeds.filter(isIndexInput));
+  // load() already resolved this per-revision missing-object memo, after
+  // source preparation. Avoid extra speculative native work for known sparse
+  // data, without another Git query or any completeness assumption.
+  const mayCompactSearches = (await notStored()).size === 0;
   for (const path of seeds) if (!inputs.has(path)) inputs.set(path, { path });
 
   const assemble = (): GraphFacts => buildGraph([...inputs.values()], revisionPaths, monorepo?.locator);
@@ -258,7 +262,7 @@ export async function buildRevisionSnapshot(
       const input = inputs.get(path);
       return { path, ...(input?.parsed?.kind === 'adapter' ? { unit: input.parsed.source.parsed.unit } : {}) };
     });
-    const outcome = await searchRevision(repositoryPath, commit, searchGroups(infos, monorepo?.locator));
+    const outcome = await searchRevision(repositoryPath, commit, searchGroups(infos, monorepo?.locator), mayCompactSearches);
     notDownloaded = Math.max(notDownloaded, outcome.notDownloaded);
     oversized = Math.max(oversized, outcome.oversized);
     const found = new Set([...outcome.paths, ...siblingCandidates(infos, revisionPaths)]);
