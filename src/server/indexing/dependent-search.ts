@@ -1,8 +1,10 @@
 // Finds the files that may import a set of changed files, without reading the whole repository: one `git grep` over
 // the pinned revision for the specifiers other files would use to name them. Candidates are checked later by parsing.
 import { posix } from 'node:path';
-import { spawnScopedGitRead } from '../git/index.ts';
-import { assertRequiredRepositoryFence } from '../access/index.ts';
+import { hasPortableGitLocale } from '../config/index.ts';
+import { isRegisteredLocalCheckout, spawnScopedGitRead } from '../git/index.ts';
+import { assertRequiredRepositoryFence, currentRepositoryFence } from '../access/index.ts';
+import { fixedLiteralChunkSize, pruneLiteralPatterns } from './literal-dominance.ts';
 import { type FetchLimits, fetchBlobs, missingBlobIds, runGit } from '../git/index.ts';
 import { classifyPath, fileKind, isIndexInput } from './file-kinds.ts';
 import { adapterConfigured } from './languages/index.ts';
@@ -121,13 +123,18 @@ export function siblingCandidates(seeds: readonly SearchSeed[], revisionPaths: r
   });
 }
 
-const patternsPerCommand = 2000;
+const nativeOutputBytes = 64 * 1024 * 1024;
+// Speculative work is smaller than the original per-command output bound.
+// No candidate group is accumulated without independently bounding its raw
+// records and actual bytes; the ordinary native path retains its old limit.
+const compactOutputBytes = 8 * 1024 * 1024;
+const compactOutputRecords = 32_768;
 
 /** True for paths that are build output or vendored code, which never count as importers. */
 export const isGeneratedPath = (path: string) => classifyPath(path) === 'generated';
 
 export interface SearchOutcome {
-  /** Paths whose contents matched. */
+  /** Unordered membership of paths whose contents matched. */
   paths: Set<string>;
   /** Source files whose contents are not stored locally and so could not be searched. */
   notDownloaded: number;
@@ -138,26 +145,97 @@ export interface SearchOutcome {
  * Searches the files of one commit. Uses `git grep`; when the repository lacks some file contents, searches the
  * contents it has and counts the files it could not read.
  */
-export async function searchRevision(repository: string, commit: string, groups: readonly SearchGroup[]): Promise<SearchOutcome> {
+export async function searchRevision(repository: string, commit: string, groups: readonly SearchGroup[],
+  allowLiteralCompaction = true): Promise<SearchOutcome> {
   const paths = new Set<string>();
   let incomplete = false;
   for (const group of groups) {
-    for (let index = 0; index < group.patterns.length; index += patternsPerCommand) {
-      const chunk = group.patterns.slice(index, index + patternsPerCommand);
-      const found = await gitGrep(repository, commit, chunk, group.extensions, group.words);
-      if (found === undefined) {
-        incomplete = true;
-        break;
-      }
-      for (const path of found) paths.add(path);
+    // Only the verified Linux native command path has the measured argv,
+    // locale and process bounds. All other callers keep their original work.
+    const read: NativeGrepRead = (terms, bound) => gitGrep(repository, commit, terms, group.extensions, group.words, bound);
+    // Existing source availability observations can conservatively decline
+    // this speculation. Zero known missing objects is not a completeness
+    // certificate; all original native diagnostic and replay checks remain.
+    const compacted = allowLiteralCompaction && !group.words && group.patterns.length > fixedLiteralChunkSize &&
+      supportsLiteralCompaction(repository) ? await tryCompactFixedGroup(group.patterns, paths, read) : undefined;
+    const complete = compacted ?? await searchFixedGroup(group.patterns, undefined, paths, read);
+    if (!complete) {
+      incomplete = true;
+      break;
     }
-    if (incomplete) break;
   }
   if (!incomplete) return { paths, notDownloaded: 0, oversized: 0 };
   return scanPresent(repository, commit, groups);
 }
 
-async function gitGrep(repository: string, commit: string, patterns: string[], extensions: string[], words = false): Promise<string[] | undefined> {
+/** Production verified Git uses a scrubbed C locale. The explicit local
+ * fixture capability inherits its environment; limit it to the independently
+ * exercised C/C.UTF-8 locale family, leaving all other contexts unchanged.
+ */
+function supportsLiteralCompaction(repository: string): boolean {
+  if (process.platform !== 'linux' || !currentRepositoryFence()) return false;
+  if (!isRegisteredLocalCheckout(repository)) return true;
+  return hasPortableGitLocale();
+}
+
+type NativeGrepBound = { bytes: number; records: number };
+type NativeGrepResult = { paths: string[]; rawBytes: number };
+type NativeGrepRead = (patterns: string[], bound?: NativeGrepBound) => Promise<NativeGrepResult | undefined>;
+
+// One additional speculative result/plan arena per process. The ordinary
+// native path never waits for this capacity or shares results with another job.
+let compacting = false;
+export async function tryCompactFixedGroup(original: string[], paths: Set<string>, read: NativeGrepRead): Promise<boolean | undefined> {
+  if (compacting) return undefined;
+  compacting = true;
+  try {
+    const candidate = await pruneLiteralPatterns(original);
+    if (!candidate || Math.ceil(candidate.length / fixedLiteralChunkSize) >= Math.ceil(original.length / fixedLiteralChunkSize)) return undefined;
+    return await searchFixedGroup(original, candidate, paths, read);
+  } finally {
+    compacting = false;
+  }
+}
+
+/** Keep the old native groups as the authority for native-vs-sparse fallback.
+ * A compacted OR can redistribute matches between chunks. Every original
+ * chunk's path set is a subset of the compacted union. Summed raw stdout bytes
+ * (including duplicate records) upper bound each original chunk's output.
+ * If not certified, discard the speculative group and replay exact old chunks.
+ * Exceptions, including access loss, cancellation and native timeout, propagate.
+ */
+export async function searchFixedGroup(original: string[], compacted: string[] | undefined,
+  paths: Set<string>, read: NativeGrepRead): Promise<boolean> {
+  if (compacted?.length) {
+    const staged = new Set<string>();
+    let rawBytes = 0, records = 0, certified = true;
+    for (let index = 0; index < compacted.length; index += fixedLiteralChunkSize) {
+      const result = await read(compacted.slice(index, index + fixedLiteralChunkSize), {
+        bytes: compactOutputBytes - rawBytes, records: compactOutputRecords - records,
+      });
+      if (result === undefined) { certified = false; break; }
+      rawBytes += result.rawBytes;
+      records += result.paths.length;
+      if (rawBytes > compactOutputBytes || records > compactOutputRecords) { certified = false; break; }
+      for (const path of result.paths) staged.add(path);
+    }
+    if (certified) {
+      assertRequiredRepositoryFence();
+      for (const path of staged) paths.add(path);
+      assertRequiredRepositoryFence();
+      return true;
+    }
+  }
+  for (let index = 0; index < original.length; index += fixedLiteralChunkSize) {
+    const result = await read(original.slice(index, index + fixedLiteralChunkSize));
+    if (result === undefined) return false;
+    for (const path of result.paths) paths.add(path);
+  }
+  return true;
+}
+
+async function gitGrep(repository: string, commit: string, patterns: string[], extensions: string[], words = false,
+  bound?: NativeGrepBound): Promise<NativeGrepResult | undefined> {
   const args = [
     'grep', '-l', '-z', '-I', '-F', '--no-color', ...(words ? ['-w'] : []),
     ...patterns.flatMap((pattern) => ['-e', pattern]),
@@ -171,7 +249,7 @@ async function gitGrep(repository: string, commit: string, patterns: string[], e
   child.stdout.on('data',(chunk:Buffer)=>{
     if(overflow)return;
     bytes+=chunk.length;
-    if(bytes>64*1024*1024){overflow=true;stop();return;}
+    if(bytes > (bound?.bytes ?? nativeOutputBytes)){overflow=true;stop();return;}
     chunks.push(chunk);
   });
   // Some Git versions emit an unreadable-blob diagnostic and still return
@@ -186,9 +264,34 @@ async function gitGrep(repository: string, commit: string, patterns: string[], e
   }
   assertRequiredRepositoryFence();
   if(overflow||diagnostic||(code!==0&&code!==1))return undefined;
+  const output = Buffer.concat(chunks);
   const prefix=commit+':';
-  return Buffer.concat(chunks).toString('utf8').split('\0').filter(Boolean)
+  if (bound) {
+    // Certify raw record shape/count before splitting into JS strings. Do not
+    // infer output byte size from decoded Unicode path lengths.
+    if (!validCompactGrepOutput(output, prefix, code, bound.records)) return undefined;
+    assertRequiredRepositoryFence();
+  }
+  const paths = output.toString('utf8').split('\0').filter(Boolean)
     .map(entry=>entry.startsWith(prefix)?entry.slice(prefix.length):entry);
+  return { paths, rawBytes: bytes };
+}
+
+/** Only speculative results need this additional raw-output certificate.
+ * Any inconsistency defers to the unchanged original native decoder/replay.
+ */
+export function validCompactGrepOutput(output: Buffer, prefix: string, code: number | null, maxRecords: number): boolean {
+  if (code === 1) return output.length === 0;
+  if (code !== 0 || !output.length) return false;
+  const pinnedPrefix = Buffer.from(prefix);
+  let records = 0, offset = 0;
+  while (offset < output.length) {
+    const end = output.indexOf(0, offset);
+    if (end <= offset + pinnedPrefix.length || ++records > maxRecords ||
+      !output.subarray(offset, offset + pinnedPrefix.length).equals(pinnedPrefix)) return false;
+    offset = end + 1;
+  }
+  return true;
 }
 
 const scanChunk = 24;

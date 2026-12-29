@@ -189,5 +189,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
+/** Registered local Git inherits its locale. Decline the optimization if any
+ * relevant setting is outside the validated C-family, even if another wins. */
+export function hasPortableGitLocale(
+  env: Readonly<Partial<Record<'LC_ALL' | 'LC_CTYPE' | 'LC_COLLATE' | 'LANG', string>>> = process.env,
+): boolean {
+  const locale = /^(?:C|POSIX|C\.UTF-?8)$/i;
+  return [env.LC_ALL, env.LC_CTYPE, env.LC_COLLATE, env.LANG].every(value => !value || locale.test(value));
+}
+
 /** A copy of the process environment, for child processes that must inherit it. */
 export const inheritedEnvironment = (): NodeJS.ProcessEnv => ({ ...process.env });

@@ -19,6 +19,7 @@ export {
   defaultSieModel,
   defaultSieUrl,
   defaultWorkerCount,
+  hasPortableGitLocale,
   inheritedEnvironment,
   loadConfig,
   maxWorkerCount,

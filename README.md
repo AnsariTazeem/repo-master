@@ -81,6 +81,17 @@ Every variable is optional. Invalid numbers fall back to the default, except `PO
 | `ORIGIN_SECRET` | unset | When set, API requests must carry this value in the `x-origin-secret` header. |
 | `REPO_MASTER_TRUST_PROXY` | unset | `true` or `1` reads the client address from `x-forwarded-for`. Any other header name reads that header. |
 
+### Git locale
+
+Registered local repositories inherit the Git process locale. A search optimization is used only when every locale value below is unset, empty, or a C-family locale (C, POSIX, or C.UTF-8). Other locales use the ordinary search. Verified public repositories run Git with a fixed C locale; no host setting is needed for them.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LC_ALL` | unset | Locale override for all categories. |
+| `LC_CTYPE` | unset | Character classification and encoding. |
+| `LC_COLLATE` | unset | String collation order. |
+| `LANG` | unset | Default locale when no category overrides it. |
+
 ### Imports and limits
 
 | Variable | Default | Meaning |
