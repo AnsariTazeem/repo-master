@@ -7,7 +7,7 @@ import type { ImpactResult, OverviewResult } from '../analysis/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
 import { type IndexStatusBody, type MergeInventory, indexStatusBody, readMergeInventory } from '../merges/index.ts';
 import { type CatalogSource, type MergeRecord, type RepositorySummaryRecord, type RepositoryComparisonInput, repositoryId, useRepository } from '../repositories/index.ts';
-import type { SummaryOutcome, SummaryService } from '../summary/index.ts';
+import { transientAdmissionFallback, type SummaryOutcome, type SummaryRequest, type SummaryService } from '../summary/index.ts';
 import type { ViewCache, ViewKey } from './cache.ts';
 import { summaryInput } from './prepare-summary.ts';
 
@@ -134,7 +134,7 @@ export function createViewService(options: ViewServiceOptions) {
   });
 
   /** Writes the summary, or joins the write already running for the same revision. */
-  function write(repository: RepositorySummaryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<SummaryOutcome> {
+  function write(repository: RepositorySummaryRecord, merge: MergeRecord, takeVisitorCap: SummaryRequest['takeVisitorCap']): Promise<SummaryOutcome> {
     assertRepositoryFence();
     const key = summaries!.cacheKey(request(repository, merge));
     const running = writing.get(key);
@@ -147,7 +147,7 @@ export function createViewService(options: ViewServiceOptions) {
       })
       .then((outcome) => {
         assertRepositoryFence();
-        if (outcome.state === 'fallback' && outcome.reason !== 'visitor-cap') failed.set(key, { outcome, until: now() + failureHoldMs });
+        if (outcome.state === 'fallback' && outcome.reason !== 'visitor-cap' && outcome !== transientAdmissionFallback) failed.set(key, { outcome, until: now() + failureHoldMs });
         return outcome;
       })
       .finally(() => writing.delete(key));
@@ -161,7 +161,7 @@ export function createViewService(options: ViewServiceOptions) {
     return stored && { state: 'ready', summary: stored.summary, model: stored.model, generatedAt: stored.generatedAt };
   }
 
-  async function summaryOf(repository: RepositorySummaryRecord, merge: MergeRecord, takeVisitorCap: () => number | undefined): Promise<ViewSummary> {
+  async function summaryOf(repository: RepositorySummaryRecord, merge: MergeRecord, takeVisitorCap: SummaryRequest['takeVisitorCap']): Promise<ViewSummary> {
     assertRepositoryFence();
     if (!summaries) return unavailable;
     const stored = storedSummary(repository, merge);
@@ -210,7 +210,7 @@ export function createViewService(options: ViewServiceOptions) {
     async view(
       repository: RepositoryComparisonInput,
       merge: MergeRecord,
-      { takeVisitorCap = () => undefined as number | undefined } = {},
+      { takeVisitorCap = () => undefined }: { takeVisitorCap?: SummaryRequest['takeVisitorCap'] } = {},
     ): Promise<MergeViewResult> {
       const { done, shared } = await getParts(repository, merge);
       if (done.source === 'cache' || shared) stats.hits += 1;

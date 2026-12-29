@@ -60,7 +60,7 @@ export function registerMergeRoutes(app: FastifyInstance, { findMerge, gitRoot, 
     if (resolved.state === 'unavailable') return resolved.body;
     const { repository, merge } = resolved;
     queue?.prioritize(repository.owner, repository.name, merge.number);
-    const result = await views.view(repository, merge, { takeVisitorCap: () => limiter.takeDaily('overviewDaily', request) });
+    const result = await views.view(repository, merge, { takeVisitorCap: () => limiter.takeOverview(request) });
     const body = await encodeBody(JSON.stringify(result.view), request.headers['accept-encoding']);
     reply
       .header('content-type', 'application/json; charset=utf-8')
@@ -100,7 +100,7 @@ export function registerMergeRoutes(app: FastifyInstance, { findMerge, gitRoot, 
       before: merge.before,
       landed: merge.landed,
       regenerate,
-      takeVisitorCap: () => limiter.takeDaily('overviewDaily', request),
+      takeVisitorCap: () => limiter.takeOverview(request),
       prepare: summaryInput(repository, merge, { gitRoot, graph, patchLimit }),
     });
     return { repository: id, merge: merge.number, ...outcome };
