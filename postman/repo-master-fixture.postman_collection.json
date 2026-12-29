@@ -1,0 +1,1637 @@
+{
+  "info": {
+    "name": "Repo Master - optional fixture operations",
+    "description": "Manual requests for a separately prepared disposable test workspace. Opt-in is required; do not treat a skipped request or a 200 pending report as end-to-end success.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Collection",
+      "item": [
+        {
+          "name": "listRepositories",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Collection envelope\", () => pm.expect(pm.response.json().repositories).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories"
+              ]
+            },
+            "description": "Read the anonymous visitor collection and saved addresses; an absent cookie starts a new session. Unverified saved entries do not expose content."
+          },
+          "response": []
+        },
+        {
+          "name": "importRepository",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"repositoryUrl\") ?? \"\").trim()) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 202\", () => pm.response.to.have.status(202));",
+                  "pm.test(\"Accepted repository receipt\", () => pm.expect(pm.response.json().repository).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories"
+              ]
+            },
+            "description": "Explicitly submit a public GitHub repository or PR import. 202 means accepted, not imported, indexed or a current visibility grant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"url\": \"{{repositoryUrl}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "verifyRepository",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Verification receipt\", () => pm.expect(pm.response.json()).to.deep.equal({state:\"verified\"}));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/access",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "access"
+              ]
+            },
+            "description": "Explicit verification of an existing saved member. The visitor cookie alone is not a grant."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Optional cleanup",
+      "item": [
+        {
+          "name": "removeRepository",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (pm.environment.get(\"allowFixtureCleanup\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}"
+              ]
+            },
+            "description": "Remove this repository from the current visitor collection and forget its grant. This is a mutation; never run against a retained workspace."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "History",
+      "item": [
+        {
+          "name": "listMerges",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges?limit=30",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "30"
+                }
+              ]
+            },
+            "description": "List history. With limit, cursor or q, returns newest-first bounded pages; no parameters retains compatibility full list. Limit is positive and clamped to at most 100."
+          },
+          "response": []
+        },
+        {
+          "name": "loadOlderMerges",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 202\", () => pm.response.to.have.status(202));",
+                  "pm.test(\"Accepted repository receipt\", () => pm.expect(pm.response.json().repository).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/older",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "older"
+              ]
+            },
+            "description": "Queue an older merged-PR window for the verified workspace."
+          },
+          "response": []
+        },
+        {
+          "name": "getMerge",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}"
+              ]
+            },
+            "description": "Read one exact PR number whether or not present in the current list."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "item": [
+        {
+          "name": "getInventory",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/inventory",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "inventory"
+              ]
+            },
+            "description": "Read changed paths for the exact before and landed pair; unavailable is a valid 200 body, optional line counts depend on resident source."
+          },
+          "response": []
+        },
+        {
+          "name": "getIndexStatus",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/status",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "status"
+              ]
+            },
+            "description": "Read current index state; no claim that a queued/imported comparison is fully analyzed. May prioritize eligible work; a failed index status may have HTTP 200."
+          },
+          "response": []
+        },
+        {
+          "name": "getOverview",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/overview",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "overview"
+              ]
+            },
+            "description": "Read computed overview for the pinned pair. May return indexing or unavailable and may prepare analysis when background indexing is disabled."
+          },
+          "response": []
+        },
+        {
+          "name": "getMergeView",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/view",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "view"
+              ]
+            },
+            "description": "Read combined PR view with honest independently pending summary/report states. May compute or trigger generation subject to current access and limits; optional ETag is conditional on authorization. A summary fallback is a successful HTTP response with the reason stated in its body, not by itself an unavailable HTTP error."
+          },
+          "response": []
+        },
+        {
+          "name": "getSummary",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/overview/summary",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "overview",
+                "summary"
+              ]
+            },
+            "description": "Read or generate the written summary subject to usage policy; fallback shows the computed overview. A summary fallback is a successful HTTP response with the reason stated in its body, not by itself an unavailable HTTP error."
+          },
+          "response": []
+        },
+        {
+          "name": "regenerateSummary",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/overview/summary",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "overview",
+                "summary"
+              ]
+            },
+            "description": "Explicitly attempt regeneration; may consume model budget, never part of default smoke. A summary fallback is a successful HTTP response with the reason stated in its body, not by itself an unavailable HTTP error."
+          },
+          "response": []
+        },
+        {
+          "name": "getImpact",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/impact?depth=2",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "impact"
+              ],
+              "query": [
+                {
+                  "key": "depth",
+                  "value": "2"
+                }
+              ]
+            },
+            "description": "Read source-backed possible dependency relationships, not guaranteed runtime outcomes. Default depth 2, max 5; coverage counts describe their own scope and may overlap."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Source",
+      "item": [
+        {
+          "name": "getDiff",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"filePath\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/merges/{{number}}/files?path={{filePath}}",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "merges",
+                "{{number}}",
+                "files"
+              ],
+              "query": [
+                {
+                  "key": "path",
+                  "value": "{{filePath}}"
+                }
+              ]
+            },
+            "description": "Read one changed path in the exact comparison; distinguish available, binary, missing, oversized or unavailable. Unchanged path is 404. May prepare changed blobs."
+          },
+          "response": []
+        },
+        {
+          "name": "getTree",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"revision\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(pm.variables.get(\"revision\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/tree?revision={{revision}}&path=&limit=100",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "tree"
+              ],
+              "query": [
+                {
+                  "key": "revision",
+                  "value": "{{revision}}"
+                },
+                {
+                  "key": "path",
+                  "value": ""
+                },
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            },
+            "description": "Read one immutable tree level including directories, files, symlinks and submodules. Limit <=500; omitted and nextOffset signal pagination."
+          },
+          "response": []
+        },
+        {
+          "name": "getSource",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"revision\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"filePath\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(pm.variables.get(\"revision\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/source?revision={{revision}}&path={{filePath}}&start=1&end=1",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "source"
+              ],
+              "query": [
+                {
+                  "key": "revision",
+                  "value": "{{revision}}"
+                },
+                {
+                  "key": "path",
+                  "value": "{{filePath}}"
+                },
+                {
+                  "key": "start",
+                  "value": "1"
+                },
+                {
+                  "key": "end",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Read bounded source lines at a full commit ID in the verified workspace. Both start/end are required, inclusive and at most 400 lines. Known merge reads may prepare comparison blobs; missing text is not fabricated."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Map",
+      "item": [
+        {
+          "name": "getPackageMap",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"revision\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(pm.variables.get(\"revision\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/map?revision={{revision}}",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "map"
+              ],
+              "query": [
+                {
+                  "key": "revision",
+                  "value": "{{revision}}"
+                }
+              ]
+            },
+            "description": "Read a bounded package-level map, not an assertion of complete file or semantic graph coverage. Optional merge number highlights changed or dependent packages."
+          },
+          "response": []
+        },
+        {
+          "name": "listPackageFiles",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"owner\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"name\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"revision\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"packagePath\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(pm.variables.get(\"revision\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(String(pm.variables.get(\"owner\")))) pm.execution.skipRequest();",
+                  "if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(pm.variables.get(\"name\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories/{{owner}}/{{name}}/map/files?revision={{revision}}&package={{packagePath}}&offset=0&limit=30",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories",
+                "{{owner}}",
+                "{{name}}",
+                "map",
+                "files"
+              ],
+              "query": [
+                {
+                  "key": "revision",
+                  "value": "{{revision}}"
+                },
+                {
+                  "key": "package",
+                  "value": "{{packagePath}}"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                },
+                {
+                  "key": "limit",
+                  "value": "30"
+                }
+              ]
+            },
+            "description": "Read files under one package directory, with bounded offset pagination (default and maximum depend on configured map node cap). A stopped listing may still return a successful page if an additional path proves continuation; otherwise it returns 503 rather than claiming an incomplete page is terminal."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Evidence",
+      "item": [
+        {
+          "name": "retrieveEvidence",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"repository\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/retrieve",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "retrieve"
+              ]
+            },
+            "description": "Retrieve evidence for a repository, selected merge, or supplied revision; revision mode takes precedence and uses the default result limit. Ranker baseline is the offline path; fallback is explicitly reported.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repository\": \"{{repository}}\",\n  \"merge\": {{number}},\n  \"question\": \"Which source defines this function?\",\n  \"ranker\": \"baseline\",\n  \"limit\": 10\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "askChat",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"repository\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"number\") ?? \"\").trim()) pm.execution.skipRequest();",
+                  "if (!/^[1-9]\\d*$/.test(String(pm.variables.get(\"number\")))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/chat",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "chat"
+              ]
+            },
+            "description": "Answer using source citations and explicit uncertainty; may return indexing. JSON is default. stream:true or Accept text/event-stream selects SSE after validation when available, which may use configured providers.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repository\": \"{{repository}}\",\n  \"merge\": {{number}},\n  \"question\": \"Which source defines this function?\",\n  \"ranker\": \"baseline\",\n  \"stream\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "getChatLog",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}",
+                  "if (pm.environment.get(\"allowFixtureWork\") !== \"local-disposable-only\") pm.execution.skipRequest();",
+                  "if (!String(pm.variables.get(\"id\") ?? \"\").trim()) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"JSON response\", () => pm.expect(pm.response.json()).to.be.an(\"object\"));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/chat/{{id}}/log",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "chat",
+                "{{id}}",
+                "log"
+              ]
+            },
+            "description": "Return the current visitor and repository-grant scoped action trace; unknown/other visitor answer is not found. Question content is omitted in the log."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "protocolProfileBehavior": {
+    "followRedirects": false
+  }
+}
