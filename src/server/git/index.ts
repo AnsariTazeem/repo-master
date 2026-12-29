@@ -12,3 +12,4 @@ export type { PathStream, PathStreamOptions } from './stream-paths.ts';
 export { readTreeLevel } from './tree.ts';
 export { spawnScopedGitRead } from './scoped-read-process.ts';
 export { isRegisteredLocalCheckout } from './public-fetch-policy.ts';
+export { assertResidentGitEvaluation, withResidentGitEvaluation } from './resident-evaluation.ts';

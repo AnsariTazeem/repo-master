@@ -5,6 +5,7 @@ import { StorageCapacityError } from '../capacity/index.ts';
 import { defaultFetchLimits, loadConfig } from '../config/index.ts';
 import { isLocalGitPath, isRegisteredLocalCheckout, publicGitOrigin, verifyPublicGitCheckout } from './public-fetch-policy.ts';
 import { commitPattern, GitPackLimitError, runGit } from './run-git.ts';
+import { requireOutsideResidentGitEvaluation } from './resident-evaluation.ts';
 
 export interface FetchLimits {
   /** Largest total size, in bytes, of the wanted files kept locally for one request. */
@@ -165,6 +166,7 @@ export async function fetchBlobs(repository: string, wanted: WantedBlob[], limit
   const unavailable = new Set<string>();
   const packLimited = new Set<string>();
   let packCapReached = false;
+  if (queue.length) requireOutsideResidentGitEvaluation();
   const remote = queue.length ? await originUrl(repository, signal) : undefined;
 
   let failuresWithoutProgress = 0;

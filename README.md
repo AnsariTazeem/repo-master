@@ -170,11 +170,13 @@ npm run build        # client and server build
 npm run verify       # type check, tests and build
 npm run worker       # separate worker process, with REPO_MASTER_WORKERS=0 on the server
 npm run index -- <owner/name> <commit-sha>
-npm run eval:retrieval
+npm run eval:retrieval # local lexical baseline; no hosted calls
 npm run inspect:merge
 npm run fixture:fetch
 npm run check:clean-start
 ```
+
+Retrieval evaluation runs the lexical baseline by default, even when a provider key is configured. Both pinned trees for every selected labeled merge must be resident in the dedicated fixture cache (populate with `npm run fixture:fetch`); evaluation never fetches or mutates the Git fixture. An incomplete fixture fails before scoring or writing a report. Evaluation uses a trusted private fixture cache; do not change the cache while an evaluation is running. The pinned object-presence check is not a full Git integrity scan. Explicit `npm run eval:retrieval -- --ranker sie` or `--ranker hybrid` requires `SIE_API_KEY` and may consume provider credits. Each invocation measures only the selected mode; hosted runs compare compatible saved reports without running the other modes again.
 
 Tests live in `tests/` and run with the Node test runner: `node --test tests/<file>.test.ts`. Helpers are in `tests/support/`. Fixture repositories exist only under `tests/`. On Linux or WSL, `npm run fixture:fetch` downloads the pinned public fixtures to `.cache/fixtures/git`. Set `REPO_MASTER_FIXTURE_GIT_ROOT` for a different dedicated directory; it must not overlap application Git or database storage. For an offline fetch, `REPO_MASTER_FIXTURE_FETCH_BASE` accepts an absolute path to trusted, plain bare mirrors arranged as `owner/name.git`. Unrecognized or outdated fixture directories are left untouched: point the command and tests at a fresh fixture root. Browser tests use Playwright with headless Chromium.
 
