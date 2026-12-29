@@ -13,3 +13,5 @@ export { readTreeLevel } from './tree.ts';
 export { spawnScopedGitRead } from './scoped-read-process.ts';
 export { isRegisteredLocalCheckout } from './public-fetch-policy.ts';
 export { assertResidentGitEvaluation, withResidentGitEvaluation } from './resident-evaluation.ts';
+export { decodeRevisionBlobBatch, maxBlobBytes, readGitBlobBatch, requireBlobIds } from './blob-read.ts';
+export type { RevisionBlob } from './blob-read.ts';
