@@ -5,22 +5,18 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
-import { inheritedEnvironment, loadConfig } from '../src/server/config/index.ts';
+import { cleanStartEnvironment } from '../src/server/config/clean-start.ts';
+import { loopbackResponse } from './clean-start-http.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dataDir = mkdtempSync(join(tmpdir(), 'repo-master-clean-start-'));
 const gitRoot = join(dataDir, 'git');
 const databasePath = join(dataDir, 'repo-master.db');
-const env = {
-  ...inheritedEnvironment(),
-  REPO_MASTER_DATA: databasePath,
-  REPO_MASTER_GIT_ROOT: gitRoot,
-  HOST: '127.0.0.1',
-  PORT: '0',
-};
+
 
 let stop: (() => Promise<void>) | undefined;
 try {
+  const env = cleanStartEnvironment(dataDir);
   const server = spawn(process.execPath, ['dist/server/main.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = new Promise<number | null>((done) => server.once('close', done));
   stop = async () => {
@@ -50,10 +46,7 @@ try {
       }
     });
   });
-  const headers = new Headers();
-  const { originSecret } = loadConfig(env);
-  if (originSecret) headers.set('x-origin-secret', originSecret);
-  const request = (path: string) => fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(15_000) });
+  const request = (path: string) => loopbackResponse(base, path);
 
   const page = await request('/');
   if (!page.ok || !page.headers.get('content-type')?.includes('text/html')) throw new Error('The built application did not serve its HTML.');
@@ -70,6 +63,9 @@ try {
   try {
     if (database.prepare('SELECT COUNT(*) AS total FROM repositories').get()?.total !== 0) {
       throw new Error('The server stored repository data before a repository was submitted.');
+    }
+    if (database.prepare('SELECT COUNT(*) AS total FROM sie_usage').get()?.total !== 0) {
+      throw new Error('The server used a model before a repository was submitted.');
     }
   } finally {
     database.close();
