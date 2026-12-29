@@ -59,3 +59,6 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check clean start
+        run: node scripts/check-clean-start.ts
