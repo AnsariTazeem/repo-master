@@ -29,3 +29,4 @@ export {
   workerCount,
 } from './load.ts';
 export type { Config } from './load.ts';
+export { residentEvaluationGitEnvironment } from './evaluation-command.ts';

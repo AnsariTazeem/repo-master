@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { publicGitEnv, publicGitRules, publicGitOrigin, verifyPublicGitCheckout, isRegisteredLocalCheckout } from './public-fetch-policy.ts';
 import { assertRequiredRepositoryFence, currentRepositoryFence, repositoryFenceGitRoot } from '../access/index.ts';
 import { inheritedEnvironment } from '../config/index.ts';
+import { residentEvaluationGitRead } from './resident-evaluation.ts';
 import { assertStorageCapacity, storageCapacityEnabled, storageGitPackFileBytes, storageGitReservationBytes, storageGitReservationInodes, storageMetadataBytes, storageMetadataInodes, withStorageReservation } from '../capacity/index.ts';
 
 const exec = promisify(execFile);
@@ -106,6 +107,10 @@ export async function prepareScopedGitRead(repository: string, args: string[], {
   const scope = currentRepositoryFence();
   const literal = literalPathspecs ? ['--literal-pathspecs'] : [];
   assertRequiredRepositoryFence();
+  const residentEnv = residentEvaluationGitRead(args, !!scope);
+  if (residentEnv) {
+    return { command: 'git', args: [...literal, '--git-dir=' + resolve(repository), ...args], env: residentEnv, signal: scope?.signal };
+  }
   if (!scope) return { command: 'git', args: [...literal, '-C', repository, ...args], env: { ...inheritedEnvironment(), ...readOnlyPolicy.env }, signal: undefined as AbortSignal | undefined };
   assertScopedPath(repository);
   if (isRegisteredLocalCheckout(repository))
@@ -210,7 +215,10 @@ export async function runGit(
   signal = signal && scopeSignal ? AbortSignal.any([signal, scopeSignal]) : signal ?? scopeSignal;
   signal?.throwIfAborted();
   let call: GitCommand;
-  if (scope && !network && !publicNetwork) {
+  const residentEnv = residentEvaluationGitRead(args, !!(network || publicNetwork || scope));
+  if (residentEnv) {
+    call = await prepareScopedGitRead(repository, args);
+  } else if (scope && !network && !publicNetwork) {
     call = await prepareScopedGitRead(repository, args);
   } else {
     // Local fixture init runs at the parent for the explicitly registered target.
@@ -281,7 +289,10 @@ export function runGitSync(
 ): void {
   assertRequiredRepositoryFence();
   if (currentRepositoryFence()) throw new Error('Scoped synchronous Git execution is not supported.');
-  const call = invocation(repository, args, network);
+  const residentEnv = residentEvaluationGitRead(args, !!network);
+  const call = residentEnv
+    ? { args: [...readOnlyPolicy.args, '--git-dir=' + resolve(repository), ...args], env: residentEnv }
+    : invocation(repository, args, network);
   execFileSync('git', call.args, { env: call.env, stdio, timeout });
 }
 
