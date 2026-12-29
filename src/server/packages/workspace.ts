@@ -1,7 +1,8 @@
 // Reads the package structure of one pinned revision: which packages exist, how large they are and which
 // packages depend on which. The listing is streamed and only counts are kept, the result is cached per
 // revision, and concurrent requests for the same revision share one read.
-import { type FetchLimits, type WantedBlob, fetchBlobs, runGit, streamTreePaths, treeBlobs } from '../git/index.ts';
+import { assertRequiredRepositoryFence } from '../access/index.ts';
+import { type FetchLimits, type WantedBlob, fetchBlobs, readGitBlobBatch, streamTreePaths, treeBlobs } from '../git/index.ts';
 import { detectPackages, manifestNames, type WorkspacePackage } from './detect.ts';
 import { createResolver, importSpecifiers, packageEdges, type PackageEdge, type PackageResolver, type TsconfigInfo } from './resolve.ts';
 
@@ -47,25 +48,11 @@ const depth = (path: string) => path.split('/').length;
 /** Text of the named files at a commit that are stored locally; others are left out. */
 async function readTexts(repository: string, commit: string, paths: string[]): Promise<Map<string, string>> {
   const ids = await treeBlobs(repository, commit, paths);
-  const wanted = [...ids.entries()];
+  const wanted = [...ids.entries()].map(([path, id]) => ({ path, id }));
+  const blobs = await readGitBlobBatch(repository, wanted, 'workspace');
   const texts = new Map<string, string>();
-  if (!wanted.length) return texts;
-  const output = await runGit(repository, ['cat-file', '--batch'], {
-    input: wanted.map(([, id]) => `${id}\n`).join(''),
-    maxBuffer: 256 * 1024 * 1024,
-    timeout: 60_000,
-  });
-  let offset = 0;
-  for (const [path] of wanted) {
-    const end = output.indexOf(0x0a, offset);
-    if (end < 0) break;
-    const header = output.toString('utf8', offset, end).split(' ');
-    offset = end + 1;
-    if (header[1] === 'missing') continue;
-    const size = Number(header[2]);
-    if (size <= 1024 * 1024) texts.set(path, output.toString('utf8', offset, offset + size));
-    offset += size + 1;
-  }
+  for (const blob of blobs) if (blob.text !== undefined) texts.set(blob.path, blob.text);
+  assertRequiredRepositoryFence();
   return texts;
 }
 

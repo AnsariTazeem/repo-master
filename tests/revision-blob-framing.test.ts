@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { withRepositoryFence } from '../src/server/access/index.ts';
-import { missingBlobIds } from '../src/server/git/index.ts';
+import { missingBlobIds, readGitBlobBatch } from '../src/server/git/index.ts';
 import { publicGitConfig, registerLocalGitCheckout } from '../src/server/git/public-fetch-policy.ts';
 import { decodeRevisionBlobBatch, maxBlobBytes, readBlobsById, readRevisionBlobs } from '../src/server/indexing/revision-files.ts';
 
@@ -153,6 +153,7 @@ async function checkNativeFrames(context: TestContext, registered: boolean) {
     deepStrictEqual(await readRevisionBlobs(checkout, commit, [entries[0].path]), [expected[0]]);
     const requests = [entries[0], entries[6], entries[4], entries[3], entries[5], entries[0]];
     deepStrictEqual(await readBlobsById(checkout, requests), [expected[0], expected[6], expected[4], expected[3], expected[5], expected[0]]);
+    deepStrictEqual(await readGitBlobBatch(checkout, requests, 'workspace'), [expected[0], expected[6], expected[4], expected[3], expected[5], expected[0]]);
     await rejects(readBlobsById(checkout, [{ path: 'invalid.ts', id: `${sharedId}\n` }]), /full lowercase Git object IDs/);
     ok((await missingBlobIds(checkout, commit)).has(absentId));
     ok((await missingBlobIds(checkout, nextCommit)).has(absentId));
