@@ -97,7 +97,7 @@ Registered local repositories inherit the Git process locale. A search optimizat
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GITHUB_TOKEN` | unset | GitHub API token used for imports. |
-| `REPO_MASTER_FETCH_BASE` | unset | Remote prefix used when fetching pinned revisions. Unset fetches from GitHub. |
+| `REPO_MASTER_FETCH_BASE` | unset | Legacy remote prefix. Fixture acquisition uses its own explicit local mirror setting. |
 | `REPO_MASTER_FETCH_BYTES` | `67108864` | Most bytes of file contents fetched for one merge (64 MiB). |
 | `REPO_MASTER_FETCH_FILES` | `4000` | Most files fetched for one merge. |
 | `REPO_MASTER_MAX_GIT_BYTES` | `21474836480` | Most local Git data in bytes (20 GiB). Least recently used repositories are removed to stay under it. |
@@ -176,7 +176,7 @@ npm run fixture:fetch
 npm run check:clean-start
 ```
 
-Tests live in `tests/` and run with the Node test runner: `node --test tests/<file>.test.ts`. Helpers are in `tests/support/`. Fixture repositories exist only under `tests/`. Integration tests for large repositories read pinned commits from `REPO_MASTER_GIT_ROOT` after `npm run fixture:fetch`. Browser tests use Playwright with headless Chromium.
+Tests live in `tests/` and run with the Node test runner: `node --test tests/<file>.test.ts`. Helpers are in `tests/support/`. Fixture repositories exist only under `tests/`. On Linux or WSL, `npm run fixture:fetch` downloads the pinned public fixtures to `.cache/fixtures/git`. Set `REPO_MASTER_FIXTURE_GIT_ROOT` for a different dedicated directory; it must not overlap application Git or database storage. For an offline fetch, `REPO_MASTER_FIXTURE_FETCH_BASE` accepts an absolute path to trusted, plain bare mirrors arranged as `owner/name.git`. Unrecognized or outdated fixture directories are left untouched: point the command and tests at a fresh fixture root. Browser tests use Playwright with headless Chromium.
 
 ## License
 
