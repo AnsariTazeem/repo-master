@@ -1,0 +1,199 @@
+{
+  "info": {
+    "name": "Repo Master - local smoke",
+    "description": "Three safe, local-only requests for a freshly started disposable fixture.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Service",
+      "item": [
+        {
+          "name": "health",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Liveness only\", () => pm.expect(pm.response.json()).to.deep.equal({status:\"ok\"}));",
+                  "pm.test(\"No visitor cookie from liveness\", () => pm.expect(pm.response.headers.has(\"Set-Cookie\")).to.equal(false));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": true
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/health",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "health"
+              ]
+            },
+            "description": "Service liveness only; no upstream, visitor or diagnostic status."
+          },
+          "response": []
+        },
+        {
+          "name": "headHealth",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"HEAD contains no body\", () => pm.expect(pm.response.text()).to.equal(\"\"));",
+                  "pm.test(\"No visitor cookie from liveness\", () => pm.expect(pm.response.headers.has(\"Set-Cookie\")).to.equal(false));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": true
+          },
+          "request": {
+            "method": "HEAD",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/health",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "health"
+              ]
+            },
+            "description": "Liveness headers only; no response body or visitor session."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Collection",
+      "item": [
+        {
+          "name": "listRepositories",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const destination = pm.variables.replaceIn(pm.request.url.toString());",
+                  "if (!destination.startsWith(\"http://127.0.0.1:43119/api/\") || typeof pm.execution.skipRequest !== \"function\") {",
+                  "  if (typeof pm.execution.skipRequest === \"function\") pm.execution.skipRequest();",
+                  "  throw new Error(\"Use only the disposable loopback fixture with a runner supporting skipRequest.\");",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Collection envelope\", () => pm.expect(pm.response.json().repositories).to.be.an(\"array\"));",
+                  "pm.test(\"Disposable empty collection\", () => pm.expect(pm.response.json()).to.deep.equal({repositories:[],savedAddresses:[]}));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false,
+            "disableCookies": true
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://127.0.0.1:43119/api/repositories",
+              "protocol": "http",
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "port": "43119",
+              "path": [
+                "api",
+                "repositories"
+              ]
+            },
+            "description": "Read the anonymous visitor collection and saved addresses; an absent cookie starts a new session. Unverified saved entries do not expose content."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "protocolProfileBehavior": {
+    "followRedirects": false
+  }
+}
