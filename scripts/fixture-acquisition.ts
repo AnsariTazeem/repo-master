@@ -1,4 +1,4 @@
-// The default CLI uses only the checked-in catalog; offline donors require a fixture-specific option.
+// The default command uses only the checked-in catalog; offline donors require a fixture-specific option.
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, opendir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
