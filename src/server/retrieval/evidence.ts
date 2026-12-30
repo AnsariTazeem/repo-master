@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
+import { assertRequiredRepositoryFence } from '../access/index.ts';
 import { localGitPath, readFilePatch } from '../merges/index.ts';
 import { type ChangedPath, commitPattern, inspectLandedChanges, readSourceRange, runGit } from '../git/index.ts';
 import { type GraphNode, type GraphStore, type SnapshotKey, isSourcePath } from '../indexing/index.ts';
@@ -154,6 +155,66 @@ class Collector {
 
 const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
+type PoolOptions = { gitRoot?: string; graph?: GraphStore; testSearchGit?: typeof runGit };
+type PoolResult = EvidencePool | { unavailable: string };
+
+const inventoryFailure = 'The repository change inventory could not be verified within the retrieval limits. Specify a PR number in merge.';
+const unreadablePins = 'The pinned revisions could not be read from the local Git data.';
+const inventoryLimits = { milliseconds: 5000, bytes: 64 * 1024, paths: 80 };
+type InventoryResult = { files: ChangedPath[] } | { unavailable: string } | { denied: string };
+
+/** Shared by repository-wide inventory reads only. Git bounds stderr separately per command. */
+export function repositoryPreflight() {
+  const deadline = performance.now() + inventoryLimits.milliseconds;
+  const signal = AbortSignal.timeout(inventoryLimits.milliseconds);
+  let remainingBytes = inventoryLimits.bytes;
+  let remainingPaths = inventoryLimits.paths;
+  const expired = () => signal.aborted || performance.now() >= deadline;
+
+  async function read(path: string, args: string[], input?: string) {
+    const timeout = Math.floor(deadline - performance.now());
+    if (timeout < 1 || remainingBytes < 1) throw new Error(inventoryFailure);
+    const output = await runGit(path, args, { input, signal, timeout, maxBuffer: remainingBytes });
+    remainingBytes -= output.length;
+    if (expired()) throw new Error(inventoryFailure);
+    return output;
+  }
+
+  async function inventory(path: string, { before, landed }: MergeRecord): Promise<InventoryResult> {
+    if (!commitPattern.test(before) || !commitPattern.test(landed)) return { unavailable: unreadablePins };
+    try {
+      const types = await read(path, ['cat-file', '--batch-check=%(objecttype)'], `${before}\n${landed}\n`);
+      if (types.toString() !== 'commit\ncommit\n') return { unavailable: unreadablePins };
+      // Match inspectLandedChanges framing, but stop decoding at the first excess record.
+      const data = await read(path, [
+        'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none',
+        '--name-status', '-z', before, landed, '--',
+      ]);
+      const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+      const files: ChangedPath[] = [];
+      for (let offset = 0; offset < data.length;) {
+        if (!remainingPaths) {
+          return { denied: `Repository retrieval supports at most ${inventoryLimits.paths} changed paths across PRs. Specify a PR number in merge.` };
+        }
+        const status = String.fromCharCode(data[offset]);
+        const end = data.indexOf(0, offset + 2);
+        if ((status !== 'A' && status !== 'D' && status !== 'M' && status !== 'T') || data[offset + 1] !== 0 || end <= offset + 2) {
+          return { denied: inventoryFailure };
+        }
+        files.push({ status, path: decoder.decode(data.subarray(offset + 2, end)) });
+        remainingPaths--;
+        offset = end + 1;
+      }
+      return { files };
+    } catch {
+      assertRequiredRepositoryFence();
+      // A failed command may have exhausted its output allowance. Never start another one.
+      return { denied: inventoryFailure };
+    }
+  }
+  return { inventory, expired, failure: inventoryFailure };
+}
+
 /**
  * Collects the bounded excerpts that answers can cite for one merge: changed hunks, indexed symbols of
  * changed files, dependents of changed symbols with their use sites, and tests that mention changed symbols.
@@ -162,18 +223,48 @@ const compare = (left: string, right: string) => (left < right ? -1 : left > rig
 export async function buildEvidencePool(
   repository: RepositoryRecord,
   merge: MergeRecord,
-  options: { gitRoot?: string; graph?: GraphStore; testSearchGit?: typeof runGit },
-): Promise<EvidencePool | { unavailable: string }> {
+  options: PoolOptions,
+): Promise<PoolResult> {
+  const plan = await prepareEvidencePool(repository, merge, options);
+  if ('denied' in plan) return { unavailable: plan.denied };
+  return 'unavailable' in plan ? plan : plan.collect();
+}
+
+/** Read only the pinned path inventory so the whole request can be admitted before any impact or source work. */
+export async function prepareEvidencePool(
+  repository: RepositoryRecord,
+  merge: MergeRecord,
+  options: PoolOptions,
+  budget?: ReturnType<typeof repositoryPreflight>,
+): Promise<{ collect: () => Promise<PoolResult> } | { unavailable: string } | { denied: string }> {
   const id = repositoryId(repository);
   const repositoryPath = localGitPath(options.gitRoot, repository);
   if (!repositoryPath) return { unavailable: `No local Git data is available for ${id}.` };
 
   let files: ChangedPath[];
-  try {
-    files = (await inspectLandedChanges(repositoryPath, merge.before, merge.landed)).files;
-  } catch {
-    return { unavailable: 'The pinned revisions could not be read from the local Git data.' };
+  if (budget) {
+    const result = await budget.inventory(repositoryPath, merge);
+    if (!('files' in result)) return result;
+    files = result.files;
+  } else {
+    try {
+      files = (await inspectLandedChanges(repositoryPath, merge.before, merge.landed)).files;
+    } catch {
+      assertRequiredRepositoryFence();
+      return { unavailable: unreadablePins };
+    }
   }
+  return { collect: () => collectEvidence(repository, merge, options, repositoryPath, files) };
+}
+
+async function collectEvidence(
+  repository: RepositoryRecord,
+  merge: MergeRecord,
+  options: PoolOptions,
+  repositoryPath: string,
+  files: ChangedPath[],
+): Promise<PoolResult> {
+  const id = repositoryId(repository);
   const report = await buildImpactReport(repository, merge, { gitRoot: options.gitRoot, graph: options.graph });
   if (report.state === 'unavailable') return { unavailable: report.reason };
 

@@ -1,7 +1,8 @@
 import type { GraphStore } from '../indexing/index.ts';
+import { assertRequiredRepositoryFence, currentRepositoryFence, repositoryDataKey } from '../access/index.ts';
 import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
 import { defaultUnavailableReason, isUsable } from '../merges/index.ts';
-import { buildEvidencePool, buildRevisionPool, type EvidenceItem, type PoolNote } from './evidence.ts';
+import { prepareEvidencePool, repositoryPreflight, buildRevisionPool, type EvidenceItem, type PoolNote } from './evidence.ts';
 import { maxCandidates } from './baseline.ts';
 import { rank, type RankerChoice, type RankerReport, type RankOptions } from './rank.ts';
 import { type SemanticSearch } from '../embeddings/index.ts';
@@ -9,6 +10,7 @@ import { itemsCoveredBy, reciprocalRankFusion, semanticFor, type SearchReport } 
 import { defaultCandidateCap, rankScopedEvidence, rankerName, type RankedEvidence, type RankScope } from './scoped-rank.ts';
 
 export const retrievalLimits = { defaultLimit: 10, maxLimit: 50, maxQuestionLength: 1000 };
+const maxRepositoryMerges = 16;
 
 export interface RetrievedEvidence extends Omit<EvidenceItem, 'kind'> {
   rank: number;
@@ -45,22 +47,71 @@ export async function retrieveEvidence(
   merge: MergeRecord | undefined,
   question: string,
   limit: number,
-  options: { gitRoot?: string; graph?: GraphStore; ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch },
+  options: { gitRoot?: string; graph?: GraphStore; ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch; onAdmitted?: () => void },
 ): Promise<RetrievalResult> {
-  const id = repositoryId(repository);
-  const base = { repository: id, ...(merge ? { merge: merge.number } : {}), question, limit };
-  const selected = merge ? [merge] : repository.merges.filter(isUsable);
+  const { owner, name, artifactKey, defaultBranch } = repository;
+  const id = repositoryId({ owner, name });
+  const fence = currentRepositoryFence();
+  const dataKey = fence && repositoryDataKey({ owner, name, artifactKey });
+  const check = () => {
+    assertRequiredRepositoryFence();
+    const replaced = repository.owner !== owner || repository.name !== name || repository.artifactKey !== artifactKey;
+    if (replaced || currentRepositoryFence() !== fence || (fence && (fence.repository !== id || fence.dataKey !== dataKey))) {
+      throw new Error('Repository operation crossed its original identity.');
+    }
+  };
+  check();
+  const pin = ({ number, url, before, landed, status, reason, basis }: MergeRecord) =>
+    Object.freeze({ number, url, before, landed, status, reason, basis });
+  const target = merge && pin(merge);
+  const base = { repository: id, ...(target ? { merge: target.number } : {}), question, limit };
   const unavailable = (reason: string): RetrievalResult => ({ ...base, state: 'unavailable', reason });
 
-  if (merge && !isUsable(merge)) return unavailable(merge.reason ?? defaultUnavailableReason);
+  const selected: MergeRecord[] = [];
+  if (target) {
+    check();
+    options.onAdmitted?.();
+    check();
+    if (!isUsable(target)) return unavailable(target.reason ?? defaultUnavailableReason);
+    selected.push(target);
+  } else {
+    for (const candidate of repository.merges) {
+      if (!isUsable(candidate)) continue;
+      if (selected.length === maxRepositoryMerges) {
+        return unavailable(`Repository retrieval supports at most ${maxRepositoryMerges} usable PRs. Specify a PR number in merge.`);
+      }
+      selected.push(pin(candidate));
+    }
+  }
+
+  Object.freeze(selected);
+  const snapshot = Object.freeze({ owner, name, artifactKey, defaultBranch, merges: selected });
+  const budget = target ? undefined : repositoryPreflight();
+  const poolOptions = { gitRoot: options.gitRoot, get graph() { return options.graph; } };
+  const plans = [];
+  for (const candidate of [...selected].sort((left, right) => left.number - right.number)) {
+    check();
+    const plan = await prepareEvidencePool(snapshot, candidate, poolOptions, budget);
+    check();
+    if (budget?.expired()) return unavailable(budget.failure);
+    if ('denied' in plan) return unavailable(plan.denied);
+    plans.push({ candidate, plan });
+  }
+  if (!target) {
+    check();
+    options.onAdmitted?.();
+    check();
+  }
   if (!selected.length) return unavailable('This repository has no merged PRs ready for retrieval.');
 
   const items: EvidenceItem[] = [];
   const notes: PoolNote[] = [];
   const merges: number[] = [];
   const failures: string[] = [];
-  for (const candidate of [...selected].sort((left, right) => left.number - right.number)) {
-    const pool = await buildEvidencePool(repository, candidate, options);
+  for (const { candidate, plan } of plans) {
+    check();
+    const pool = 'unavailable' in plan ? plan : await plan.collect();
+    check();
     if ('unavailable' in pool) {
       failures.push(pool.unavailable);
       continue;
@@ -74,7 +125,8 @@ export async function retrieveEvidence(
   for (const failure of failures) notes.push({ kind: 'out-of-scope', detail: failure });
 
   const commits = selected.filter((candidate) => merges.includes(candidate.number)).flatMap((candidate) => [candidate.before, candidate.landed]);
-  return rankPool(base, items, notes, merges, { repository: id, commits, merge: merge?.number }, options);
+  check();
+  return rankPool(base, items, notes, merges, { repository: id, commits, merge: target?.number }, options, undefined, check);
 }
 
 type RetrievalBase = { repository: string; revision?: string; merge?: number; question: string; limit: number };
@@ -88,10 +140,12 @@ async function rankPool(
   scope: RankScope,
   options: { ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch },
   inherited?: SearchReport,
+  check?: () => void,
 ): Promise<RetrievalResult> {
   const { question, limit } = base;
   const semantic = semanticFor(options.semantic, options.ranker);
   const outcome = semantic ? await semantic.search({ repository: scope.repository, commits: scope.commits, question }) : undefined;
+  check?.();
   const hybrid = outcome?.status === 'ok';
   // Fusion needs every lexical match, not only the head that is shown.
   const ranked = rankScopedEvidence(items, question, scope, { limit: hybrid ? defaultCandidateCap : Math.max(limit, maxCandidates) });
@@ -119,6 +173,7 @@ async function rankPool(
   }
   if (!candidates.length && !ranked.matched) notes.push({ kind: 'out-of-scope', detail: 'No excerpt in the pinned revisions matched this question.' });
   const scored = new Map(candidates.map((entry) => [entry.item.id, entry]));
+  check?.();
   const reranked = await rank(
     candidates.map(({ item }) => item),
     question,
@@ -129,6 +184,7 @@ async function rankPool(
       rerank: options.rerank,
     },
   );
+  check?.();
   const results = reranked.items.map((item) => scored.get(item.id)!);
 
   return {

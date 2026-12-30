@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { assertRequiredRepositoryFence } from '../../access/index.ts';
 import { AppError } from '../../errors.ts';
 import { localGitPath } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
@@ -54,9 +55,18 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
       if (!repository) throw new AppError('not-found', 'Unknown repository');
       const merge = number === undefined ? undefined : repository.merges.find((candidate) => candidate.number === number);
       if (number !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
-      queue?.requestEmbedding(repository.owner, repository.name);
-      if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
-      return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph, ranker, rerank, semantic });
+      const { owner, name: repositoryName } = repository;
+      const mergeNumber = merge?.number;
+      return retrieveEvidence(repository, merge, question.trim(), limit, {
+        gitRoot, graph, ranker, rerank, semantic,
+        onAdmitted: () => {
+          queue?.requestEmbedding(owner, repositoryName);
+          if (mergeNumber !== undefined) {
+            assertRequiredRepositoryFence();
+            queue?.prioritize(owner, repositoryName, mergeNumber);
+          }
+        },
+      });
     };
     return access ? access.run(request, parts[0], parts[1], work) : work();
   });
