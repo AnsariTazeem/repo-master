@@ -152,6 +152,91 @@ function anonymousPause(headers: Headers): number {
   return until > now ? until : now + 60;
 }
 
+// Bound each anonymous metadata body independently of the existing
+// request-credit bookkeeping. No new aggregate admission policy here.
+const maxPublicBodyBytes = 16 * 1024 * 1024;
+const maxPublicBodyReads = 65_536;
+const maxPublicRequestMs = 15_000;
+const publicTransportUnavailable = () => new GithubError('GitHub could not be reached.', 503, true);
+const publicBodyUnavailable = () => new GithubError('The GitHub response did not finish. Try again later.', 503, true);
+type PublicBodyContext = { readonly signal: AbortSignal; check(): void; abort(): void };
+
+/** Interrupt one blocked reader read, but leave the owning operation
+ * responsible for actual cancellation settlement and its final reservation. */
+function awaitPublicRead<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    const finish = () => {
+      if (done) return false;
+      done = true; signal.removeEventListener('abort', interrupted); return true;
+    };
+    const interrupted = () => { if (finish()) reject(publicTransportUnavailable()); };
+    signal.addEventListener('abort', interrupted, { once: true });
+    if (signal.aborted) interrupted();
+    void work.then(value => { if (finish()) resolve(value); }, error => { if (finish()) reject(error); });
+  });
+}
+
+async function cancelPublicBody(response: Response): Promise<void> {
+  // A rejected cancellation still settled its owned Promise. Preserve the
+  // sanitized response status, never its cancellation error. The trusted
+  // Fetch stream boundary is not a claim of OS-level transport accounting.
+  try { await response.body?.cancel(); } catch { /* hidden cancellation failure */ }
+}
+
+/** Only a complete 200 anonymous JSON body can reach the existing DTO parser.
+ * Actual decoded bytes, not the compressed Content-Length, govern the limit.
+ * Ownership persists until the reader and any cancellation have settled. */
+async function readPublicJson(response: Response, context: PublicBodyContext, invalidJson: () => GithubError): Promise<unknown> {
+  const body = response.body, declared = response.headers.get('content-length');
+  if (!body) throw invalidJson();
+  if (declared !== null && (!/^\d{1,10}$/.test(declared) || Number(declared) > maxPublicBodyBytes)) {
+    await cancelPublicBody(response); context.check(); throw publicBodyUnavailable();
+  }
+  const encoding = response.headers.get('content-encoding');
+  const identity = encoding === null || encoding.trim().toLowerCase() === 'identity';
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try { context.check(); reader = body.getReader(); }
+  catch { await cancelPublicBody(response); context.check(); throw publicTransportUnavailable(); }
+  let complete = false;
+  try {
+    // Small responses do not allocate the full maximum up front.
+    let data = new Uint8Array(Math.max(1, Math.min(8_192, declared === null ? 8_192 : Number(declared))));
+    let length = 0, reads = 0;
+    for (;;) {
+      context.check();
+      let part: ReadableStreamReadResult<Uint8Array>;
+      try { part = await awaitPublicRead(reader.read(), context.signal); }
+      catch { throw publicTransportUnavailable(); }
+      context.check();
+      if (part.done) { complete = true; break; }
+      const value = part.value;
+      if (!(value instanceof Uint8Array) || ++reads > maxPublicBodyReads || value.byteLength > maxPublicBodyBytes - length)
+        throw publicBodyUnavailable();
+      const size = length + value.byteLength;
+      if (size > data.byteLength) {
+        const grown = new Uint8Array(Math.min(maxPublicBodyBytes, Math.max(size, data.byteLength * 2)));
+        grown.set(data.subarray(0, length)); data = grown;
+      }
+      data.set(value, length); length = size;
+    }
+    if (identity && declared !== null && length !== Number(declared)) throw publicBodyUnavailable();
+    context.check();
+    let value: unknown;
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, length));
+      value = JSON.parse(text);
+    } catch { throw invalidJson(); }
+    context.check();
+    return value;
+  } finally {
+    if (!complete) {
+      try { await reader.cancel(); } catch { /* hidden cancellation failure */ }
+    }
+    try { reader.releaseLock(); } catch { context.abort(); }
+  }
+}
+
 function buildClient<R extends GithubRepository>(
   { fetch: fetchImpl = globalThis.fetch, token, baseUrl = 'https://api.github.com', timeoutMs = 15_000, budget = createRateBudget() }: GithubClientOptions,
   publicOnly: boolean,
@@ -162,15 +247,95 @@ function buildClient<R extends GithubRepository>(
   let pauseUntil = 0;
   const paused = () => publicOnly && Date.now() < pauseUntil * 1000;
   const limitError = (until: number) => new GithubError('The GitHub API rate limit was reached.', 429, true, until);
+  /** Anonymous metadata operations keep their existing per-client quota and
+   * shared pause, but release credit reservation only on actual transport,
+   * body and cleanup settlement. The visibility checker already owns its own
+   * outward deadline; returning a caller-raced promise here would regress
+   * exact-key transport retention. */
+  async function getPublicOwned(path: string, headers: Record<string, string>, signal: AbortSignal | undefined,
+    invalidJson: () => GithubError): Promise<unknown> {
+    if (paused()) throw limitError(pauseUntil);
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || signal?.aborted) throw publicTransportUnavailable();
+    const address = baseUrl + path;
+    let expectedUrl: string;
+    try { expectedUrl = new URL(address).href; } catch { throw publicTransportUnavailable(); }
+    const waitUntil = budget.acquire();
+    if (waitUntil !== undefined) throw limitError(waitUntil);
+    let response: Response | undefined, bodyOwned = false, timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const controller = new AbortController();
+      const duration = Math.min(timeoutMs, maxPublicRequestMs);
+      const effective = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+      const deadline = performance.now() + duration;
+      timer = setTimeout(() => controller.abort(), duration);
+      const context: PublicBodyContext = {
+        signal: effective,
+        check() {
+          if (performance.now() >= deadline) controller.abort();
+          if (effective.aborted) throw publicTransportUnavailable();
+        },
+        abort() { controller.abort(); },
+      };
+      const discard = async () => {
+        if (response && !bodyOwned) { bodyOwned = true; await cancelPublicBody(response); }
+      };
+      try {
+        context.check();
+        response = await fetchImpl(address, { headers, redirect: 'manual', cache: 'no-store', credentials: 'omit', signal: effective });
+        // A faulty follow/foreign response cannot supply trusted quota or
+        // public visibility evidence. Native manual fetch returns the
+        // requested URL; local injected Response fixtures can have empty URL.
+        let trusted = !response.redirected;
+        if (trusted && response.url) {
+          try { trusted = new URL(response.url).href === expectedUrl; } catch { trusted = false; }
+        }
+        if (!trusted) { await discard(); throw unverified(); }
+        // Header observation and actual upstream pause precede any delayed
+        // body cancellation, including a late response after caller abort.
+        budget.record(response.headers);
+        const secondaryLimit = response.status === 403 && /^[0-9]{1,8}$/.test(response.headers.get('retry-after') ?? '');
+        const limited = response.status === 429 || secondaryLimit || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0');
+        if (limited) {
+          pauseUntil = Math.max(pauseUntil, anonymousPause(response.headers));
+          await discard(); throw limitError(pauseUntil);
+        }
+        if (response.status >= 300 && response.status < 400) { await discard(); throw unverified(); }
+        context.check();
+        if (response.status === 200) {
+          bodyOwned = true;
+          const body = await readPublicJson(response, context, invalidJson);
+          context.check();
+          return body;
+        }
+        await discard();
+        // A timed-out observation is unavailable, never a stale 404/denial.
+        context.check();
+        if (response.ok) throw publicBodyUnavailable();
+        if (response.status === 404) throw missing();
+        throw new GithubError(`GitHub request failed (${response.status}).`, response.status, response.status >= 500);
+      } catch (error) {
+        if (error instanceof GithubError) throw error;
+        throw publicTransportUnavailable();
+      } finally {
+        await discard();
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      budget.release();
+    }
+  }
   async function get(path: string, signal?: AbortSignal, invalidJson = bad): Promise<unknown> {
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
       'user-agent': 'repo-master',
     };
-    if (publicOnly) headers['cache-control'] = 'no-cache';
-    if (token && !publicOnly) headers.authorization = `Bearer ${token}`;
-    if (paused()) throw limitError(pauseUntil);
+    if (publicOnly) {
+      headers['cache-control'] = 'no-cache';
+      return getPublicOwned(path, headers, signal, invalidJson);
+    }
+    // Legacy authenticated/unbound behavior remains unchanged.
+    if (token) headers.authorization = `Bearer ${token}`;
     const waitUntil = budget.acquire();
     if (waitUntil !== undefined) throw limitError(waitUntil);
     let response: Response;
@@ -178,7 +343,6 @@ function buildClient<R extends GithubRepository>(
       const deadline = AbortSignal.timeout(timeoutMs);
       response = await fetchImpl(`${baseUrl}${path}`, {
         headers,
-        ...(publicOnly && { redirect: 'manual', cache: 'no-store', credentials: 'omit' }),
         signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       });
     } catch {
@@ -187,10 +351,6 @@ function buildClient<R extends GithubRepository>(
       budget.release();
     }
     budget.record(response.headers);
-    if (publicOnly && (response.redirected || (response.status >= 300 && response.status < 400))) {
-      await response.body?.cancel().catch(() => {});
-      throw unverified();
-    }
     if (response.ok) {
       try {
         return await response.json();
@@ -198,14 +358,8 @@ function buildClient<R extends GithubRepository>(
         throw invalidJson();
       }
     }
-    const secondaryLimit = publicOnly && response.status === 403 && /^[0-9]{1,8}$/.test(response.headers.get('retry-after') ?? '');
-    const limited = response.status === 429 || secondaryLimit || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0');
+    const limited = response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0');
     if (limited) {
-      if (publicOnly) {
-        pauseUntil = Math.max(pauseUntil, anonymousPause(response.headers));
-        void response.body?.cancel().catch(() => {});
-        throw limitError(pauseUntil);
-      }
       const reset = Number(response.headers.get('x-ratelimit-reset'));
       const wait = Number(response.headers.get('retry-after'));
       const resetAt = reset > 0 ? reset : wait > 0 ? Math.ceil(Date.now() / 1000) + wait : undefined;
