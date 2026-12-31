@@ -7,7 +7,7 @@ import { createSelectedMergeReader } from './selected-merge.ts';
 import { createMemberHistoryPageReader } from './member-history-page.ts';
 import { createImportAdmissionReader, type ImportAdmissionReader } from './import-admission.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
-import { assertRepositoryFence } from '../access/index.ts';
+import { assertRepositoryFence, currentRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -551,6 +551,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
   const selectStaleIndex = db.prepare(
     `SELECT j.id,j.repository_id,j.status,j.index_version,j.artifact_data_epoch FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
      WHERE r.owner = ? AND r.name = ? AND j.merge_number = ? AND j.kind = 'index' AND r.identity_blocked=0
+       AND (? IS NULL OR ('artifact:' || r.artifact_key)=?)
      ORDER BY j.id DESC LIMIT 1`,
   );
   const indexOf = (row: Record<string, unknown>): MergeIndex => {
@@ -633,6 +634,20 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       return db.prepare('DELETE FROM repositories WHERE id=?').run(row.id).changes===1;
     });
   const conflict=()=>new AppError('conflict','Repository identity changed or could not be confirmed. Its saved contents were not reused.');
+  // Queue actions reached from a verified request carry its exact original
+  // artifact and access assertion. Recheck inside the existing write lock,
+  // so rebind/expiry cannot authorize a write to a replacement slug.
+  // Store-level unscoped fixture/internal callers keep their existing API.
+  const queueScope = (owner: string, name: string) => {
+    const captured = currentRepositoryFence();
+    const check = () => {
+      if (currentRepositoryFence() !== captured || (captured && captured.repository !== owner + '/' + name))
+        throw conflict();
+      assertRepositoryFence();
+    };
+    check();
+    return { dataKey: captured?.dataKey ?? null, check };
+  };
   const jobArtifact=(r:Record<string,unknown>)=> r.artifact_key==null?{}:{artifactKey:String(r.artifact_key),upstreamId:Number(r.upstream_id)};
   const toJob = (row: Record<string, unknown>, token: string): ImportJob => ({
     id: Number(row.id),
@@ -1186,27 +1201,41 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       }),
 
     bumpIndex: (owner, name, number) => {
-      const waiting = () =>
-        db
+      const scope = queueScope(owner, name);
+      const waiting = () => {
+        scope.check();
+        const row = db
           .prepare(
             `SELECT j.id FROM import_jobs j JOIN repositories r ON r.id = j.repository_id
              WHERE r.owner = ? AND r.name = ? AND j.kind = 'index' AND j.artifact_data_epoch=1 AND j.merge_number = ? AND j.status = 'queued' AND j.priority <= 0
+               AND r.identity_blocked=0 AND (? IS NULL OR ('artifact:' || r.artifact_key)=?)
              ORDER BY j.id LIMIT 1`,
           )
-          .get(owner, name, number);
+          .get(owner, name, number, scope.dataKey, scope.dataKey);
+        scope.check();
+        return row;
+      };
       // Opening a merge asks again on every poll, so the common case must not take the write lock.
       if (!waiting()) return false;
       return transaction(() => {
         const row = waiting();
         if (!row) return false;
         const top = Number(db.prepare("SELECT COALESCE(MAX(priority), 0) AS top FROM import_jobs WHERE kind = 'index'").get()?.top);
+        scope.check();
         db.prepare('UPDATE import_jobs SET priority = ? WHERE id = ?').run(top + 1, row.id as number);
+        scope.check();
         return true;
       });
     },
 
     reindexStale: (owner, name, number, now) => {
-      const latest = () => selectStaleIndex.get(owner,name,number);
+      const scope = queueScope(owner, name);
+      const latest = () => {
+        scope.check();
+        const row = selectStaleIndex.get(owner,name,number,scope.dataKey,scope.dataKey);
+        scope.check();
+        return row;
+      };
       const job=latest();
       if(!job)return false;
       if(job.artifact_data_epoch===1 && job.index_version===indexerVersion)return false;
@@ -1215,21 +1244,29 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         const current=latest();
         if(!current)return false;
         if(current.artifact_data_epoch===0){
+          scope.check();
           enqueueIndex(Number(current.repository_id),number,now);
+          scope.check();
           return true;
         }
         if(current.index_version===indexerVersion)return false;
         if(current.status!=='done')return current.status==='queued'||current.status==='running';
+        scope.check();
         db.prepare("UPDATE import_jobs SET status='queued',run_after=?,attempts=0,outcome=NULL,failure_reason=NULL,claimed_at=NULL,progress_done=0,progress_total=0 WHERE id=?").run(now,Number(current.id));
+        scope.check();
         return true;
       });
     },
 
     indexDue: (now) => indexDue(now),
 
-    requestEmbedding: (owner, name, now, merges = 10) =>
-      transaction(() => {
-        const repository = db.prepare('SELECT id FROM repositories WHERE owner = ? AND name = ? AND identity_blocked=0').get(owner, name);
+    requestEmbedding: (owner, name, now, merges = 10) => {
+      const scope = queueScope(owner, name);
+      return transaction(() => {
+        scope.check();
+        const repository = db.prepare("SELECT id FROM repositories WHERE owner = ? AND name = ? AND identity_blocked=0 AND (? IS NULL OR ('artifact:' || artifact_key)=?)")
+          .get(owner, name, scope.dataKey, scope.dataKey);
+        scope.check();
         if (!repository) return 0;
         let added = 0;
         for (const merge of db
@@ -1243,14 +1280,17 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
             .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'embed' AND artifact_data_epoch=1 AND merge_number = ? AND status IN ('queued', 'running', 'done')")
             .get(repository.id as number, merge.number as number);
           if (known) continue;
+          scope.check();
           db.prepare(
             `INSERT INTO import_jobs (repository_id, branch, merge_limit, status, max_attempts, run_after, kind, merge_number)
              VALUES (?, '', 0, 'queued', ?, ?, 'embed', ?)`,
           ).run(repository.id as number, defaultEmbedAttempts, now, merge.number as number);
           added += 1;
         }
+        scope.check();
         return added;
-      }),
+      });
+    },
 
     claimEmbedJob: (now, leaseMs) =>
       transaction(() => {
