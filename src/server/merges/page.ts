@@ -1,22 +1,11 @@
 import { AppError } from '../errors.ts';
-import type { MergeRecord } from '../repositories/index.ts';
+import type { MergePage, MergeRecord, PageQuery } from '../repositories/index.ts';
+export type { MergePage, PageQuery } from '../repositories/index.ts';
 
 export const defaultPageSize = 30;
 export const maxPageSize = 100;
 /** Shorter text is matched against numbers, titles and authors only. */
 const minRevisionSearch = 6;
-
-export interface PageQuery {
-  cursor?: unknown;
-  limit?: unknown;
-  q?: unknown;
-}
-
-export interface MergePage {
-  merges: MergeRecord[];
-  /** Pass as `cursor` to read the next page; null on the last page. */
-  nextCursor: string | null;
-}
 
 export class PageError extends AppError {
   constructor(message: string) {

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { AppError } from '../errors.ts';
-import type { MergeIndex, RepositoryHistoryPage, RepositoryMemberScope } from '../repositories/index.ts';
-import { pageMerges, type PageQuery } from '../merges/page.ts';
+import type { MergeIndex, RepositoryHistoryPage, RepositoryMemberScope, PageQuery } from '../repositories/index.ts';
+import { pageMerges } from '../merges/index.ts';
 import { createCollectionSummaryReader } from './collection-summaries.ts';
 import { describeMerge } from './selected-merge.ts';
 

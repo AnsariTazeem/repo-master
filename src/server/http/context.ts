@@ -1,11 +1,10 @@
 import type { ImportService, QueueHooks } from '../jobs/index.ts';
-import type { PageQuery } from '../merges/page.ts';
 import type { GraphStore } from '../indexing/index.ts';
 import type { SemanticSearch } from '../embeddings/index.ts';
 import type { SummaryService } from '../summary/index.ts';
 import type { RankOptions } from '../retrieval/index.ts';
 import type { ChatServices, createChatLogs } from '../chat/index.ts';
-import type { CatalogSource, MergeRecord, RepositoryRecord, RepositorySummaryRecord, RepositoryMergeSelection, RepositoryHistoryPage } from '../repositories/index.ts';
+import type { CatalogSource, MergeRecord, RepositoryRecord, RepositorySummaryRecord, RepositoryMergeSelection, RepositoryHistoryPage, PageQuery } from '../repositories/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { WorkspaceBudget } from '../packages/index.ts';
 import type { FastifyRequest } from 'fastify';

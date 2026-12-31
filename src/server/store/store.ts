@@ -5,7 +5,6 @@ import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIde
 import { createCollectionSummaryReader } from './collection-summaries.ts';
 import { createSelectedMergeReader } from './selected-merge.ts';
 import { createMemberHistoryPageReader } from './member-history-page.ts';
-import type { PageQuery } from '../merges/page.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
 import { assertRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
@@ -22,7 +21,7 @@ import { type SummaryStore, createSummaryStore, summaryMigration } from '../summ
 import { type ViewCache, createViewCache, viewCacheMigration } from '../views/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
-import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection, RepositoryHistoryPage } from '../repositories/index.ts';
+import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection, RepositoryHistoryPage, PageQuery } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
 

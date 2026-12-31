@@ -1,5 +1,3 @@
-import type { MergePage, PageQuery } from '../merges/page.ts';
-
 export interface MergeRecord {
   number: number;
   url: string;
@@ -21,6 +19,18 @@ export interface MergeRecord {
   label?: string;
   /** Background indexing of this merge; absent when no indexing job exists for it. */
   index?: MergeIndex;
+}
+
+export interface PageQuery {
+  cursor?: unknown;
+  limit?: unknown;
+  q?: unknown;
+}
+
+export interface MergePage {
+  merges: MergeRecord[];
+  /** Pass as `cursor` to read the next page; null on the last page. */
+  nextCursor: string | null;
 }
 
 export const indexStatuses = ['inventory-ready', 'indexing', 'indexed', 'partial', 'failed'] as const;
