@@ -5,6 +5,7 @@ import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIde
 import { createCollectionSummaryReader } from './collection-summaries.ts';
 import { createSelectedMergeReader } from './selected-merge.ts';
 import { createMemberHistoryPageReader } from './member-history-page.ts';
+import { createMemberRevisionReader } from './member-revision.ts';
 import { createImportAdmissionReader, type ImportAdmissionReader } from './import-admission.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
 import { assertRepositoryFence, currentRepositoryFence } from '../access/index.ts';
@@ -22,7 +23,7 @@ import { type SummaryStore, createSummaryStore, summaryMigration } from '../summ
 import { type ViewCache, createViewCache, viewCacheMigration } from '../views/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
-import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection, RepositoryHistoryPage, PageQuery } from '../repositories/index.ts';
+import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection, RepositoryHistoryPage, RepositoryRevisionSelection, PageQuery } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
 
@@ -381,6 +382,7 @@ export interface Store extends CatalogSource, VisitorCollections, ImportAdmissio
   repositorySummaries(scope: RepositorySummaryScope): RepositorySummaryRecord[];
   memberMerge(scope:RepositoryMemberScope,number:number):RepositoryMergeSelection|undefined;
   memberHistoryPage(scope:RepositoryMemberScope,query:PageQuery):RepositoryHistoryPage|undefined;
+  memberRevision(scope:RepositoryMemberScope,revision?:string):RepositoryRevisionSelection|undefined;
   /** Number of stored visitors. */
   visitorCount(): number;
   /** Revision-pinned source graph snapshots. */
@@ -886,6 +888,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     repositorySummaries: createCollectionSummaryReader(db),
     memberMerge: createSelectedMergeReader(db,indexOf),
     memberHistoryPage: createMemberHistoryPageReader(db,indexOf),
+    memberRevision: createMemberRevisionReader(db),
     ...createImportAdmissionReader(db),
     repositories: () => {
       const olderRepositories = new Set(

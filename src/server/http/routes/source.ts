@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, type ErrorCode } from '../../errors.ts';
-import { isTreePath, maxSourceLines, parseRange, readSourceRange, readTreeLevel } from '../../git/index.ts';
+import { commitPattern, isTreePath, maxSourceLines, parseRange, readSourceRange, readTreeLevel } from '../../git/index.ts';
 import { isUsable, localGitPath, prepareMergeBlobs } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
@@ -13,7 +13,7 @@ const sourceErrors: Record<'invalid' | 'not-found' | 'binary' | 'too-large', Err
   'too-large': 'too-large',
 };
 
-export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot, access }: RouteContext) {
+export function registerSourceRoutes(app: FastifyInstance, { find, findRevision, gitRoot, access }: RouteContext) {
   /** The local Git data of a known repository, or the error that explains why there is none. */
   const localRepository = (request: FastifyRequest<{ Params: RepositoryParams }>) => {
     const { owner, name } = request.params;
@@ -48,13 +48,27 @@ export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot, acce
   );
 
   app.get<{ Params: RepositoryParams; Querystring: { revision?: string; path?: string; offset?: string; limit?: string } }>('/api/repositories/:owner/:name/tree', async (request) => {
-    const { repository, repositoryPath } = localRepository(request);
     const { revision, path = '', offset, limit } = request.query;
+    // Production checks the exact captured member and the requested catalogue
+    // pin without hydrating every repository's comparison and index history.
+    // Never fall back to a full catalogue when a scoped lookup denies access.
+    const scopedRead=access?findRevision:undefined;
+    const selected=scopedRead?.(request,request.params.owner,request.params.name,typeof revision==='string'?revision:undefined);
+    const legacy=scopedRead?undefined:localRepository(request);
+    const repository=selected?.repository??legacy?.repository;
+    if(!repository)throw new AppError('not-found','Unknown repository');
     if (typeof revision !== 'string' || typeof path !== 'string' || (path !== '' && !isTreePath(path))) {
       throw new AppError('invalid', 'A revision and a directory path inside the tree are required');
     }
-    if (access) assertCataloguedRevision(repository, revision);
-    const result = await readTreeLevel(repositoryPath(), revision, path, {
+    if(access){
+      if(legacy)assertCataloguedRevision(legacy.repository,revision);
+      else {
+        if(!commitPattern.test(revision))throw new AppError('invalid','The revision must be a full lowercase commit ID');
+        if(!selected?.catalogued||selected.revision!==revision)throw new AppError('not-found','Unknown revision');
+      }
+    }
+    const gitPath=legacy?legacy.repositoryPath():localGitPath(gitRoot,repository)??unavailable(repositoryId(repository));
+    const result = await readTreeLevel(gitPath, revision, path, {
       ...(offset === undefined ? {} : { offset: /^\d{1,9}$/.test(offset) ? Number(offset) : -1 }),
       ...(limit === undefined ? {} : { limit: /^\d{1,9}$/.test(limit) ? Number(limit) : 0 }),
     });

@@ -170,6 +170,13 @@ export function createApp({
       const merge=repository?.merges.find(candidate=>candidate.number===number);
       return repository&&merge?{repository,merge}:undefined;
     },
+    ...(access && source.memberRevision ? {findRevision: (request:FastifyRequest,owner:string,name:string,revision?:string) => {
+      const scoped=access.capture(request,owner,name);
+      if(!request.visitorId)return undefined;
+      const selected=source.memberRevision?.({visitorId:request.visitorId,member:scoped.member},revision);
+      if(selected&&!touchScoped(request,selected.repository,scoped.member))return undefined;
+      return selected;
+    }} : {}),
     ...(access && source.memberHistoryPage ? {findHistoryPage: (request:FastifyRequest,owner:string,name:string,query:PageQuery) => {
       const scoped=access.capture(request,owner,name);
       if(!request.visitorId)return undefined;

@@ -104,6 +104,14 @@ export interface RepositoryMergeSelection {
   merge: MergeRecord;
 }
 
+/** Exact scoped header with the released catalogue's membership of one pin.
+ * This is not a visibility grant, a branch authority, or a merge history. */
+export interface RepositoryRevisionSelection {
+  repository: RepositorySummaryRecord;
+  revision?: string;
+  catalogued: boolean;
+}
+
 /** An exact member's stored history page, not a complete repository catalogue. */
 export interface RepositoryHistoryPage {
   repository: RepositorySummaryRecord;
@@ -122,6 +130,8 @@ export interface CatalogSource {
   memberMerge?(scope: RepositoryMemberScope, number: number): RepositoryMergeSelection | undefined;
   /** One stored history page under the captured member; no upstream or grant renewal. */
   memberHistoryPage?(scope: RepositoryMemberScope, query: PageQuery): RepositoryHistoryPage | undefined;
+  /** Head or usable comparison pin of the exact captured current member. */
+  memberRevision?(scope: RepositoryMemberScope, revision?: string): RepositoryRevisionSelection | undefined;
   /** True only while a job for this exact requested PR is queued or leased. */
   hasRequestedImport?(owner: string, name: string, number: number): boolean;
   /** Notes that a repository was read, so unused ones can be evicted first. */
