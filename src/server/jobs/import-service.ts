@@ -5,7 +5,7 @@ import { RetryableAppError } from '../errors.ts';
 import { assertStorageCapacity, storageGitReservationBytes, storageGitReservationInodes, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
 import { forgetWorkspaces } from '../packages/index.ts';
-import { type GithubClient, GithubError, RequestError, findRepository, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
+import { type GithubClient, GithubError, RequestError, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
 import type { Store } from '../store/index.ts';
 import type { Importer } from './importer.ts';
 import type { RepositoryProofChecker, VisibilityBinding, VisibilityGrant } from './repository-visibility.ts';
@@ -124,7 +124,7 @@ export function createImportService({
     return reset && Number.isFinite(reset) ? Math.min(86_400, Math.max(1, Math.ceil(reset - now() / 1000))) : 60;
   };
 
-  const summarize = (repository: NonNullable<ReturnType<typeof findRepository>>): ImportSummary => {
+  const summarize = (repository: NonNullable<ReturnType<Store['importAdmissionHeader']>>): ImportSummary => {
     const status = repository.status === 'active' ? 'ready' : (repository.status ?? 'queued');
     const position = status === 'queued' ? store.queuePosition(repository.owner, repository.name, now()) : undefined;
     return {
@@ -154,7 +154,7 @@ export function createImportService({
 
   return {
     loadOlder(owner, name) {
-      const repository = findRepository(store, owner, name);
+      const repository = store.importAdmissionHeader(owner, name);
       if (!repository) throw new RequestError('Unknown repository', 'not-found');
       const binding = visibility ? exactBinding(owner, name) : undefined;
       if (visibility && (!binding || !visibility.current(binding))) throw needsVerification();
@@ -166,7 +166,7 @@ export function createImportService({
         );
         importer.kick();
       }
-      return summarize(findRepository(store, owner, name)!);
+      return summarize(store.importAdmissionHeader(owner, name)!);
     },
 
     async submit({ url, branch: requested, pullNumber, reimport }, visitorId) {
@@ -224,7 +224,7 @@ export function createImportService({
           // An existing member may reopen their own workspace, but an unknown visibility
           // decision cannot create membership, select a branch, or queue a new import.
           if (!verify && visitorId && !branch && pullNumber === undefined && store.members(visitorId).has(repositoryId(ref))) {
-            const held = findRepository(store, ref.owner, ref.name);
+            const held = store.importAdmissionHeader(ref.owner, ref.name);
             if (held) return summarize(held);
           }
           throw new RetryableAppError('rate-limited', 'The GitHub API rate limit was reached. Try again later to verify the repository is public.', retryAfter(error, github));
@@ -246,8 +246,7 @@ export function createImportService({
       const address = { owner: identity.owner, name: identity.name, defaultBranch: identity.defaultBranch, ...enrollment };
       checkOwner(identity.owner);
       if (maxRepositories) {
-        const known = store.repositories();
-        if (known.length >= maxRepositories && !findRepository(store, identity.owner, identity.name)) {
+        if (store.importRepositoryCount() >= maxRepositories && !store.importAdmissionHeader(identity.owner, identity.name)) {
           throw new RequestError(`This server already holds its limit of ${maxRepositories} repositories. Try again later.`, 'storage-full');
         }
       }
@@ -263,7 +262,8 @@ export function createImportService({
         }
       }
       // A repository another visitor already imported is reused instead of imported again.
-      const existing = findRepository(store, identity.owner, identity.name);
+      const admission = store.importAdmissionState(identity.owner, identity.name, typeof pullNumber === 'number' ? pullNumber : undefined);
+      const existing = admission?.repository;
       // Capture the actual row returned by the enrollment transaction. Even a
       // replacement with the same upstream ID must not inherit this operation.
       let enrolled = bound;
@@ -326,7 +326,7 @@ export function createImportService({
               member.repositoryId !== active.repositoryId || member.artifactKey !== active.artifactKey ||
               member.upstreamId !== active.upstreamId || member.owner !== active.owner || member.name !== active.name)
             return safeAccepted(identity.owner, identity.name, 'needs-verification');
-          const repository = findRepository(store, identity.owner, identity.name);
+          const repository = store.importAdmissionHeader(identity.owner, identity.name);
           if (!repository || repository.artifactKey !== active.artifactKey)
             return safeAccepted(identity.owner, identity.name, 'needs-reimport');
           const summary = summarize(repository);
@@ -338,12 +338,12 @@ export function createImportService({
           Object.defineProperty(summary,'verifiedAccess',{value:evidence,enumerable:false});
           return summary;
         }
-        const repository = findRepository(store, identity.owner, identity.name);
+        const repository = store.importAdmissionHeader(identity.owner, identity.name);
         if (!repository) return safeAccepted(identity.owner, identity.name, 'needs-reimport');
         return summarize(repository);
       };
       if (typeof pullNumber === 'number') {
-        const stored = existing?.merges.find((pr) => pr.number === pullNumber);
+        const stored = admission?.selectedMerge;
         if (!stored || (stored.status && !['ready', 'partial'].includes(stored.status))) {
           requireImportHeadroom();
           const detail = await github.pull(identity.owner, identity.name, pullNumber).catch((error: unknown): never => {
@@ -381,7 +381,7 @@ export function createImportService({
       const reusable =
         visitorId && existing && existing.status !== 'failed' && (!branch || branch === (existing.branch ?? existing.defaultBranch));
       // A repository whose last import stopped at its time limit continues where it stopped.
-      const unfinished = existing?.merges.some((merge) => merge.status === 'queued') ?? false;
+      const unfinished = admission?.queuedMerge ?? false;
       if (!reusable || unfinished) {
         if (!reusable) await makeRoom(identity);
         await checkBeforeWrite();
