@@ -5,6 +5,7 @@ import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIde
 import { createCollectionSummaryReader } from './collection-summaries.ts';
 import { createSelectedMergeReader } from './selected-merge.ts';
 import { createMemberHistoryPageReader } from './member-history-page.ts';
+import { createImportAdmissionReader, type ImportAdmissionReader } from './import-admission.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
 import { assertRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
@@ -376,7 +377,7 @@ export interface JobState {
   failureReason?: string;
 }
 
-export interface Store extends CatalogSource, VisitorCollections {
+export interface Store extends CatalogSource, VisitorCollections, ImportAdmissionReader {
   repositorySummaries(scope: RepositorySummaryScope): RepositorySummaryRecord[];
   memberMerge(scope:RepositoryMemberScope,number:number):RepositoryMergeSelection|undefined;
   memberHistoryPage(scope:RepositoryMemberScope,query:PageQuery):RepositoryHistoryPage|undefined;
@@ -870,6 +871,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     repositorySummaries: createCollectionSummaryReader(db),
     memberMerge: createSelectedMergeReader(db,indexOf),
     memberHistoryPage: createMemberHistoryPageReader(db,indexOf),
+    ...createImportAdmissionReader(db),
     repositories: () => {
       const olderRepositories = new Set(
         db
