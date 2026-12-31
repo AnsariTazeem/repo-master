@@ -78,7 +78,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, imports
     const body = request.body && typeof request.body === 'object' ? request.body : {};
     const {verifiedAccess, ...repository} = await imports.submit(body, request.visitorId);
     if (!access) return reply.code(202).send({repository});
-    const metadata = repository.accessState ? undefined : access.importMetadata(request,repository.owner,repository.name,verifiedAccess);
+    const metadata = repository.accessState || repository.branch !== verifiedAccess?.branch ? undefined : access.importMetadata(request,repository.owner,repository.name,verifiedAccess);
     if (!metadata) {
       return reply.code(202).send({repository:{
         id:repository.id,owner:repository.owner,name:repository.name,
@@ -129,6 +129,15 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, imports
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled');
     const repository = find(request, request.params.owner, request.params.name);
     if (!repository) throw new AppError('not-found', 'Unknown repository');
-    return reply.code(202).send({ repository: imports.loadOlder(repository.owner, repository.name) });
+    if(!access)return reply.code(202).send({repository:imports.loadOlder(repository.owner,repository.name)});
+    // Capture the exact request lease and branch header selected above.
+    // In particular, no shared checker proof can authorize a lost visitor.
+    if(!request.visitorId||!repository.artifactKey||!repository.branch)
+      throw new AppError('conflict','The tracked branch changed during this import.');
+    const {member}=access.capture(request,repository.owner,repository.name);
+    const admission={artifactKey:repository.artifactKey,branch:repository.branch,visitorId:request.visitorId,membershipEpoch:member.membershipEpoch};
+    return access.run(request,repository.owner,repository.name,()=>reply.code(202).send({
+      repository:imports.loadOlder(repository.owner,repository.name,admission),
+    }));
   });
 }

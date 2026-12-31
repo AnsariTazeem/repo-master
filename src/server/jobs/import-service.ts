@@ -4,8 +4,9 @@ import { dirname } from 'node:path';
 import { RetryableAppError } from '../errors.ts';
 import { assertStorageCapacity, storageGitReservationBytes, storageGitReservationInodes, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { localRepositoryPath } from '../merges/index.ts';
+import { assertRepositoryFence, currentRepositoryFence } from '../access/index.ts';
 import { forgetWorkspaces } from '../packages/index.ts';
-import { type GithubClient, GithubError, RequestError, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
+import { type GithubClient, GithubError, RequestError, isLiteralBranch, parseBranch, parseRepositoryUrl, repositoryId } from '../repositories/index.ts';
 import type { Store } from '../store/index.ts';
 import type { Importer } from './importer.ts';
 import type { RepositoryProofChecker, VisibilityBinding, VisibilityGrant } from './repository-visibility.ts';
@@ -14,7 +15,7 @@ export interface ImportService {
   /** Validates the request, resolves the repository on GitHub, queues the import and returns promptly. */
   submit(input: { url?: unknown; branch?: unknown; pullNumber?: unknown; reimport?: unknown }, visitorId?: string): Promise<ImportSummary>;
   /** Queues the next page of older merged pull requests for a repository that was imported before. */
-  loadOlder(owner: string, name: string): ImportSummary;
+  loadOlder(owner: string, name: string, admission?: {artifactKey:string;branch:string;visitorId:string;membershipEpoch:number}): ImportSummary;
 }
 
 /** Server-only provenance for a POST response. Never serialize or substitute a
@@ -23,6 +24,9 @@ export interface ImportVerifiedAccess {
   readonly binding: VisibilityBinding;
   readonly membershipEpoch: number;
   readonly grant: VisibilityGrant;
+  /** Exact admitted branch, rechecked at final HTTP handoff. */
+  readonly branch: string;
+  readonly confirmBranch: () => boolean;
 }
 export interface ImportSummary {
   id: string;
@@ -153,20 +157,42 @@ export function createImportService({
   });
 
   return {
-    loadOlder(owner, name) {
-      const repository = store.importAdmissionHeader(owner, name);
-      if (!repository) throw new RequestError('Unknown repository', 'not-found');
-      const binding = visibility ? exactBinding(owner, name) : undefined;
-      if (visibility && (!binding || !visibility.current(binding))) throw needsVerification();
-      if (repository.olderAvailable) {
+    loadOlder(owner, name, admission) {
+      const fence=currentRepositoryFence();
+      const strict=!!visibility||!!fence||!!admission;
+      const conflict=()=>new RequestError('The tracked branch changed during this import.', 'conflict');
+      if(strict&&(!fence||!admission))throw needsVerification();
+      const repository=store.importAdmissionHeader(owner,name);
+      if(!repository)throw new RequestError('Unknown repository','not-found');
+      const binding=strict?exactBinding(owner,name):undefined;
+      const assertOlder=()=>{
+        if(strict){
+          if(!admission||!fence||currentRepositoryFence()!==fence||!binding||
+            fence.repository!==owner+'/'+name||fence.dataKey!=='artifact:'+admission.artifactKey||
+            binding.artifactKey!==admission.artifactKey||repository.artifactKey!==admission.artifactKey||
+            repository.branch!==admission.branch||!store.importBranchMatches(binding,admission.branch)||
+            !store.importMemberBranchMatches(admission.visitorId,binding,admission.branch,admission.membershipEpoch))throw conflict();
+          // The held visitor request's original proof/lease is authority here,
+          // never a newer shared checker.current(address) grant.
+          assertRepositoryFence();
+        }
+      };
+      assertOlder();
+      const queue=repository.olderAvailable;
+      if(queue){
         requireImportHeadroom();
-        store.enqueueImport(
-          { owner, name, defaultBranch: repository.defaultBranch, branch: repository.branch ?? repository.defaultBranch, mode: 'older', ...(binding ? {upstreamId: binding.upstreamId}: {}), ...expected(binding) },
-          now(),
-        );
-        importer.kick();
+        store.enqueueImport({
+          owner,name,defaultBranch:repository.defaultBranch,branch:repository.branch??repository.defaultBranch,mode:'older',
+          ...(binding?{upstreamId:binding.upstreamId}:{}),...expected(binding),assertAdmission:assertOlder,
+          ...(admission?{admissionMember:{visitorId:admission.visitorId,membershipEpoch:admission.membershipEpoch}}:{}),
+        },now());
       }
-      return summarize(store.importAdmissionHeader(owner, name)!);
+      const after=store.importAdmissionHeader(owner,name);
+      if(!after||(strict&&(after.artifactKey!==admission?.artifactKey||after.branch!==admission?.branch)))throw conflict();
+      const summary=summarize(after);
+      assertOlder();
+      if(queue)importer.kick();
+      return summary;
     },
 
     async submit({ url, branch: requested, pullNumber, reimport }, visitorId) {
@@ -176,9 +202,9 @@ export function createImportService({
         throw new RequestError('Enter a positive PR number without a separate branch.');
       }
       checkOwner(ref.owner);
+      const intent = visibility && visitorId ? store.savedAddresses(visitorId).find((saved) =>
+        saved.owner.toLowerCase() === ref.owner.toLowerCase() && saved.name.toLowerCase() === ref.name.toLowerCase()) : undefined;
       if (visibility) {
-        const intent = visitorId ? store.savedAddresses(visitorId).find((saved) =>
-          saved.owner.toLowerCase() === ref.owner.toLowerCase() && saved.name.toLowerCase() === ref.name.toLowerCase()) : undefined;
         if (reimport !== undefined && reimport !== true) throw new RequestError('Invalid reimport request.');
         const retired = intent?.state === 'reopen-required';
         if (retired && reimport !== true) throw new RequestError('This saved repository must be explicitly imported again before its content can be accessed.', 'conflict');
@@ -191,6 +217,9 @@ export function createImportService({
       if (!visibility && !binding && store.wasRetired(ref.owner,ref.name))
         throw new RequestError('The original public repository is no longer available.', 'not-found');
       const bound = visibility ? exactBinding(ref.owner, ref.name) : undefined;
+      const initialBranch = bound ? store.importBranchForBinding(bound) : undefined;
+      const initialMember = bound && visitorId && intent?.state==='bound' ? store.memberIdentity(visitorId,bound.owner,bound.name) : undefined;
+      const branchConflict = () => new RequestError('The tracked branch does not match this import. Its saved contents were not reused.', 'conflict');
       // An unknown incarnation necessarily requires new bounded Git work.
       // Already verified cached workspace reads and explicit access checks
       // remain separate from this import admission.
@@ -231,6 +260,11 @@ export function createImportService({
         }
         throw new RetryableAppError('unavailable', 'GitHub could not confirm that the repository is public. Try again later.', 60);
       }
+      // No caller learns a retained branch mismatch before public identity
+      // verification. For a bound request, keep the originally observed branch.
+      if(bound && (!initialBranch || (branch && branch!==initialBranch) || !store.importBranchMatches(bound,initialBranch)))throw branchConflict();
+      if(bound&&visitorId&&intent?.state==='bound'&&(!initialBranch||intent.branch!==initialBranch||!initialMember||
+        !store.importMemberBranchMatches(visitorId,bound,initialBranch,initialMember.membershipEpoch)))throw branchConflict();
       // Legacy submissions may finish after an eviction. Never start a new, unbound import using that old observation.
       const enrollment = verify ? { upstreamId: identity.upstreamId, ...expected(bound) } : legacyId === undefined ? {} : { expectedLegacyId: legacyId };
       // A new unbound address gets the #85 anonymous admission check again
@@ -264,19 +298,26 @@ export function createImportService({
       // A repository another visitor already imported is reused instead of imported again.
       const admission = store.importAdmissionState(identity.owner, identity.name, typeof pullNumber === 'number' ? pullNumber : undefined);
       const existing = admission?.repository;
+      const tracked = initialBranch ?? existing?.branch ?? existing?.defaultBranch;
+      const selectedBranch = branch ?? tracked ?? identity.defaultBranch;
+      if(!isLiteralBranch(selectedBranch) || (tracked && tracked!==selectedBranch))throw branchConflict();
+      if(bound && !store.importBranchMatches(bound,selectedBranch))throw branchConflict();
       // Capture the actual row returned by the enrollment transaction. Even a
       // replacement with the same upstream ID must not inherit this operation.
       let enrolled = bound;
       let admittedWrite = false;
       const enqueue = (request: Parameters<Store['enqueueImport']>[0]) => {
         requireImportHeadroom();
-        const result = store.enqueueImport({ ...request, ...expected(enrolled) }, now());
+        const result = store.enqueueImport({ ...request, branch:selectedBranch, ...expected(enrolled), assertAdmission:assertGrant,
+          ...(visibility&&visitorId?{admissionMember:{visitorId,membershipEpoch:initialMember?.membershipEpoch}}:{}),
+        }, now());
         admittedWrite = true;
         if (visibility) {
           const active = exactBinding(identity.owner, identity.name);
           if (!active || active.repositoryId !== result.repositoryId || active.upstreamId !== identity.upstreamId ||
               (enrolled && active.artifactKey !== enrolled.artifactKey))
             throw new RequestError('The repository changed during enrollment. Reopen its public address.', 'conflict');
+          if(!store.importBranchMatches(active,selectedBranch))throw branchConflict();
           enrolled = active;
         }
         return result;
@@ -295,7 +336,7 @@ export function createImportService({
           // new large reservation; new membership itself is a durable write.
           if (!admittedWrite && !store.memberIdentity(visitorId!, identity.owner, identity.name))
             assertStorageCapacity('database', storageMetadataBytes, storageMetadataInodes);
-          const receipt = store.addBoundReceipt(visitorId!, { ...enrolled, blocked: false });
+          const receipt = store.addBoundReceipt(visitorId!, { ...enrolled, blocked: false },{branch:selectedBranch,assertCurrent:assertGrant,membershipEpoch:initialMember?.membershipEpoch});
           if (!receipt) throw new RequestError('The repository changed during verification. Reopen its current URL.', 'conflict');
           membershipEpoch = receipt.membershipEpoch;
           return;
@@ -317,9 +358,10 @@ export function createImportService({
           if (!active || !enrolled || active.upstreamId !== identity.upstreamId ||
             active.repositoryId !== enrolled.repositoryId || active.artifactKey !== enrolled.artifactKey)
             return safeAccepted(identity.owner, identity.name, 'needs-reimport');
-          const result = await visibility.acquire(active);
-          if (result.state !== 'verified' || !visibility.isCurrent(result))
-            return safeAccepted(identity.owner, identity.name, result.state === 'denied' ? 'needs-reimport' : 'needs-verification');
+          // For a previously bound artifact keep the original grant, not a newer one.
+          const result = bound ? grant : await visibility.acquire(active);
+          if (!result || result.state !== 'verified' || !visibility.isCurrent(result))
+            return safeAccepted(identity.owner, identity.name, result?.state === 'denied' ? 'needs-reimport' : 'needs-verification');
           if (!visitorId) return safeAccepted(identity.owner, identity.name, 'needs-verification');
           const member = store.memberIdentity(visitorId, identity.owner, identity.name);
           if (!member || member.membershipEpoch !== membershipEpoch ||
@@ -327,14 +369,16 @@ export function createImportService({
               member.upstreamId !== active.upstreamId || member.owner !== active.owner || member.name !== active.name)
             return safeAccepted(identity.owner, identity.name, 'needs-verification');
           const repository = store.importAdmissionHeader(identity.owner, identity.name);
-          if (!repository || repository.artifactKey !== active.artifactKey)
+          if (!repository || repository.artifactKey !== active.artifactKey || repository.branch!==selectedBranch || !store.importBranchMatches(active,selectedBranch))
             return safeAccepted(identity.owner, identity.name, 'needs-reimport');
           const summary = summarize(repository);
           const after = store.memberIdentity(visitorId, identity.owner, identity.name);
           if (!after || after.membershipEpoch !== member.membershipEpoch || after.repositoryId !== member.repositoryId ||
-            after.artifactKey !== member.artifactKey || after.upstreamId !== member.upstreamId || !visibility.isCurrent(result))
+            after.artifactKey !== member.artifactKey || after.upstreamId !== member.upstreamId || !visibility.isCurrent(result) || !store.importBranchMatches(active,selectedBranch))
             return safeAccepted(identity.owner, identity.name, 'needs-verification');
-          const evidence:ImportVerifiedAccess=Object.freeze({binding:Object.freeze({...active}),membershipEpoch:member.membershipEpoch,grant:result});
+          const captured=Object.freeze({...active});
+          const evidence:ImportVerifiedAccess=Object.freeze({binding:captured,membershipEpoch:member.membershipEpoch,grant:result,
+            branch:selectedBranch,confirmBranch:()=>store.importBranchMatches(captured,selectedBranch)});
           Object.defineProperty(summary,'verifiedAccess',{value:evidence,enumerable:false});
           return summary;
         }
@@ -354,7 +398,7 @@ export function createImportService({
             }
             return unavailable(error);
           });
-          const tracked = existing?.branch || existing?.defaultBranch || identity.defaultBranch;
+          const tracked = selectedBranch;
           if (detail.baseBranch && detail.baseBranch !== tracked) {
             throw new RequestError(`PR #${pullNumber} was merged into ${detail.baseBranch}, not the tracked branch ${tracked}.`, 'unprocessable');
           }
@@ -385,7 +429,7 @@ export function createImportService({
       if (!reusable || unfinished) {
         if (!reusable) await makeRoom(identity);
         await checkBeforeWrite();
-        enqueue({ ...address, branch, visitorId });
+        enqueue({ ...address, branch:selectedBranch, visitorId });
       }
       if (visitorId) addVisitor();
       const accepted = await finish();
