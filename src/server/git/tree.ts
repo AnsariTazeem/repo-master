@@ -1,4 +1,6 @@
 import { commitPattern, decode, runGit } from './run-git.ts';
+import { countTreeLeaves, readTreeLevelListing } from './tree-leaf-count.ts';
+import { assertRequiredRepositoryFence } from '../access/index.ts';
 
 /** Most entries returned for one directory level. */
 export const maxTreeEntries = 500;
@@ -30,7 +32,7 @@ export interface TreeLevel {
 
 export type TreeResult =
   | { state: 'ok'; tree: TreeLevel }
-  | { state: 'invalid' | 'not-found'; error: string };
+  | { state: 'invalid' | 'not-found' | 'unavailable'; error: string };
 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -64,20 +66,34 @@ export async function readTreeLevel(
   }
   if (type !== 'tree') return { state: 'invalid', error: 'The path is not a directory' };
 
-  let listing: string;
+  // The commit and directory have already been proven to exist. A failed
+  // bounded listing is unavailable, not evidence of a missing directory.
+  const unavailable = { state: 'unavailable' as const, error: 'The directory could not be read completely from the local Git data. Try again.' };
+  let output: Buffer;
   try {
-    listing = decode(await runGit(repository, ['ls-tree', '-z', object], { maxBuffer: maxListingBytes, timeout: 30_000 }));
-  } catch {
+    output = await readTreeLevelListing(repository, object, maxListingBytes, 30_000);
+  } catch { return unavailable; }
+  let listing: string;
+  try { listing = decode(output); } catch {
+    // Preserve the existing UTF-8-only DTO behavior for unrepresentable raw names.
     return { state: 'not-found', error: 'The directory could not be read from the local Git data' };
   }
 
   const entries: TreeEntry[] = [];
   const treeIds = new Map<string, string>();
-  for (const record of listing.split('\0')) {
-    if (!record) continue;
+  const names = new Set<string>();
+  if (listing && !listing.endsWith('\0')) return unavailable;
+  for (const record of listing ? listing.slice(0,-1).split('\0') : []) {
     const tab = record.indexOf('\t');
-    const [mode, type, id] = record.slice(0, tab).split(' ');
+    if (tab < 1) return unavailable;
+    const metadata = /^([0-7]{6}) (tree|blob|commit) ([a-f0-9]{40}|[a-f0-9]{64})$/.exec(record.slice(0,tab));
+    if (!metadata || metadata[3].length !== revision.length) return unavailable;
+    const [,mode,type,id] = metadata;
+    if ((type === 'tree' && mode !== '040000') || (type === 'commit' && mode !== '160000') ||
+      (type === 'blob' && mode !== '120000' && !/^100[0-7]{3}$/.test(mode))) return unavailable;
     const name = record.slice(tab + 1);
+    if (!name || name === '.' || name === '..' || name.includes('/') || names.has(name)) return unavailable;
+    names.add(name);
     const entryPath = path ? `${path}/${name}` : name;
     if (type === 'tree') {
       treeIds.set(entryPath, id);
@@ -94,16 +110,22 @@ export async function readTreeLevel(
   const shown = sorted.slice(offset, offset + limit);
   try {
     const directories = shown.filter((entry) => entry.kind === 'directory');
+    // Coalesce identical subtrees only in this one request/fence. Cache only
+    // complete validated counts, never a failed or timed-out prefix.
+    const counts = new Map<string,Promise<number>>();
     for (let start = 0; start < directories.length; start += countConcurrency) {
-      await Promise.all(
+      const settled=await Promise.allSettled(
         directories.slice(start, start + countConcurrency).map(async (entry) => {
-          entry.fileCount = await countFiles(repository, treeIds.get(entry.path)!);
+          const id=treeIds.get(entry.path)!;
+          let pending=counts.get(id);
+          if(!pending){pending=countFiles(repository,id);counts.set(id,pending);}
+          entry.fileCount = await pending;
         }),
       );
+      // Wait for sibling walks even when one fails.
+      if(settled.some(result=>result.status==='rejected'))throw new Error('Tree count unavailable.');
     }
-  } catch {
-    return { state: 'not-found', error: 'The directory could not be read from the local Git data' };
-  }
+  } catch { return unavailable; }
   return {
     state: 'ok',
     tree: {
@@ -124,12 +146,12 @@ const countCache = new Map<string, number>();
 
 /** Files below one tree, from names only so blobs that were never downloaded are not needed. Cached by tree ID. */
 async function countFiles(repository: string, treeId: string): Promise<number> {
+  assertRequiredRepositoryFence();
   const key = `${repository}\0${treeId}`;
   const known = countCache.get(key);
   if (known !== undefined) return known;
-  const output = await runGit(repository, ['ls-tree', '-r', '--name-only', '-z', treeId], { maxBuffer: maxListingBytes, timeout: 30_000 });
-  let count = 0;
-  for (const byte of output) if (byte === 0) count += 1;
+  const count = await countTreeLeaves(repository, treeId);
+  assertRequiredRepositoryFence();
   if (countCache.size >= maxCachedCounts) countCache.delete(countCache.keys().next().value!);
   countCache.set(key, count);
   return count;

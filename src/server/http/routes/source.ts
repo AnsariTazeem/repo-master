@@ -58,7 +58,7 @@ export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot, acce
       ...(offset === undefined ? {} : { offset: /^\d{1,9}$/.test(offset) ? Number(offset) : -1 }),
       ...(limit === undefined ? {} : { limit: /^\d{1,9}$/.test(limit) ? Number(limit) : 0 }),
     });
-    if (result.state !== 'ok') throw new AppError(result.state === 'invalid' ? 'invalid' : 'not-found', result.error);
+    if (result.state !== 'ok') throw new AppError(result.state, result.error);
     return { repository: repositoryId(repository), ...result.tree };
   });
 }
