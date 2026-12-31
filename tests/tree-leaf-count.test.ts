@@ -1,10 +1,11 @@
 import { deepStrictEqual, strictEqual, rejects, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { countTreeLeaves, maxPathFrameBytes, rawTreePathFrames } from '../src/server/git/tree-leaf-count.ts';
+import { createApp } from '../src/server/app.ts';
+import { countTreeLeaves, maxPathFrameBytes, rawTreePathFrames, readTreeLevelListing } from '../src/server/git/tree-leaf-count.ts';
 import { createMergeRepo } from './support/merge-repo.ts';
 
 test('bounded raw frames conserve control and byte names even across arbitrary chunk splits',()=>{
@@ -58,17 +59,23 @@ case " $* " in
       failure) exit 1 ;;
       raw) printf 'a\\000\\377\\000'; exit 0 ;;
     esac ;;
+  *" ls-tree -z "*)
+    if [ "$RM_TEST_TREE_COUNT_MODE" = listing_failure ]; then exit 1; fi
+    if [ "$RM_TEST_TREE_COUNT_MODE" = malformed_listing ]; then printf 'broken'; exit 0; fi
+    if [ "$RM_TEST_TREE_COUNT_MODE" = listing_diagnostic ]; then
+      printf '%s\\000' "$RM_TEST_TREE_LISTING_PREFIX"; printf 'fixture diagnostic' >&2; exit 0; fi ;;
 esac
 exec /usr/bin/git "$@"
 `);
   chmodSync(file,0o700);
-  const names=['PATH','RM_TEST_TREE_COUNT_RECEIPT','RM_TEST_TREE_COUNT_MODE'] as const;
+  const names=['PATH','RM_TEST_TREE_COUNT_RECEIPT','RM_TEST_TREE_COUNT_MODE','RM_TEST_TREE_LISTING_PREFIX'] as const;
   const previous=Object.fromEntries(names.map(name=>[name,process.env[name]]));
   process.env.PATH=dir+(previous.PATH?delimiter+previous.PATH:'');
   process.env.RM_TEST_TREE_COUNT_RECEIPT=receipt;
   process.env.RM_TEST_TREE_COUNT_MODE='native';
   t.after(()=>{for(const name of names){const value=previous[name];if(value===undefined)delete process.env[name];else process.env[name]=value;}rmSync(dir,{recursive:true,force:true});});
-  return {mode:(mode:string)=>{process.env.RM_TEST_TREE_COUNT_MODE=mode;},receipt};
+  return {mode:(mode:string)=>{process.env.RM_TEST_TREE_COUNT_MODE=mode;},
+    listingPrefix:(prefix:string)=>{process.env.RM_TEST_TREE_LISTING_PREFIX=prefix;},receipt};
 }
 
 test('metadata count rejects malformed/diagnostic/timeout streams and counts raw invalid UTF-8 once',async t=>{
@@ -81,6 +88,39 @@ test('metadata count rejects malformed/diagnostic/timeout streams and counts raw
   mode('short');await rejects(countTreeLeaves(path,tree,300),/complete tree/);
   mode('raw');strictEqual(await countTreeLeaves(path,tree,5000),2);
   mode('native');strictEqual(await countTreeLeaves(path,tree,5000),2);
+});
+
+test('proven directory pressure is 503 without partial counts or a poisoned cache; exact subtree count coalesces',async t=>{
+  const repo=createMergeRepo(t,{'a/x.txt':'same','b/x.txt':'same'});
+  const {mode,receipt,listingPrefix}=controlledCount(t);
+  const local=join(repo.root,'acme','app.git'),object=repo.commits[0]+'^{tree}';
+  const direct=execFileSync('/usr/bin/git',['-C',local,'ls-tree','-z',object]);
+  const firstEnd=direct.indexOf(0);
+  strictEqual(direct.filter(byte=>byte===0).length,2);
+  const first=direct.subarray(0,firstEnd).toString('utf8');
+  deepStrictEqual(Buffer.from(first),direct.subarray(0,firstEnd),'exact valid first row, second row omitted');
+  listingPrefix(first);
+  await rejects(readTreeLevelListing(local,object,1,5000),/output exceeded its bound/);
+  const app=createApp({gitRoot:repo.root,catalog:[repo.repository([])]});
+  t.after(()=>app.close());
+  const url='/api/repositories/acme/app/tree?revision='+repo.commits[0];
+  for(const control of ['listing_failure','malformed_listing','listing_diagnostic','partial','diagnostic','failure']){
+    mode(control);const result=await app.inject(url);
+    strictEqual(result.statusCode,503,control);
+    strictEqual('entries' in result.json(),false);
+    strictEqual('total' in result.json(),false);
+  }
+  mode('native');
+  const before=readFileSync(receipt,'utf8').length;
+  const complete=await app.inject(url);
+  strictEqual(complete.statusCode,200);
+  deepStrictEqual(complete.json().entries.map((entry:{name:string;fileCount:number})=>[entry.name,entry.fileCount]),[['a',1],['b',1]]);
+  strictEqual(readFileSync(receipt,'utf8').length-before,1,'identical tree OID traversed once per cold request');
+  const again=await app.inject(url);deepStrictEqual(again.json(),complete.json());
+  strictEqual(readFileSync(receipt,'utf8').length-before,1,'only complete count cached');
+  strictEqual((await app.inject(url+'&path=missing')).statusCode,404);
+  strictEqual((await app.inject(url+'&path=a/x.txt')).statusCode,400);
+  strictEqual((await app.inject('/api/repositories/acme/app/tree?revision='+'0'.repeat(40))).statusCode,404);
 });
 
 test('native independent raw metadata oracle counts complete SHA1 and SHA256 trees without blob bodies',async t=>{
@@ -123,5 +163,13 @@ test('native independent raw metadata oracle counts complete SHA1 and SHA256 tre
     await rejects(countTreeLeaves(dir,mk([...rootRows,row('040000','tree',missingTree,'absent')]),5000),/could not list the tree/);
     throws(()=>git(['cat-file','-e',missing])); // no source body was ever stored
 
+    const app=createApp({gitRoot,catalog:[{owner:'acme',name:'app',defaultBranch:'main',merges:[]}]});
+    try{
+      const url='/api/repositories/acme/app/tree?revision='+commit;
+      const root=await app.inject(url);strictEqual(root.statusCode,200);
+      strictEqual(root.json().entries[0].fileCount,expected.length-rootNames.length,'invalid raw child is counted without aliasing U+FFFD');
+      const unsupported=await app.inject(url+'&path=a');
+      strictEqual(unsupported.statusCode,404);strictEqual('entries' in unsupported.json(),false);
+    }finally{await app.close();}
   }
 });
