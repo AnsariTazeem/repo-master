@@ -1,6 +1,6 @@
 import { assertStorageCapacity, StorageCapacityError, storageMetadataBytes, storageMetadataInodes, storageGitReservationBytes, storageGitReservationInodes } from '../capacity/index.ts';
 import { assertRepositoryFence, currentRepositoryFence } from '../access/index.ts';
-import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence, WorkerAccessLost, WorkerAccessPending } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence, startJobHeartbeat, WorkerAccessLost, WorkerAccessPending } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 import { publicImportProof } from './public-import-proof.ts';
 import { directoryBytes, fetchBranchHead, prepareRepository } from '../git/index.ts';
@@ -536,20 +536,14 @@ export function createImporter({
     }
     if (!job) return false;
     const active = job;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let stopHeartbeat: (()=>void) | undefined;
     try {
       // Recheck after claiming, before even resolving public metadata/remote.
       assertStorageCapacity('git', storageGitReservationBytes, storageGitReservationInodes);
       await withJobRepositoryFence(store, proof, active, now, async () => {
-        heartbeat = setInterval(() => {
-          try {
-            assertRepositoryFence();
-            if(!store.extendLease(active,now,leaseMs)&&heartbeat)clearInterval(heartbeat);
-          } catch (error) {
-            if (heartbeat) clearInterval(heartbeat);
-            if (!proof && !isStoreBusy(error)) console.error('Could not renew the import lease.', error);
-          }
-        }, Math.max(1, Math.floor(leaseMs / 3)));
+        stopHeartbeat=startJobHeartbeat(store,active,now,leaseMs,{
+          onUnexpectedError:error=>{if(!proof||!(error instanceof WorkerAccessLost||error instanceof WorkerAccessPending))console.error('Could not renew the import lease.',error);},
+        });
         await processJob(active);
       });
     } catch (error) {
@@ -557,7 +551,7 @@ export function createImporter({
       if (!isStoreBusy(error)) throw error;
       await releaseLockedJob(store, active, now() + retryDelayMs, leaseMs,now);
     } finally {
-      if (heartbeat) clearInterval(heartbeat);
+      stopHeartbeat?.();
     }
     return true;
   }
