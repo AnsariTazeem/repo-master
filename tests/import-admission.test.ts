@@ -185,7 +185,7 @@ test('warm ordinary and selected PR imports do not hydrate unrelated histories',
     try {
       for(let id=first;id<=last;id++) {
         const key=id===1?name:'unrelated-'+id;
-        insertRepo.run(id,owner,key,'main',id===1?'release':'main','a'.repeat(40),1000+id,'artifact-'+id);
+        insertRepo.run(id,owner,key,'main',id===1?'release':'main','a'.repeat(40),1000+id,'00000000-0000-4000-8000-'+id.toString(16).padStart(12,'0'));
         for(let number=1;number<=perRepo;number++) {
           const status=number%2===0?'partial':'ready';
           insertMerge.run(id,number,'https://github.com/'+owner+'/'+key+'/pull/'+number,'b'.repeat(40),'a'.repeat(40),status,'Fixture '+key+' '+number,'fixture-author');
@@ -297,4 +297,90 @@ test('warm ordinary and selected PR imports do not hydrate unrelated histories',
   baseline=true;await verify(undefined,'release');
   assert.equal(remote.calls.length,proofsBefore+2);
   assert.deepEqual(durable(),before);
+
+  // Loading older history only needs the captured member's header. It is
+  // a separate HTTP route from submit, so the warm admission optimization
+  // must not reintroduce whole-catalogue hydration at this boundary.
+  baseline=false;
+  const older=(client=app)=>client.inject({method:'POST',
+    url:'/api/repositories/'+address+'/merges/older',headers:{cookie:visitorCookieName+'='+visitor}});
+  const olderCalls=t.mock.method(imports,'loadOlder');
+  const touches=t.mock.method(store,'touchRepository');
+  const admission={artifactKey:binding.artifactKey,branch:'release',visitorId:visitor,membershipEpoch:member.membershipEpoch};
+  const beforeOlder=durable(),olderKicksBefore=kicks,olderRemoteBefore=remote.calls.length;
+  const otherRecency=()=>seed.prepare('SELECT id,last_used_at FROM repositories WHERE id<>1 ORDER BY id').all();
+  const cursors=()=>seed.prepare('SELECT * FROM import_cursors ORDER BY repository_id,branch').all();
+  const recencyBefore=otherRecency(),cursorsBefore=cursors();
+  const olderWork=empty();
+  work=olderWork;
+  let response:Awaited<ReturnType<typeof older>>;
+  try { response=await older(); } finally { work=undefined; }
+  assert.equal(response.statusCode,202,response.body);
+  assert.deepEqual(response.json(),{repository:expected});
+  assert.equal(response.headers['x-repository-scope'],firstScope);
+  assert.equal(response.headers['cache-control'],'private, no-store');
+  assert.equal(olderWork.historyReads,0,'older history admission must not hydrate catalogue histories');
+  assert.equal(olderWork.indexReads,0);
+  assert.ok(olderWork.returnedRows<perRepo);
+  assert.equal(olderWork.writes,1);
+  assert.equal(olderCalls.mock.callCount(),1);
+  assert.deepEqual(olderCalls.mock.calls[0].arguments,[owner,name,admission]);
+  assert.equal(touches.mock.callCount(),1);
+  assert.deepEqual(touches.mock.calls[0].arguments,[owner,name,wall,binding.artifactKey,{visitorId:visitor,member}]);
+  const {target:beforeTarget,...beforeRest}=beforeOlder;
+  const {target:afterTarget,...afterRest}=durable();
+  assert.deepEqual({...afterTarget},{...beforeTarget,last_used_at:wall});
+  assert.deepEqual(afterRest,beforeRest);
+  assert.deepEqual(otherRecency(),recencyBefore);
+  assert.deepEqual(cursors(),cursorsBefore);
+  assert.equal(kicks,olderKicksBefore);
+  assert.equal(remote.calls.length,olderRemoteBefore);
+
+  // The compatibility app without the scoped reader still has the old
+  // catalogue behavior. A denial from an available reader is different.
+  const compatibility=createApp({store:{...store,memberRevision:undefined},visitors:store,
+    repositoryAccess:{store,checker},imports});
+  try {
+    const reopened=await compatibility.inject({method:'POST',url:'/api/repositories/'+address+'/access',
+      headers:{cookie:visitorCookieName+'='+visitor}});
+    assert.equal(reopened.statusCode,200,reopened.body);
+    const compatible=await older(compatibility);
+    assert.equal(compatible.statusCode,202,compatible.body);
+    assert.deepEqual(compatible.json(),response.json());
+    assert.equal(compatible.headers['x-repository-scope'],reopened.headers['x-repository-scope']);
+  } finally { await compatibility.close(); }
+
+  // An unavailable scoped selection is a denial, not permission to run a
+  // broader catalogue read. Preserve the selected branch for admission.
+  const readMember=store.memberRevision;
+  const broad=t.mock.method(store,'repositories',()=>{throw new Error('Unexpected older history catalogue read');});
+  const missing=t.mock.method(store,'memberRevision',()=>undefined);
+  const beforeDenied=durable(),callsBefore=olderCalls.mock.callCount(),touchesBefore=touches.mock.callCount();
+  try {
+    const denied=await older();
+    assert.equal(denied.statusCode,404,denied.body);
+    assert.deepEqual(denied.json(),{error:'Unknown repository'});
+    assert.equal(missing.mock.callCount(),1);
+    assert.equal(olderCalls.mock.callCount(),callsBefore);
+    assert.equal(touches.mock.callCount(),touchesBefore);
+  } finally { missing.mock.restore(); }
+  const stale=t.mock.method(store,'memberRevision',(...args:Parameters<Store['memberRevision']>)=>{
+    const selected=readMember(...args);
+    assert.ok(selected);
+    const repository={...selected.repository,branch:'Release'};
+    Object.defineProperty(repository,'artifactKey',{value:selected.repository.artifactKey,enumerable:false});
+    return {...selected,repository};
+  });
+  try {
+    const conflict=await older();
+    assert.equal(conflict.statusCode,409,conflict.body);
+    assert.deepEqual(conflict.json(),{error:'The tracked branch changed during this import.'});
+    assert.deepEqual(olderCalls.mock.calls.at(-1)!.arguments,[owner,name,{...admission,branch:'Release'}]);
+    assert.equal(touches.mock.callCount(),touchesBefore+1);
+    assert.equal(broad.mock.callCount(),0);
+    assert.equal(kicks,olderKicksBefore);
+    assert.equal(remote.calls.length,olderRemoteBefore);
+    assert.deepEqual(durable(),beforeDenied);
+  } finally { stale.mock.restore();broad.mock.restore(); }
+  assert.equal(legacyTransport.calls.length,0);
 });

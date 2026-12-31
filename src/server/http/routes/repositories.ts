@@ -16,7 +16,7 @@ const describe = (repository: RepositorySummaryRecord) => ({
   ...(repository.status === 'browsable' && repository.mergeProgress ? { mergeProgress: repository.mergeProgress } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, imports, limiter, find, findHistoryPage, visitors, access }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, imports, limiter, find, findHistoryPage, findRevision, visitors, access }: RouteContext) {
   const summarize = (repository: RepositorySummaryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -127,7 +127,12 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, imports
 
   app.post<{ Params: RepositoryParams }>('/api/repositories/:owner/:name/merges/older', { preHandler: limiter.guard('import') }, async (request, reply) => {
     if (!imports) throw new AppError('not-implemented', 'Importing repositories is not enabled');
-    const repository = find(request, request.params.owner, request.params.name);
+    // Strict admission needs only the captured member's branch header.
+    // Never fall back to a full catalogue when the scoped read denies access.
+    const scopedRead=access?findRevision:undefined;
+    const repository = scopedRead
+      ? scopedRead(request,request.params.owner,request.params.name)?.repository
+      : find(request,request.params.owner,request.params.name);
     if (!repository) throw new AppError('not-found', 'Unknown repository');
     if(!access)return reply.code(202).send({repository:imports.loadOlder(repository.owner,repository.name)});
     // Capture the exact request lease and branch header selected above.
