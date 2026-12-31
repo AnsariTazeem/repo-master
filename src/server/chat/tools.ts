@@ -1,7 +1,7 @@
 // Read-only tools the chat model may call. Each is scoped to the visitor's repository and revision, and each
 // result is size-capped. Code spans a tool returns become numbered citations the answer can refer to as [n].
 import { buildOverviewReport, type ImpactResult } from '../analysis/index.ts';
-import { readSourceRange } from '../git/index.ts';
+import { commitPattern, readSourceRange } from '../git/index.ts';
 import type { MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 import type { ChatToolSpec } from '../sie/index.ts';
 import type { GraphStore } from '../indexing/index.ts';
@@ -71,6 +71,8 @@ export const toolSpecs: ChatToolSpec[] = [
 ];
 
 export interface ToolScope {
+  /** Server-owned policy for model-selected comparison overviews. */
+  strictComparisonReads?: boolean;
   repository: RepositoryRecord;
   repositoryId: string;
   repositoryPath?: string;
@@ -121,6 +123,9 @@ export interface ToolOutcome {
   /** One short line shown to the visitor. */
   label: string;
 }
+
+const isExactComparisonPin = (value: unknown): value is string =>
+  typeof value === 'string' && (value.length === 40 || value.length === 64) && commitPattern.test(value);
 
 const asInteger = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) ? value : typeof value === 'string' && /^\d{1,9}$/.test(value) ? Number(value) : undefined);
 
@@ -228,6 +233,10 @@ export async function runTool(name: string, rawArguments: string, scope: ToolSco
     const number = asInteger(args.number) ?? scope.merge?.number;
     const merge = scope.repository.merges.find((candidate) => candidate.number === number);
     if (!merge) return { label: 'Read PR overview', content: 'Unknown pull request.' };
+    if (scope.strictComparisonReads && ((merge.status !== 'ready' && merge.status !== 'partial') ||
+      !isExactComparisonPin(merge.before) || !isExactComparisonPin(merge.landed))) {
+      return { label: 'Read PR overview', content: 'The overview is unavailable for this pull request.' };
+    }
     const overview = await buildOverviewReport(scope.repository, merge, { gitRoot: scope.gitRoot, graph: scope.graph });
     const label = `Read overview of PR #${merge.number}`;
     if (overview.state !== 'available') return { label, content: 'The overview is unavailable for this pull request.' };

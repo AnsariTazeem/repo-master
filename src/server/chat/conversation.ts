@@ -32,6 +32,8 @@ export type ChatEvent =
   | { type: 'error'; message: string };
 
 export interface ChatInput {
+  /** Configured by the server's repository access policy, not the chat message. */
+  strictComparisonReads?: boolean;
   question: string;
   history: HistoryTurn[];
   repository: RepositoryRecord;
@@ -255,6 +257,7 @@ async function runSteps(input: ChatInput, services: ChatServices, emit: (event: 
       content: `${initialSystem.content}\n\nTools are unavailable for this response. Answer directly in English using the source excerpts already provided. Do not emit a tool call or tool syntax.`,
     };
     const toolScope: ToolScope = {
+      strictComparisonReads: input.strictComparisonReads,
       repository: input.repository, repositoryId, repositoryPath: input.repositoryPath, gitRoot: input.gitRoot, graph: input.graph, revision, merge, path,
       impact: input.impact, search: input.search,
     };

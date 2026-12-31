@@ -9,6 +9,7 @@ import { isUsable, localGitPath } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
 import { isMergeNumber, isQuestion, isRankerChoice, isRevision, parseRepositoryName, questionError, rankerError } from '../../retrieval/index.ts';
 import type { RouteContext } from '../context.ts';
+import { assertCataloguedRevision } from './catalogued-revision.ts';
 
 const maxMessages = 24;
 const maxMessageChars = 2000;
@@ -45,10 +46,22 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
       if (!repository) throw new AppError('not-found', 'Unknown repository');
       const merge = mergeNumber === undefined ? undefined : repository.merges.find((candidate) => candidate.number === mergeNumber);
       if (mergeNumber !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
+      const suppliedRevision = typeof body.revision === 'string' ? body.revision : undefined;
+      const revision = merge?.landed ?? suppliedRevision ?? repository.headRevision ?? repository.merges.at(-1)?.landed;
+      // Both explicit input and the effective implicit selection require authority.
+      if (access && suppliedRevision !== undefined) assertCataloguedRevision(repository, suppliedRevision);
+      if (!revision) throw new AppError('invalid', 'A revision or a merged pull request is required');
+      if (access) {
+        if (merge) {
+          // A queued or failed PR cannot confer comparison authority, even
+          // when its landed pin happens to coincide with another usable role.
+          if (!isUsable(merge)) throw new AppError('not-found', 'Unknown revision');
+          assertCataloguedRevision(repository, merge.landed);
+          assertCataloguedRevision(repository, merge.before);
+        } else if (revision !== suppliedRevision) assertCataloguedRevision(repository, revision);
+      }
       queue?.requestEmbedding(repository.owner, repository.name);
       if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
-      const revision = merge?.landed ?? (typeof body.revision === 'string' ? body.revision : undefined) ?? repository.headRevision ?? repository.merges.at(-1)?.landed;
-      if (!revision) throw new AppError('invalid', 'A revision or a merged pull request is required');
 
       const history = parseHistory(body.messages);
       if (!history) throw new AppError('invalid', 'The conversation must be a list of at most 24 messages');
@@ -98,6 +111,7 @@ export function registerChatRoutes(app: FastifyInstance, { find, gitRoot, graph,
           if (denied) return reply;
           const outcome = await runChat(
             {
+              strictComparisonReads: !!access,
               question,
               history,
               repository,

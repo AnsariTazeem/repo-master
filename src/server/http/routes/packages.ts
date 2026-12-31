@@ -1,28 +1,31 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError } from '../../errors.ts';
 import { commitPattern, inspectLandedChanges, isTreePath, streamTreePaths } from '../../git/index.ts';
 import { isUsable, localGitPath } from '../../merges/index.ts';
 import { buildPackageMap, changedPackages, defaultNodeCap, defaultWorkspaceBudget, dependentPackages, loadWorkspace } from '../../packages/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
+import { assertCataloguedRevision } from './catalogued-revision.ts';
 
 /** Registers the package-level map and the on-demand listing of one package's files. */
-export function registerPackageRoutes(app: FastifyInstance, { find, gitRoot, mapNodeCap = defaultNodeCap, workspaceBudget = defaultWorkspaceBudget }: RouteContext) {
-  const repositoryPath = (request: { params: RepositoryParams }) => {
-    const repository = find(request as never, request.params.owner, request.params.name);
-    if (!repository) throw new AppError('not-found', 'Unknown repository');
-    const path = localGitPath(gitRoot, repository);
-    if (!path) throw new AppError('unavailable', `No local Git data is available for ${repositoryId(repository)}.`);
-    return { repository, path };
-  };
+export function registerPackageRoutes(app: FastifyInstance, { find, gitRoot, access, mapNodeCap = defaultNodeCap, workspaceBudget = defaultWorkspaceBudget }: RouteContext) {
   const revisionOf = (value: unknown) => {
     if (typeof value !== 'string' || !commitPattern.test(value)) throw new AppError('invalid', 'The revision must be a full lowercase commit ID');
     return value;
   };
+  const repositoryPath = (request: FastifyRequest<{ Params: RepositoryParams }>, value: unknown) => {
+    const repository = find(request, request.params.owner, request.params.name);
+    if (!repository) throw new AppError('not-found', 'Unknown repository');
+    // Strict reads refuse unlisted pins even when storage is absent or warm.
+    const revision = access ? revisionOf(value) : undefined;
+    if (revision !== undefined) assertCataloguedRevision(repository, revision);
+    const path = localGitPath(gitRoot, repository);
+    if (!path) throw new AppError('unavailable', `No local Git data is available for ${repositoryId(repository)}.`);
+    return { repository, path, revision: revision ?? revisionOf(value) };
+  };
 
   app.get<{ Params: RepositoryParams; Querystring: { revision?: string; merge?: string } }>('/api/repositories/:owner/:name/map', async (request) => {
-    const { repository, path } = repositoryPath(request);
-    const revision = revisionOf(request.query.revision);
+    const { repository, path, revision } = repositoryPath(request, request.query.revision);
     let changedPaths: string[] = [];
     if (request.query.merge !== undefined) {
       const merge = repository.merges.find((candidate) => String(candidate.number) === request.query.merge);
@@ -40,8 +43,7 @@ export function registerPackageRoutes(app: FastifyInstance, { find, gitRoot, map
   app.get<{ Params: RepositoryParams; Querystring: { revision?: string; package?: string; offset?: string; limit?: string } }>(
     '/api/repositories/:owner/:name/map/files',
     async (request) => {
-      const { repository, path } = repositoryPath(request);
-      const revision = revisionOf(request.query.revision);
+      const { repository, path, revision } = repositoryPath(request, request.query.revision);
       const directory = request.query.package;
       if (typeof directory !== 'string' || !isTreePath(directory)) throw new AppError('invalid', 'A package directory inside the tree is required');
       const offset = request.query.offset === undefined ? 0 : Number(request.query.offset);
