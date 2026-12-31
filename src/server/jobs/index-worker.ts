@@ -1,6 +1,6 @@
 import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence, repositoryDataKey } from '../access/index.ts';
-import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence, startJobHeartbeat, WorkerAccessLost, WorkerAccessPending } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background indexing: claims queued merge jobs, fetches the files a merge needs, indexes both of its revisions and
 // publishes the snapshots with the job's completion in one transaction.
@@ -133,20 +133,13 @@ export function createIndexWorker({
       log({ event, ...entry, durationMs: Math.round(performance.now() - began), ...extra });
     log({ event: 'index-job-start', ...entry });
     const expired = () => performance.now() >= deadline;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let stopHeartbeat: (()=>void) | undefined;
     try {
       await withJobRepositoryFence(store, proof, job, now, async () => {
-        heartbeat = setInterval(() => {
-          try {
-            if(expired()){if(heartbeat)clearInterval(heartbeat);return;}
-            assertRepositoryFence();
-            if(!store.extendLease(job,now,leaseMs)&&heartbeat)clearInterval(heartbeat);
-          } catch (error) {
-            // Stop renewing a superseded/expired original grant.
-            if (heartbeat) clearInterval(heartbeat);
-            if (!proof && !isStoreBusy(error)) console.error('Could not renew the indexing lease.', error);
-          }
-        }, Math.max(1, Math.floor(leaseMs / 3)));
+        stopHeartbeat=startJobHeartbeat(store,job,now,leaseMs,{
+          expired,
+          onUnexpectedError:error=>{if(!proof||!(error instanceof WorkerAccessLost||error instanceof WorkerAccessPending))console.error('Could not renew the indexing lease.',error);},
+        });
         await index(job, expired);
         finished('index-job-finish');
       });
@@ -171,7 +164,7 @@ export function createIndexWorker({
         await releaseLockedJob(store, job, now() + retryDelayMs, leaseMs,now);
       }
     } finally {
-      if (heartbeat) clearInterval(heartbeat);
+      stopHeartbeat?.();
     }
   }
 
