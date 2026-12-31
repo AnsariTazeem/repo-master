@@ -1,5 +1,7 @@
 import type { GraphStore } from '../indexing/index.ts';
-import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { assertRequiredRepositoryFence, currentRepositoryFence, repositoryDataKey } from '../access/index.ts';
+import { commitPattern } from '../git/index.ts';
+import { type MergeRecord, type RepositoryComparisonInput, repositoryId } from '../repositories/index.ts';
 import { defaultUnavailableReason, isUsable } from '../merges/index.ts';
 import { buildEvidencePool, buildRevisionPool, type EvidenceItem, type PoolNote } from './evidence.ts';
 import { maxCandidates } from './baseline.ts';
@@ -9,6 +11,15 @@ import { itemsCoveredBy, reciprocalRankFusion, semanticFor, type SearchReport } 
 import { defaultCandidateCap, rankScopedEvidence, rankerName, type RankedEvidence, type RankScope } from './scoped-rank.ts';
 
 export const retrievalLimits = { defaultLimit: 10, maxLimit: 50, maxQuestionLength: 1000 };
+
+type RetrievalOptions = { gitRoot?: string; graph?: GraphStore; ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch;
+  onAdmitted?: (repository: { owner: string; name: string }, number?: number) => void };
+
+const identityError = () => new Error('Repository operation crossed its original identity.');
+const pin = ({ number, url, before, landed, status, reason, basis }: MergeRecord): MergeRecord =>
+  Object.freeze({ number, url, before, landed, status, reason, basis });
+const validPins = (merge: MergeRecord) =>
+  commitPattern.test(merge.before) && commitPattern.test(merge.landed) && merge.before.length === merge.landed.length;
 
 export interface RetrievedEvidence extends Omit<EvidenceItem, 'kind'> {
   rank: number;
@@ -41,26 +52,54 @@ export type RetrievalResult =
  * when no merge is named. Only excerpts from the pinned revisions of the selected merges are considered.
  */
 export async function retrieveEvidence(
-  repository: RepositoryRecord,
+  repository: RepositoryComparisonInput,
   merge: MergeRecord | undefined,
   question: string,
   limit: number,
-  options: { gitRoot?: string; graph?: GraphStore; ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch },
+  options: RetrievalOptions,
 ): Promise<RetrievalResult> {
-  const id = repositoryId(repository);
-  const base = { repository: id, ...(merge ? { merge: merge.number } : {}), question, limit };
-  const selected = merge ? [merge] : repository.merges.filter(isUsable);
+  const { owner, name, artifactKey, defaultBranch } = repository;
+  const id = repositoryId({ owner, name });
+  const fence = currentRepositoryFence();
+  const dataKey = fence && repositoryDataKey({ owner, name, artifactKey });
+  const check = () => {
+    assertRequiredRepositoryFence();
+    if (repository.owner !== owner || repository.name !== name || repository.artifactKey !== artifactKey ||
+      currentRepositoryFence() !== fence || (fence && (fence.repository !== id || fence.dataKey !== dataKey))) throw identityError();
+  };
+  check();
+  // Copy the original pins before queue, Git, graph or model work.
+  // A selected request needs no history; a wide request must have the
+  // genuine full record, never a header masquerading as empty history.
+  const target = merge && pin(merge);
+  const base = { repository: id, ...(target ? { merge: target.number } : {}), question, limit };
   const unavailable = (reason: string): RetrievalResult => ({ ...base, state: 'unavailable', reason });
-
-  if (merge && !isUsable(merge)) return unavailable(merge.reason ?? defaultUnavailableReason);
+  const history = target ? undefined : repository.merges;
+  check();
+  if (!target && !history) return unavailable('The stored pull request history could not be read. Try again.');
+  const selected = Object.freeze(target ? [target] : history!.filter(isUsable).map(pin));
+  const header = Object.freeze({ owner, name, artifactKey, defaultBranch });
+  check();
+  // Strict malformed ready/partial pins cannot admit work; pending PRs
+  // retain existing queue priority and unavailable status.
+  if (fence && target && isUsable(target) && !validPins(target))
+    return unavailable('The pinned revisions could not be read from the local Git data.');
+  options.onAdmitted?.(header, target?.number);
+  check();
+  if (target && !isUsable(target)) return unavailable(target.reason ?? defaultUnavailableReason);
   if (!selected.length) return unavailable('This repository has no merged PRs ready for retrieval.');
+  const { gitRoot, graph, ranker, rerank, semantic } = options;
+  const poolOptions = { gitRoot, graph, check };
+  const rankOptions = { ranker, rerank, semantic };
 
   const items: EvidenceItem[] = [];
   const notes: PoolNote[] = [];
   const merges: number[] = [];
   const failures: string[] = [];
   for (const candidate of [...selected].sort((left, right) => left.number - right.number)) {
-    const pool = await buildEvidencePool(repository, candidate, options);
+    check();
+    const pool = await buildEvidencePool(header, candidate, poolOptions);
+    check();
     if ('unavailable' in pool) {
       failures.push(pool.unavailable);
       continue;
@@ -70,11 +109,12 @@ export async function retrieveEvidence(
     const prefix = selected.length > 1 ? `#${candidate.number}: ` : '';
     notes.push(...pool.notes.map((note) => ({ ...note, detail: `${prefix}${note.detail}` })));
   }
+  check();
   if (!merges.length) return unavailable(failures[0]);
   for (const failure of failures) notes.push({ kind: 'out-of-scope', detail: failure });
 
   const commits = selected.filter((candidate) => merges.includes(candidate.number)).flatMap((candidate) => [candidate.before, candidate.landed]);
-  return rankPool(base, items, notes, merges, { repository: id, commits, merge: merge?.number }, options);
+  return rankPool(base, items, notes, merges, { repository: id, commits, merge: target?.number }, rankOptions, undefined, check);
 }
 
 type RetrievalBase = { repository: string; revision?: string; merge?: number; question: string; limit: number };
@@ -87,11 +127,14 @@ async function rankPool(
   merges: number[],
   scope: RankScope,
   options: { ranker?: RankerChoice; rerank?: RankOptions; semantic?: SemanticSearch },
-  inherited?: SearchReport,
+  inherited: SearchReport | undefined,
+  check: () => void,
 ): Promise<RetrievalResult> {
+  check();
   const { question, limit } = base;
   const semantic = semanticFor(options.semantic, options.ranker);
   const outcome = semantic ? await semantic.search({ repository: scope.repository, commits: scope.commits, question }) : undefined;
+  check();
   const hybrid = outcome?.status === 'ok';
   // Fusion needs every lexical match, not only the head that is shown.
   const ranked = rankScopedEvidence(items, question, scope, { limit: hybrid ? defaultCandidateCap : Math.max(limit, maxCandidates) });
@@ -119,6 +162,7 @@ async function rankPool(
   }
   if (!candidates.length && !ranked.matched) notes.push({ kind: 'out-of-scope', detail: 'No excerpt in the pinned revisions matched this question.' });
   const scored = new Map(candidates.map((entry) => [entry.item.id, entry]));
+  check();
   const reranked = await rank(
     candidates.map(({ item }) => item),
     question,
@@ -129,6 +173,7 @@ async function rankPool(
       rerank: options.rerank,
     },
   );
+  check();
   const results = reranked.items.map((item) => scored.get(item.id)!);
 
   return {
@@ -154,12 +199,27 @@ export async function retrieveRevisionEvidence(
     ranker?: RankerChoice;
     rerank?: RankOptions;
     semantic?: SemanticSearch;
+    onAdmitted?: () => void;
   },
 ): Promise<RetrievalResult> {
-  const { repository, revision, question, limit } = options;
+  const { repository, revision, question, limit, graph, repositoryPath, ranker, rerank, semantic } = options;
   const base = { repository, revision, question, limit };
+  const fence = currentRepositoryFence();
+  const check = () => {
+    assertRequiredRepositoryFence();
+    if (currentRepositoryFence() !== fence || (fence && fence.repository !== repository)) throw identityError();
+  };
+  check();
+  // A verified library caller must not admit a ref or malformed revision.
+  // Unscoped compatibility requests retain the legacy queue and error path.
+  if (fence && !commitPattern.test(revision))
+    return { ...base, state: 'unavailable', reason: 'The revision must be a full lowercase commit ID' };
+  options.onAdmitted?.();
+  check();
   // The pool already holds the semantic matches, so ranking it does not search again.
-  const pool = await buildRevisionPool({ ...options, semantic: semanticFor(options.semantic, options.ranker) });
+  const pool = await buildRevisionPool({ graph, repository, repositoryPath, revision, question,
+    semantic: semanticFor(semantic, ranker), check });
+  check();
   if (pool.state === 'unavailable') return { ...base, state: 'unavailable', reason: pool.reason };
-  return rankPool(base, pool.items, [], [], { repository, commits: [revision] }, { ranker: options.ranker, rerank: options.rerank }, pool.search);
+  return rankPool(base, pool.items, [], [], { repository, commits: [revision] }, { ranker, rerank }, pool.search, check);
 }

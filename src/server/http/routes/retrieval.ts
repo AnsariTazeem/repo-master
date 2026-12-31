@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { assertRequiredRepositoryFence } from '../../access/index.ts';
 import { AppError } from '../../errors.ts';
 import { localGitPath } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
@@ -8,7 +9,13 @@ import { assertCataloguedRevision } from './catalogued-revision.ts';
 
 type RetrieveBody = { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown };
 
-export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, graph, rerank, semantic, limiter, queue, access }: RouteContext) {
+export function registerRetrievalRoutes(app: FastifyInstance, { find, findMerge, gitRoot, graph, rerank, semantic, limiter, queue, access }: RouteContext) {
+  const admit = ({ owner, name }: { owner: string; name: string }, number?: number) => {
+    assertRequiredRepositoryFence();
+    queue?.requestEmbedding(owner, name);
+    assertRequiredRepositoryFence();
+    if (number !== undefined) queue?.prioritize(owner, name, number);
+  };
   /** Ranks evidence from one pinned revision with the baseline or hosted reranker. */
   const retrieveAtRevision = (request: FastifyRequest, body: RetrieveBody) => {
     const { revision, question, ranker = 'auto' } = body;
@@ -21,7 +28,7 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
       const repository = find(request, parsed.owner, parsed.name);
       if (!repository) throw new AppError('not-found', 'Unknown repository');
       if (access) assertCataloguedRevision(repository, revision);
-      queue?.requestEmbedding(repository.owner, repository.name);
+      const { owner, name } = repository;
       return retrieveRevisionEvidence({
         graph,
         repository: repositoryId(repository),
@@ -32,6 +39,7 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
         ranker,
         rerank,
         semantic,
+        onAdmitted: () => admit({ owner, name }),
       });
     };
     return access ? access.run(request, parsed.owner, parsed.name, work) : work();
@@ -52,13 +60,19 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
     if (number !== undefined && !isMergeNumber(number)) throw new AppError('invalid', 'The merge must be a positive PR number');
     if (!isRankerChoice(ranker)) throw new AppError('invalid', 'The ranker must be baseline, sie or auto');
     const work = () => {
+      const retrieval = { gitRoot, graph, ranker, rerank, semantic, onAdmitted: admit };
+      if (access && number !== undefined) {
+        // A verified selected PR needs only its exact member and comparison.
+        const selected = findMerge(request, parts[0], parts[1], number);
+        if (!selected) throw new AppError('not-found', 'Unknown merged pull request');
+        return retrieveEvidence(selected.repository, selected.merge, question.trim(), limit, retrieval);
+      }
+      // Preserve the existing full-history and unscoped compatibility lookups.
       const repository = find(request, parts[0], parts[1]);
       if (!repository) throw new AppError('not-found', 'Unknown repository');
       const merge = number === undefined ? undefined : repository.merges.find((candidate) => candidate.number === number);
       if (number !== undefined && !merge) throw new AppError('not-found', 'Unknown merged pull request');
-      queue?.requestEmbedding(repository.owner, repository.name);
-      if (merge) queue?.prioritize(repository.owner, repository.name, merge.number);
-      return retrieveEvidence(repository, merge, question.trim(), limit, { gitRoot, graph, ranker, rerank, semantic });
+      return retrieveEvidence(repository, merge, question.trim(), limit, retrieval);
     };
     return access ? access.run(request, parts[0], parts[1], work) : work();
   });
