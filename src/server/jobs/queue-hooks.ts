@@ -1,5 +1,6 @@
 // What the HTTP layer may do to the job queue: move a merge in use to the front, allow embedding after use, and report health.
 import { isStoreBusy, type Store } from '../store/index.ts';
+import { assertRequiredRepositoryFence } from '../access/index.ts';
 
 /** What the queue of background jobs offers the routes. Failures inside it must never fail a request. */
 export interface QueueHooks {
@@ -45,12 +46,19 @@ export function createQueueHooks({ store, dailyEmbedTokens, onPrioritized, now =
   return {
     prioritize: (owner, name, number) =>
       quietly(() => {
-        if (store.bumpIndex(owner, name, number)) onPrioritized?.();
+        assertRequiredRepositoryFence();
+        const bumped = store.bumpIndex(owner, name, number);
+        assertRequiredRepositoryFence();
+        if (bumped) onPrioritized?.();
       }),
     reindexStale: (owner, name, number) => {
       try {
-        if (!store.reindexStale(owner, name, number, now())) return false;
+        assertRequiredRepositoryFence();
+        const stale = store.reindexStale(owner, name, number, now());
+        assertRequiredRepositoryFence();
+        if (!stale) return false;
         store.bumpIndex(owner, name, number);
+        assertRequiredRepositoryFence();
         onPrioritized?.();
         return true;
       } catch (error) {
@@ -58,7 +66,11 @@ export function createQueueHooks({ store, dailyEmbedTokens, onPrioritized, now =
         return true;
       }
     },
-    requestEmbedding: (owner, name) => quietly(() => void store.requestEmbedding(owner, name, now())),
+    requestEmbedding: (owner, name) => quietly(() => {
+      assertRequiredRepositoryFence();
+      store.requestEmbedding(owner, name, now());
+      assertRequiredRepositoryFence();
+    }),
     health: () => {
       const counts = store.queueCounts(now());
       return { index: summary(counts.index), embed: summary(counts.embed), embeddingTokens: { today: store.embedTokensToday(now()), dailyLimit: dailyEmbedTokens } };
