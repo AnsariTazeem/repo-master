@@ -22,6 +22,7 @@ import { type SieBudget, type SieCache, type SieUsageStore, createSieBudget, cre
 import { type SummaryStore, createSummaryStore, summaryMigration } from '../summary/index.ts';
 import { type ViewCache, createViewCache, viewCacheMigration } from '../views/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
+import { isLiteralBranch } from '../repositories/index.ts';
 import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
 import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection, RepositoryHistoryPage, RepositoryRevisionSelection, PageQuery } from '../repositories/index.ts';
 
@@ -192,6 +193,10 @@ export interface ImportRequest {
   expectedLegacyId?: number;
   expectedRepositoryId?: number;
   expectedArtifactKey?: string;
+  /** Original bound grant check; synchronous, never refresh proof inside a writer lock. */
+  assertAdmission?: () => void;
+  /** Exact original member, separate from queue fairness attribution. */
+  admissionMember?: {visitorId:string;membershipEpoch?:number};
   owner: string;
   name: string;
   defaultBranch: string;
@@ -405,7 +410,11 @@ export interface Store extends CatalogSource, VisitorCollections, ImportAdmissio
   memberIdentity(visitorId:string,owner:string,name:string):AccessMemberIdentity|undefined;
   savedAddresses(visitorId:string):SavedRepositoryAddress[];
   addBound(visitorId:string,binding:AccessIdentity):boolean;
-  addBoundReceipt(visitorId:string,binding:AccessIdentity):AccessMemberIdentity|undefined;
+  addBoundReceipt(visitorId:string,binding:AccessIdentity,admission?:{branch:string;assertCurrent:()=>void;membershipEpoch?:number}):AccessMemberIdentity|undefined;
+  /** Literal tracked branch of the exact captured active artifact, not a catalogue read. */
+  importBranchForBinding(binding:Pick<AccessIdentity,'repositoryId'|'upstreamId'|'artifactKey'|'owner'|'name'>):string|undefined;
+  importBranchMatches(binding:Pick<AccessIdentity,'repositoryId'|'upstreamId'|'artifactKey'|'owner'|'name'>,branch:string):boolean;
+  importMemberBranchMatches(visitorId:string,binding:Pick<AccessIdentity,'repositoryId'|'upstreamId'|'artifactKey'|'owner'|'name'>,branch:string,membershipEpoch?:number):boolean;
   retireIdentity(repositoryId:number,artifactKey:string):boolean;
   reserveVisibilityCheck(nowMs:number,maxChecksPerHour:number):VisibilityReservation;
   pauseVisibilityChecks(untilMs:number):void;
@@ -584,7 +593,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     }
   };
   const scopedTransaction = <T>(work:()=>T):T => db.isTransaction ? work() : transaction(work);
-  const atAddress=db.prepare(`SELECT id,owner,name,upstream_id,artifact_key,identity_blocked FROM repositories
+  const atAddress=db.prepare(`SELECT id,owner,name,upstream_id,artifact_key,identity_blocked,branch,default_branch FROM repositories
     WHERE owner=? COLLATE NOCASE AND name=? COLLATE NOCASE ORDER BY identity_blocked DESC,id LIMIT 2`);
   // Run under the caller's write transaction. A newly bound identity must not
   // inherit any slug-keyed derived data left by a deleted legacy catalog entry.
@@ -636,6 +645,28 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       return db.prepare('DELETE FROM repositories WHERE id=?').run(row.id).changes===1;
     });
   const conflict=()=>new AppError('conflict','Repository identity changed or could not be confirmed. Its saved contents were not reused.');
+  const branchConflict=()=>new AppError('conflict','The tracked branch changed or does not match this import. Its saved contents were not reused.');
+  const capturedBranch=db.prepare("SELECT branch FROM repositories WHERE id=? AND owner=? COLLATE BINARY AND name=? COLLATE BINARY AND artifact_key=? AND upstream_id=? AND identity_blocked=0 AND NOT EXISTS(SELECT 1 FROM retired_repository_addresses a WHERE a.repository_id=repositories.id)");
+  const importBranchForBinding=(binding:Pick<AccessIdentity,'repositoryId'|'upstreamId'|'artifactKey'|'owner'|'name'>)=>{
+    if(!Number.isSafeInteger(binding.repositoryId)||binding.repositoryId<=0||!Number.isSafeInteger(binding.upstreamId)||binding.upstreamId<=0||
+      typeof binding.owner!=='string'||typeof binding.name!=='string'||typeof binding.artifactKey!=='string'||!binding.artifactKey)return undefined;
+    const value=capturedBranch.get(binding.repositoryId,binding.owner,binding.name,binding.artifactKey,binding.upstreamId)?.branch;
+    return isLiteralBranch(value)?value:undefined;
+  };
+  const branchMatches=db.prepare("SELECT 1 FROM repositories WHERE id=? AND owner=? COLLATE BINARY AND name=? COLLATE BINARY AND artifact_key=? AND upstream_id=? AND identity_blocked=0 AND branch=? COLLATE BINARY AND NOT EXISTS(SELECT 1 FROM import_jobs j WHERE j.repository_id=repositories.id AND j.kind='import' AND j.status IN ('queued','running') AND j.branch<>repositories.branch COLLATE BINARY)");
+  const mismatchedSavedBranch=db.prepare("SELECT 1 FROM visitor_saved_repository_addresses WHERE visitor_id=? AND repository_id=? AND artifact_key=? AND branch IS NOT ? LIMIT 1");
+
+  const matchesImportBranch=(binding:Pick<AccessIdentity,'repositoryId'|'upstreamId'|'artifactKey'|'owner'|'name'>,branch:string)=>
+    isLiteralBranch(branch)&&!!branchMatches.get(binding.repositoryId,binding.owner,binding.name,binding.artifactKey,binding.upstreamId,branch);
+  const matchesImportMemberBranch=(visitorId:string,binding:Pick<AccessIdentity,'repositoryId'|'upstreamId'|'artifactKey'|'owner'|'name'>,branch:string,membershipEpoch?:number)=>{
+    if(!isLiteralBranch(branch)||mismatchedSavedBranch.get(visitorId,binding.repositoryId,binding.artifactKey,branch))return false;
+    if(membershipEpoch===undefined)return true;
+    const member=lifecycle.memberIdentity(visitorId,binding.owner,binding.name);
+    return !!member&&member.repositoryId===binding.repositoryId&&member.upstreamId===binding.upstreamId&&
+      member.artifactKey===binding.artifactKey&&member.owner===binding.owner&&member.name===binding.name&&
+      member.membershipEpoch===membershipEpoch&&!member.blocked;
+  };
+
   // Queue actions reached from a verified request carry its exact original
   // artifact and access assertion. Recheck inside the existing write lock,
   // so rebind/expiry cannot authorize a write to a replacement slug.
@@ -969,10 +1000,19 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       }),
 
     addBound: (visitorId,binding) => !!store.addBoundReceipt(visitorId,binding),
-    addBoundReceipt: (visitorId,binding) => transaction(()=>{
+    importBranchForBinding,
+    importBranchMatches: matchesImportBranch,
+    importMemberBranchMatches: matchesImportMemberBranch,
+    addBoundReceipt: (visitorId,binding,admission) => transaction(()=>{
       const current=lifecycle.accessIdentity(binding.owner,binding.name);
       if(!current || current.repositoryId!==binding.repositoryId || current.artifactKey!==binding.artifactKey ||
         current.upstreamId!==binding.upstreamId || current.owner!==binding.owner || current.name!==binding.name || binding.blocked) return undefined;
+      const check=()=>{
+        admission?.assertCurrent();
+        if(admission && (!matchesImportBranch(binding,admission.branch)||
+          !matchesImportMemberBranch(visitorId,binding,admission.branch,admission.membershipEpoch)))throw branchConflict();
+      };
+      check();
       const now=Date.now();
       db.prepare('INSERT OR IGNORE INTO visitors (id,created_at,active_at) VALUES(?,?,?)').run(visitorId,now,now);
       db.prepare('UPDATE visitors SET active_at=? WHERE id=?').run(now,visitorId);
@@ -980,6 +1020,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
       if(!lifecycle.save(visitorId,current.owner,current.name,now))throw new Error('Repository membership was not saved atomically');
       const receipt=lifecycle.memberIdentity(visitorId,current.owner,current.name);
       if(!receipt)throw new Error('Repository membership receipt unavailable');
+      check();
       return Object.freeze(receipt);
     }),
 
@@ -992,6 +1033,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
 
     enqueueImport: (request, now) => {
       const result=transaction(() => {
+        request.assertAdmission?.();
         if(namespaceEnforced&&request.upstreamId===undefined)return undefined;
         if(request.upstreamId!==undefined&&(!Number.isSafeInteger(request.upstreamId)||request.upstreamId<=0))throw new AppError('invalid','Invalid repository identity.');
         const matching=atAddress.all(request.owner,request.name);
@@ -1012,12 +1054,25 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
           }
         }
         if(saved&&(saved.owner!==request.owner||saved.name!==request.name))return undefined;
-        const branch = request.branch ?? request.defaultBranch;
-        const previous = request.target ? db.prepare('SELECT branch, default_branch FROM repositories WHERE owner = ? AND name = ?').get(request.owner, request.name) : undefined;
-        if (previous && (previous.branch || previous.default_branch) && (previous.branch || previous.default_branch) !== branch) {
-          throw new AppError('conflict', 'The tracked branch changed while opening this PR. Try its link again.');
-        }
-        if(saved) db.prepare('UPDATE repositories SET default_branch=?,branch=? WHERE id=?').run(request.defaultBranch,branch,saved.id);
+        // The current catalogue has one HEAD and one PR history per artifact.
+        // An unrelated branch must not change the tracked branch of a saved artifact.
+        const bound=!!saved?.artifact_key;
+        const tracked=saved?(bound?saved.branch:(saved.branch??saved.default_branch)):undefined;
+        if(bound&&!isLiteralBranch(tracked))throw branchConflict();
+        const branch=request.branch??(typeof tracked==='string'&&tracked?tracked:request.defaultBranch);
+        if((branch!==''||bound||request.upstreamId!==undefined)&&!isLiteralBranch(branch))throw branchConflict();
+        if(typeof tracked==='string'&&tracked&&tracked!==branch)throw branchConflict();
+        const admissionVisitor=request.admissionMember?.visitorId??request.visitorId;
+        if(request.admissionMember&&request.visitorId&&request.visitorId!==request.admissionMember.visitorId)throw conflict();
+        if(request.admissionMember?.membershipEpoch!==undefined&&!bound)throw conflict();
+        if(bound&&saved&&admissionVisitor&&!matchesImportMemberBranch(admissionVisitor,{
+          repositoryId:Number(saved.id),upstreamId:Number(saved.upstream_id),artifactKey:String(saved.artifact_key),owner:String(saved.owner),name:String(saved.name),
+        },branch,request.admissionMember?.membershipEpoch))throw branchConflict();
+        if(saved&&db.prepare("SELECT 1 FROM import_jobs WHERE repository_id=? AND kind='import' AND status IN ('queued','running') AND branch<>? COLLATE BINARY LIMIT 1").get(saved.id,branch))
+          throw branchConflict();
+        // A cached public identity observation is not authority to rewrite
+        // recorded default metadata. Explicit branch and reopen preserve it.
+        if(saved){if(!bound)db.prepare('UPDATE repositories SET default_branch=?,branch=? WHERE id=?').run(request.defaultBranch,branch,saved.id);}
         else {
           if(request.upstreamId!==undefined)archiveOrphans(request.owner+'/'+request.name);
           db.prepare(`INSERT INTO repositories(owner,name,default_branch,branch,status,upstream_id,artifact_key)
@@ -1031,7 +1086,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
         const pending = db
           .prepare("SELECT id FROM import_jobs WHERE repository_id = ? AND kind = 'import' AND merge_number IS ? AND status IN ('queued', 'running') ORDER BY id LIMIT 1")
           .get(repositoryId, request.target?.number ?? null);
-        if (pending) return { repositoryId, jobId: Number(pending.id), created: false };
+        if (pending) {request.assertAdmission?.();return { repositoryId, jobId: Number(pending.id), created: false };}
         if (request.target) {
           const count = Number(db.prepare("SELECT count(*) AS n FROM import_jobs WHERE repository_id = ? AND kind = 'import' AND merge_number IS NOT NULL AND status IN ('queued', 'running')").get(repositoryId)?.n);
           if (count >= 8) throw new AppError('rate-limited', 'Several requested PRs are still being imported. Try again when one finishes.');
@@ -1043,6 +1098,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
              VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
           )
           .run(repositoryId, branch, request.limit ?? defaultMergeLimit, request.maxAttempts ?? defaultMaxAttempts, request.runAfter ?? now, request.mode ?? 'refresh', request.visitorId ?? null, request.target?.number ?? null);
+        request.assertAdmission?.();
         return { repositoryId, jobId: Number(inserted.lastInsertRowid), created: true };
       });
       if(!result)throw conflict();

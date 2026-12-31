@@ -32,6 +32,18 @@ export function parseRepositoryUrl(value: unknown): RepositoryRef {
   return { owner, name };
 }
 
+/**
+ * Validates an already observed literal suffix of refs/heads/. Unlike the
+ * explicit-input parser, this accepts valid Unicode and punctuation in a
+ * provider-observed branch; it never expands revision shorthand.
+ */
+export function isLiteralBranch(value:unknown): value is string {
+  if(typeof value!=='string'||!value||
+    /[\x00-\x20\x7f~^:?*\[\\]/.test(value)||/[\uD800-\uDFFF]/u.test(value)||
+    value.includes('..')||value.includes('@{')||value.endsWith('.'))return false;
+  return value.split('/').every(part=>!!part&&!part.startsWith('.')&&!part.endsWith('.lock'));
+}
+
 export function parseBranch(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   if (

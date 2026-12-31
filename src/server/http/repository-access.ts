@@ -147,6 +147,7 @@ export function registerRepositoryAccess(app: FastifyInstance, { store, checker 
       // returned summary. Never dress generation A metadata with B's scope.
       if (!evidence) return undefined;
       try {
+        if(!evidence.confirmBranch())return undefined;
         const m=member(request,owner,name);
         if (!sameBinding(evidence.binding,m) || evidence.membershipEpoch!==m.membershipEpoch ||
             !sameBinding(evidence.grant.binding,evidence.binding)) return undefined;
@@ -154,6 +155,7 @@ export function registerRepositoryAccess(app: FastifyInstance, { store, checker 
         // preserve that exact visitor lease, avoiding needless remount/abort.
         const old=current(request.visitorId!,m);
         const lease=old?.proof===evidence.grant ? old : install(request,m,evidence.grant);
+        if(!evidence.confirmBranch()){retire(activeKey(request.visitorId!,m.owner,m.name),lease);return undefined;}
         return grantMetadata(remember(request,lease));
       } catch (error) {
         if(error instanceof AppError)return undefined;

@@ -208,7 +208,7 @@ test('warm ordinary and selected PR imports do not hydrate unrelated histories',
   const options={github,publicGithub,visibility:checker,now:()=>wall,limits:{maxRepositories:1},importer:{kick(){kicks++;}}};
   const narrow=createImportService({...options,store}),wide=createImportService({...options,store:oldStore});
   const imports:ImportService={
-    loadOlder(owner,name){return (baseline?wide:narrow).loadOlder(owner,name);},
+    loadOlder(...args){return (baseline?wide:narrow).loadOlder(...args);},
     async submit(...args) {
       const result=await (baseline?wide:narrow).submit(...args);
       lastEvidence=result.verifiedAccess;

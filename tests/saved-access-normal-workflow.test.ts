@@ -229,9 +229,9 @@ test('a map computed before revocation is rejected at the final ordinary HTTP re
 test('a restored database cannot lend old proof to normal reads or queued workers', async t => {
   const f = await savedAccessFixture(t);
   await f.importFresh();
-  // Queue real normal importer work through the explicit branch route, never through
-  // an unscoped store write in a verified runtime.
-  const queued = await f.post(f.visitor.owner, collection, { url: repositoryUrl, branch: 'alternate' });
+  // Queue real normal importer work through a second PR on the tracked branch,
+  // not through retargeting the shared workspace or an unscoped store write.
+  const queued = await f.post(f.visitor.owner, collection, { url: repositoryUrl, pullNumber: 8 });
   equal(queued.status, 202);
   const restore = join(dirname(f.path), 'saved-copy.sqlite');
   const raw = new DatabaseSync(f.path, { readOnly: true });

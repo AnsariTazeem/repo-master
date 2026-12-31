@@ -223,7 +223,7 @@ for(const race of ['artifact replacement','membership replacement','expired proo
           const summary:ImportSummary={id:`${owner}/${name}`,owner,name,status:'queued',
             defaultBranch:'retained-old-branch',branch:'retained-old-branch',
             failureReason:'retained-only-failure',
-            ...(race==='missing evidence'?{}:{verifiedAccess:{binding:original,membershipEpoch:original.membershipEpoch,grant}})};
+            ...(race==='missing evidence'?{}:{verifiedAccess:{binding:original,membershipEpoch:original.membershipEpoch,grant,branch:'retained-old-branch',confirmBranch:()=>true}})};
           if(race==='artifact replacement'){s.replaceArtifact();await s.renew();}
           if(race==='membership replacement')s.replaceMembership();
           if(race==='expired proof')s.now=2000;
