@@ -21,7 +21,7 @@ export const selectedMergeSql = `
 type Row = Record<string,unknown>;
 type IndexOf = (row:Row)=>MergeIndex;
 
-function describeMerge(row: Row,index?:MergeIndex): MergeRecord {
+export function describeMerge(row: Row,index?:MergeIndex): MergeRecord {
   return {
     number:Number(row.number),url:String(row.url),before:String(row.before),landed:String(row.landed),
     ...(row.basis ? {basis:row.basis as MergeBasis} : {}),

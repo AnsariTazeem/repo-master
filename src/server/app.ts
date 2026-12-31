@@ -2,7 +2,7 @@ import fastify, { type FastifyRequest } from 'fastify';
 import { registerRepositoryAccess, type RepositoryAccessOptions } from './http/repository-access.ts';
 import { type CatalogSource, type GithubClient, type MergeRecord, type RepositoryRecord, type RepositorySummaryRecord, type RepositoryMemberScope, findRepository, isIndexing, useRepository } from './repositories/index.ts';
 import type { ImportService } from './jobs/index.ts';
-import { indexingState, unavailableMerge } from './merges/index.ts';
+import { indexingState, unavailableMerge, type PageQuery } from './merges/index.ts';
 import type { GraphStore } from './indexing/index.ts';
 import { createChatLogs, type ChatServices } from './chat/index.ts';
 import type { WorkspaceBudget } from './packages/index.ts';
@@ -170,6 +170,13 @@ export function createApp({
       const merge=repository?.merges.find(candidate=>candidate.number===number);
       return repository&&merge?{repository,merge}:undefined;
     },
+    ...(access && source.memberHistoryPage ? {findHistoryPage: (request:FastifyRequest,owner:string,name:string,query:PageQuery) => {
+      const scoped=access.capture(request,owner,name);
+      if(!request.visitorId)return undefined;
+      const selected=source.memberHistoryPage?.({visitorId:request.visitorId,member:scoped.member},query);
+      if(selected&&!touchScoped(request,selected.repository,scoped.member))return undefined;
+      return selected;
+    }} : {}),
     awaitingIndex,
   });
 

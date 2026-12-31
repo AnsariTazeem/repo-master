@@ -16,7 +16,7 @@ const describe = (repository: RepositorySummaryRecord) => ({
   ...(repository.status === 'browsable' && repository.mergeProgress ? { mergeProgress: repository.mergeProgress } : {}),
 });
 
-export function registerRepositoryRoutes(app: FastifyInstance, { source, imports, limiter, find, visitors, access }: RouteContext) {
+export function registerRepositoryRoutes(app: FastifyInstance, { source, imports, limiter, find, findHistoryPage, visitors, access }: RouteContext) {
   const summarize = (repository: RepositorySummaryRecord) => {
     const summary = describe(repository);
     const position = summary.status === 'queued' ? source.queuePosition?.(repository.owner, repository.name, Date.now()) : undefined;
@@ -89,12 +89,20 @@ export function registerRepositoryRoutes(app: FastifyInstance, { source, imports
   });
 
   app.get<{ Params: RepositoryParams; Querystring: PageQuery }>('/api/repositories/:owner/:name/merges', (request) => {
-    const repository = find(request, request.params.owner, request.params.name);
-    if (!repository) throw new AppError('not-found', 'Unknown repository');
-
-    // Without paging parameters the whole list is returned, oldest number first.
+    // Unpaged and compatibility callers retain their complete, number-ordered
+    // response. The strict persisted path never hydrates unrelated histories.
     const paged = isPaged(request.query);
-    const page = paged ? pageMerges(repository.merges, request.query) : { merges: repository.merges, nextCursor: null };
+    const {owner,name}=request.params;
+    const selection = paged && findHistoryPage
+      ? findHistoryPage(request,owner,name,request.query)
+      : (() => {
+          const repository=find(request,owner,name);
+          if(!repository)return undefined;
+          const page=paged ? pageMerges(repository.merges,request.query) : {merges:repository.merges,nextCursor:null};
+          return {repository,page};
+        })();
+    if(!selection)throw new AppError('not-found','Unknown repository');
+    const {repository,page}=selection;
     return {
       repository: repositoryId(repository),
       defaultBranch: repository.defaultBranch,

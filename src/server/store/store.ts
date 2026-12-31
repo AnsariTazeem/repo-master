@@ -4,6 +4,8 @@ import { archiveFoldedRepository, orphanDerivedTables } from './orphan-derived-k
 import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIdentity, type AccessMemberIdentity, type SavedRepositoryAddress, type VisibilityReservation } from './repository-lifecycle.ts';
 import { createCollectionSummaryReader } from './collection-summaries.ts';
 import { createSelectedMergeReader } from './selected-merge.ts';
+import { createMemberHistoryPageReader } from './member-history-page.ts';
+import type { PageQuery } from '../merges/page.ts';
 import { scopeGraphStore, scopeEmbeddingStore, scopeSummaryStore, scopeViewCache, scopeSieCache } from './scoped-data.ts';
 import { assertRepositoryFence } from '../access/index.ts';
 import { randomUUID } from 'node:crypto';
@@ -20,7 +22,7 @@ import { type SummaryStore, createSummaryStore, summaryMigration } from '../summ
 import { type ViewCache, createViewCache, viewCacheMigration } from '../views/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { CatalogSource, ImportStatus, IndexStatus, MergeBasis, MergeIndex, MergeRecord, RepositoryRecord } from '../repositories/index.ts';
-import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection } from '../repositories/index.ts';
+import type { RepositorySummaryRecord, RepositorySummaryScope, RepositoryMemberScope, RepositoryMergeSelection, RepositoryHistoryPage } from '../repositories/index.ts';
 
 export { defaultDatabasePath };
 
@@ -378,6 +380,7 @@ export interface JobState {
 export interface Store extends CatalogSource, VisitorCollections {
   repositorySummaries(scope: RepositorySummaryScope): RepositorySummaryRecord[];
   memberMerge(scope:RepositoryMemberScope,number:number):RepositoryMergeSelection|undefined;
+  memberHistoryPage(scope:RepositoryMemberScope,query:PageQuery):RepositoryHistoryPage|undefined;
   /** Number of stored visitors. */
   visitorCount(): number;
   /** Revision-pinned source graph snapshots. */
@@ -867,6 +870,7 @@ export function openStore(path: string = defaultDatabasePath, seed: RepositoryRe
     ).get(owner, name, number)),
     repositorySummaries: createCollectionSummaryReader(db),
     memberMerge: createSelectedMergeReader(db,indexOf),
+    memberHistoryPage: createMemberHistoryPageReader(db,indexOf),
     repositories: () => {
       const olderRepositories = new Set(
         db

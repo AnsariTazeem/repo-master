@@ -1,4 +1,4 @@
-import { deepStrictEqual, equal, ok } from 'node:assert/strict';
+import { deepStrictEqual, equal, ok, throws } from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,10 +6,13 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { indexerVersion } from '../src/server/indexing/index.ts';
+import { AppError } from '../src/server/errors.ts';
 import type { AccessMemberIdentity } from '../src/server/store/index.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { scopedCollectionHeaderSql } from '../src/server/store/collection-summaries.ts';
 import { createSelectedMergeReader, selectedMergeSql } from '../src/server/store/selected-merge.ts';
+import { createMemberHistoryPageReader, memberHistoryRowsSql, memberHistoryJobsSql, invalidMemberHistoryJobSql } from '../src/server/store/member-history-page.ts';
+import { pageMerges, type PageQuery } from '../src/server/merges/page.ts';
 
 const before='a'.repeat(40),landed='b'.repeat(40);
 const scope=(member:AccessMemberIdentity,visitorId='a')=>({visitorId,member});
@@ -168,4 +171,186 @@ test('captured artifact recency cannot mutate a replacement at the same address'
   equal(recency(second),30);
   f.store.touchRepository(second.owner,second.name,40); // existing legacy/internal call behavior
   equal(recency(second),40);
+});
+
+test('member history page matches existing JS ordering, Unicode and pinned search plus latest receipts',t=>{
+  const f=fixture(t),a=f.repo('Alpha'),b=f.repo('Other','b');
+  for(const n of [12,120,21,3,5,6])f.merge(a,n,n===3?'failed':n===21?'queued':'ready');
+  f.merge(b,999);
+  const change=f.raw.prepare('UPDATE merges SET merged_at=?,title=?,author=?,history_listed=? WHERE repository_id=? AND number=?');
+  change.run('2026-01-01T00:00:00Z','Straße café','İpek',1,a.repositoryId,12);
+  change.run('2026-01-01T00:00:00Z','STRASSE CAFE','Åsa',1,a.repositoryId,120);
+  change.run(null,null,null,1,a.repositoryId,21);
+  change.run('non-ISO','cafe\u0301','Élodie',0,a.repositoryId,3);
+  change.run('2026-01-02T00:00:00Z','','',1,a.repositoryId,5);
+  f.index(a,12,'failed');f.index(a,12,'running');f.index(a,120,'done',0);
+  f.index(a,21,'failed');f.index(a,3,'done',1,'old-indexer');f.index(b,999,'done');
+  f.raw.prepare('INSERT INTO import_cursors(repository_id,branch) VALUES(?,?)').run(a.repositoryId,'develop');
+  const full=f.store.repositories().find(r=>r.name==='Alpha')!;
+  f.store.repositories=()=>{throw Error('global catalogue must not run');};
+  for(const query of [
+    {},{limit:'1'},{limit:'300'},{q:' #0012 '},{q:'12'},{q:' CAFÉ '},{q:'cafe\u0301'},
+    {q:'İPEK'},{q:'ÅSA'},{q:'AAAAAA'},{q:'AAAAA'},{q:'BBBBBB'},{q:'#'},{q:'no match'},
+  ] satisfies PageQuery[]) {
+    const result=f.store.memberHistoryPage(scope(a),query)!;
+    deepStrictEqual(result.page,pageMerges(full.merges,query));
+    equal(result.repository.artifactKey,a.artifactKey);
+    equal(result.repository.olderAvailable,true);
+    ok(!JSON.stringify(result).includes(a.artifactKey));
+  }
+  for(const q of ['', '#12','café','i\u0307','aaaaaa']) {
+    let cursor:string|undefined;const actual:number[]=[];
+    for(let i=0;i<=full.merges.length;i++) {
+      const query={limit:'1',q,...(cursor?{cursor}:{})};
+      const expected=pageMerges(full.merges,query),page=f.store.memberHistoryPage(scope(a),query)!.page;
+      deepStrictEqual(page,expected);actual.push(...page.merges.map(m=>m.number));
+      if(!page.nextCursor)break;
+      ok(page.nextCursor!==cursor);cursor=page.nextCursor;
+    }
+    deepStrictEqual(actual,pageMerges(full.merges,{q,limit:'100'}).merges.map(m=>m.number));
+  }
+});
+
+test('member page decodes only latest page receipts and refuses an expired captured member',t=>{
+  const f=fixture(t),a=f.repo('Alpha'),b=f.repo('Other','b');
+  for(const n of [1,2,3])f.merge(a,n);
+  f.merge(b,3);
+  f.index(a,3,'failed');const latest=f.index(a,3,'queued',0);f.index(a,2,'done');f.index(b,3,'done');
+  const seen:number[]=[];
+  const reader=createMemberHistoryPageReader(f.raw,row=>{seen.push(Number(row.index_job_id));return {status:'inventory-ready'};});
+  const page=reader(scope(a),{limit:'1'})!;
+  deepStrictEqual(page.page.merges.map(m=>m.number),[3]);
+  deepStrictEqual(seen,[latest]);
+  equal(reader(scope(b),{limit:'1'}),undefined);
+  equal(reader(scope({...a,membershipEpoch:a.membershipEpoch+1}),{limit:'1'}),undefined);
+  equal(reader(scope({...a,artifactKey:b.artifactKey}),{limit:'1'}),undefined);
+  ok(f.store.remove('a',a.owner,a.name));
+  equal(reader(scope(a),{limit:'1'}),undefined);
+  const again=f.store.addBoundReceipt('a',f.store.accessIdentity(a.owner,a.name)!)!;
+  equal(reader(scope(a),{limit:'1'}),undefined);
+  ok(reader(scope(again),{limit:'1'}));
+  deepStrictEqual(seen,[latest,latest]);
+  const plan=f.raw.prepare('EXPLAIN QUERY PLAN '+memberHistoryJobsSql).all('[3]',a.repositoryId).map(x=>String(x.detail));
+  ok(plan.some(x=>/SEARCH latest USING .*repository_id=\? AND kind=\? AND merge_number=\?/.test(x)),plan.join('|'));
+  ok(plan.every(x=>!/^SCAN (j|latest)\b/i.test(x)),plan.join('|'));
+});
+
+test('member page metadata and latest receipt share the same read snapshot',t=>{
+  const f=fixture(t),a=f.repo('Alpha');
+  f.merge(a,7);const old=f.index(a,7,'done');
+  const writer=new DatabaseSync(f.path);t.after(()=>writer.close());
+  const prepare=f.raw.prepare.bind(f.raw);let changed=false;
+  t.mock.method(f.raw,'prepare',(sql:string)=>{
+    const stmt=prepare(sql);
+    if(sql===memberHistoryRowsSql){
+      const all=stmt.all.bind(stmt);
+      Object.defineProperty(stmt,'all',{value:(...args:Parameters<typeof all>)=>{
+        const result=all(...args);
+        if(!changed){
+          changed=true;
+          writer.prepare("UPDATE merges SET title='after',landed=? WHERE repository_id=? AND number=7").run('c'.repeat(40),a.repositoryId);
+          writer.prepare("INSERT INTO import_jobs(repository_id,branch,merge_limit,status,max_attempts,run_after,kind,merge_number,artifact_data_epoch) VALUES(?,'',0,'queued',3,0,'index',7,1)").run(a.repositoryId);
+        }
+        return result;
+      }});
+    }
+    return stmt;
+  });
+  const seen:number[]=[];const reader=createMemberHistoryPageReader(f.raw,row=>{seen.push(Number(row.index_job_id));return {status:'inventory-ready'};});
+  const first=reader(scope(a),{limit:'1'})!;
+  equal(first.page.merges[0].title,'PR 7');equal(first.page.merges[0].landed,landed);
+  deepStrictEqual(seen,[old]);
+  const current=reader(scope(a),{limit:'1'})!;
+  equal(current.page.merges[0].title,'after');equal(current.page.merges[0].landed,'c'.repeat(40));
+  ok(seen[1]>old);
+  f.raw.exec('BEGIN DEFERRED');
+  try{ok(reader(scope(a),{limit:'1'}));ok(f.raw.isTransaction);}finally{f.raw.exec('ROLLBACK');}
+});
+
+test('member page rejects any malformed stored PR number without a false terminal page',t=>{
+  const f=fixture(t),a=f.repo('Alpha'),b=f.repo('Other','b');
+  f.merge(a,1);f.merge(a,7);f.merge(b,7);
+  const update=f.raw.prepare('UPDATE merges SET number=? WHERE repository_id=? AND number=7');
+  const restore=f.raw.prepare('UPDATE merges SET number=7 WHERE repository_id=? AND number<>1');
+  const bad=[0,-1,1.5,'bad','0x7',9_007_199_254_740_992n,Buffer.from([7])] as const;
+  const unavailable=(error:unknown)=>error instanceof AppError&&error.status===503
+    &&error.message==='The stored pull request history could not be read. Try again.';
+  for(const number of bad){
+    update.run(number,a.repositoryId);
+    try{
+      // Invalid rows fail even when a filter would otherwise produce no
+      // records or a tiny page would not contain the invalid candidate.
+      for(const query of [{limit:'1'},{q:'#1'},{q:'not found'}])
+        throws(()=>f.store.memberHistoryPage(scope(a),query),unavailable);
+      equal(f.store.memberHistoryPage(scope(b,'b'),{limit:'1'})!.page.merges[0].number,7);
+      equal(f.store.memberHistoryPage(scope(a,'b'),{limit:'1'}),undefined);
+      ok(!f.raw.isTransaction);
+    }finally{restore.run(a.repositoryId);}
+  }
+  update.run(Number.MAX_SAFE_INTEGER,a.repositoryId);
+  const first=f.store.memberHistoryPage(scope(a),{limit:'1'})!.page;
+  equal(first.merges[0].number,Number.MAX_SAFE_INTEGER);ok(first.nextCursor);
+  const second=f.store.memberHistoryPage(scope(a),{limit:'1',cursor:first.nextCursor!})!.page;
+  deepStrictEqual(second.merges.map(m=>m.number),[1]);equal(second.nextCursor,null);
+});
+
+test('member page receipt lookup rejects malformed legacy index aliases and keeps exact integer latest ordering',t=>{
+  const f=fixture(t),a=f.repo('Alpha'),b=f.repo('Other','b');
+  f.merge(a,7);f.merge(a,8);f.merge(b,7);
+  f.index(a,7,'done');const latest=f.index(a,7,'running');f.index(a,8,'done');
+  const insert=f.raw.prepare(`INSERT INTO import_jobs(repository_id,branch,merge_limit,status,max_attempts,run_after,
+    kind,merge_number,artifact_data_epoch) VALUES(?,'',0,'failed',3,0,'index',?,1)`);
+  const remove=f.raw.prepare('DELETE FROM import_jobs WHERE id=?');
+  const unavailable=(error:unknown)=>error instanceof AppError&&error.status===503
+    &&error.message==='The stored pull request history could not be read. Try again.';
+  // INTEGER affinity canonicalizes ordinary decimal numeric text, so it
+  // remains a genuine integer association with exact legacy parity.
+  const decimal=insert.run(a.repositoryId,'0007').lastInsertRowid;
+  equal(f.raw.prepare('SELECT typeof(merge_number) AS type FROM import_jobs WHERE id=?').get(decimal)?.type,'integer');
+  deepStrictEqual(f.store.memberHistoryPage(scope(a),{q:'#7'})!.page,
+    pageMerges(f.store.repositories().find(r=>r.name===a.name)!.merges,{q:'#7'}));
+  remove.run(decimal);
+  for(const value of [null,0,-1,1.5,'bad','0x7',9_007_199_254_740_992n,Buffer.from([7])]){
+    const id=insert.run(a.repositoryId,value).lastInsertRowid;
+    try {
+      throws(()=>f.store.memberHistoryPage(scope(a),{q:'#7'}),unavailable);
+      throws(()=>f.store.memberHistoryPage(scope(a),{q:'not found'}),unavailable);
+      ok(f.store.memberHistoryPage(scope(b,'b'),{q:'#7'}));
+    }finally{remove.run(id);}
+  }
+  const seen:number[]=[];
+  const reader=createMemberHistoryPageReader(f.raw,row=>{
+    seen.push(Number(row.index_job_id));return {status:'inventory-ready'};
+  });
+  ok(reader(scope(a),{q:'#7'}));deepStrictEqual(seen,[latest]);
+  const plan=f.raw.prepare('EXPLAIN QUERY PLAN '+invalidMemberHistoryJobSql).all(a.repositoryId).map(x=>String(x.detail));
+  ok(plan.some(x=>/SEARCH import_jobs USING .*repository_id=\? AND kind=\?/.test(x)),plan.join('|'));
+  ok(!plan.some(x=>/^SCAN import_jobs\b/i.test(x)),plan.join('|'));
+});
+
+test('member page validates paging query after exact member admission and before history reads',t=>{
+  const f=fixture(t),a=f.repo('Alpha'),b=f.repo('Other','b');
+  f.merge(a,7);
+  const prepare=f.raw.prepare.bind(f.raw);let scans=0;
+  t.mock.method(f.raw,'prepare',(sql:string)=>{
+    const stmt=prepare(sql);
+    if(sql===memberHistoryRowsSql||sql===invalidMemberHistoryJobSql||sql===memberHistoryJobsSql){
+      for(const method of ['all','get'] as const){
+        const call=stmt[method].bind(stmt);
+        Object.defineProperty(stmt,method,{value:(...args:Parameters<typeof call>)=>{scans++;return Reflect.apply(call,stmt,args);}});
+      }
+    }
+    return stmt;
+  });
+  const reader=createMemberHistoryPageReader(f.raw,()=>({status:'inventory-ready'}));
+  for(const query of [{limit:'0'},{limit:'1.5'},{limit:['1','2']},{q:['a','b']},{cursor:'!'},
+    {cursor:Buffer.from('0|2026-01-01').toString('base64url')}] satisfies PageQuery[]){
+    let expected:unknown;
+    try{pageMerges([],query);}catch(error){expected=error;}
+    ok(expected instanceof AppError);
+    throws(()=>reader(scope(a),query),error=>error instanceof AppError&&error.status===400&&error.message===expected.message);
+    equal(reader(scope(b),query),undefined);
+  }
+  equal(scans,0);
+  ok(reader(scope(a),{limit:'1'}));ok(scans>0);
 });
