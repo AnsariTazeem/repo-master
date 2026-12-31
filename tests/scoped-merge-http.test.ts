@@ -81,6 +81,7 @@ test('exact merge routes preserve response parity and do not hydrate unrelated h
   // lookup. It is a cost/parity control, not a supported production mode.
   const legacy={...store};
   Object.defineProperty(legacy,'memberMerge',{value:undefined});
+  Object.defineProperty(legacy,'memberHistoryPage',{value:undefined});
   const baseline=createApp({store:legacy,visitors:store,repositoryAccess:{store,checker:proof}});
   shutdown.push(()=>app.close(),()=>baseline.close());
   const verify=async(client:typeof app)=>{
@@ -115,6 +116,23 @@ test('exact merge routes preserve response parity and do not hydrate unrelated h
   await equalResponse('/2/overview/summary','POST');
   for(const bad of ['/0','/01','/1x','/9007199254740992','/999'])assert.equal((await read(app,bad)).statusCode,404,bad);
   await equalResponse('?limit=2'); // full selected-history route
+  await equalResponse('');
+  for(const suffix of ['?limit=0','?limit=1.5','?limit=1&limit=2','?q=a&q=b','?cursor=!'])
+    assert.equal((await equalResponse(suffix)).statusCode,400,suffix);
+  const setNumber=seed.prepare('UPDATE merges SET number=? WHERE repository_id=1 AND number=?');
+  setNumber.run('0x1',1);
+  try {
+    const malformed=await read(app,'?limit=2&q=not-found');
+    assert.equal(malformed.statusCode,503,malformed.body);
+    assert.deepEqual(malformed.json(),{error:'The stored pull request history could not be read. Try again.'});
+  }finally{setNumber.run(1,'0x1');}
+  const page=await read(app,'?limit=1');
+  assert.equal(page.statusCode,200);assert.equal(page.headers['x-repository-scope'],scope);
+  for(const [identity,status] of [[savedOther,503],[stranger,404]] as const){
+    const denied=await read(app,'?limit=1',identity);
+    assert.equal(denied.statusCode,status);assert.ok(!denied.body.includes(landed));
+    assert.ok(!('merges' in denied.json()));assert.ok(!('nextCursor' in denied.json()));
+  }
 
   function recordMax(a:Work,b:Work):Work {
     return {statements:Math.max(a.statements,b.statements),rows:Math.max(a.rows,b.rows),
@@ -140,7 +158,18 @@ test('exact merge routes preserve response parity and do not hydrate unrelated h
   const few=await sample('exact-1-repo-5-merges',app,'/1',15);
   inWrite(()=>{addHistory(1,name,6,250);});
   const many=await sample('exact-1-repo-250-merges',app,'/1',15);
-  await equalResponse('?limit=2'); // unchanged full-history route, not optimized here
+  await equalResponse('?limit=2');
+  const pageWork=async(client:typeof app)=>{
+    work=empty();
+    try {
+      const response=await read(client,'?limit=2&q=selected');
+      assert.equal(response.statusCode,200,response.body);
+      assert.equal(response.json().merges.length,2);
+      assert.ok(work);
+      return {...work};
+    } finally {work=undefined;}
+  };
+  const memberPageOnly=await pageWork(app);
   // Keep the corpus small enough for deterministic local acceptance; each row
   // has an index job too, which the previous catalogue hydrated and decoded.
   inWrite(()=>{
@@ -153,6 +182,9 @@ test('exact merge routes preserve response parity and do not hydrate unrelated h
   const large=await sample('exact-25-repos-6250-merges',app,'/1',15);
   const oldLarge=await sample('legacy-25-repos-6250-merges',baseline,'/1',15);
   await equalResponse('?limit=2');
+  assert.deepEqual(await pageWork(app),memberPageOnly,'member page must not hydrate unrelated histories or jobs');
+  assert.ok(memberPageOnly.rows<300&&memberPageOnly.statements<30,JSON.stringify(memberPageOnly));
+  assert.ok((await pageWork(baseline)).rows>10_000);
   assert.deepEqual(few,many,'exact lookup must not hydrate other PRs of the same repo');
   assert.deepEqual(many,large,'exact lookup must not hydrate foreign repos or their index jobs');
   assert.ok(large.rows<30&&large.statements<30,JSON.stringify(large));
@@ -187,10 +219,25 @@ test('exact merge routes preserve response parity and do not hydrate unrelated h
   const oldMembership=await read(app,'/1');
   assert.ok([404,409,503].includes(oldMembership.statusCode),oldMembership.body);
   assert.ok(!oldMembership.body.includes(landed));
+  const staleMemberPage=await read(app,'?limit=1');
+  assert.ok([404,409,503].includes(staleMemberPage.statusCode),staleMemberPage.body);
+  assert.ok(!staleMemberPage.body.includes(landed));
+  assert.ok(!('merges' in staleMemberPage.json()));assert.ok(!('nextCursor' in staleMemberPage.json()));
+  await verify(racing);revoke=true;
+  const revokedPage=await read(racing,'?limit=1');
+  assert.ok([404,409,503].includes(revokedPage.statusCode),revokedPage.body);
+  assert.ok(!revokedPage.body.includes(landed));
+  assert.ok(!('merges' in revokedPage.json()));assert.ok(!('nextCursor' in revokedPage.json()));
+  assert.equal(revokedPage.headers['cache-control'],'private, no-store');
+  assert.ok(store.addBound(visitor,binding));
   await verify(app);
   const proofCallsBeforeExpiry=remote.calls.length;
   wall+=60_001;tick+=60_001;
   const stale=await read(app,'/1/view',visitor,etag);
   assert.equal(stale.statusCode,503);assert.equal(stale.headers.etag,undefined);assert.ok(!stale.body.includes(landed));
+  const expiredPage=await read(app,'?limit=1');
+  assert.equal(expiredPage.statusCode,503);assert.equal(expiredPage.headers.etag,undefined);
+  assert.ok(!expiredPage.body.includes(landed));
+  assert.ok(!('merges' in expiredPage.json()));assert.ok(!('nextCursor' in expiredPage.json()));
   assert.equal(remote.calls.length,proofCallsBeforeExpiry);
 });

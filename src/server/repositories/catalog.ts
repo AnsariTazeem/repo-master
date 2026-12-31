@@ -21,6 +21,18 @@ export interface MergeRecord {
   index?: MergeIndex;
 }
 
+export interface PageQuery {
+  cursor?: unknown;
+  limit?: unknown;
+  q?: unknown;
+}
+
+export interface MergePage {
+  merges: MergeRecord[];
+  /** Pass as `cursor` to read the next page; null on the last page. */
+  nextCursor: string | null;
+}
+
 export const indexStatuses = ['inventory-ready', 'indexing', 'indexed', 'partial', 'failed'] as const;
 export type IndexStatus = (typeof indexStatuses)[number];
 
@@ -92,6 +104,12 @@ export interface RepositoryMergeSelection {
   merge: MergeRecord;
 }
 
+/** An exact member's stored history page, not a complete repository catalogue. */
+export interface RepositoryHistoryPage {
+  repository: RepositorySummaryRecord;
+  page: MergePage;
+}
+
 export const repositoryId = (repository: Pick<RepositoryRecord, 'owner' | 'name'>) =>
   `${repository.owner}/${repository.name}`;
 
@@ -102,6 +120,8 @@ export interface CatalogSource {
   repositorySummaries?(scope: RepositorySummaryScope): RepositorySummaryRecord[];
   /** Only the selected merge and its header under the exact original member. */
   memberMerge?(scope: RepositoryMemberScope, number: number): RepositoryMergeSelection | undefined;
+  /** One stored history page under the captured member; no upstream or grant renewal. */
+  memberHistoryPage?(scope: RepositoryMemberScope, query: PageQuery): RepositoryHistoryPage | undefined;
   /** True only while a job for this exact requested PR is queued or leased. */
   hasRequestedImport?(owner: string, name: string, number: number): boolean;
   /** Notes that a repository was read, so unused ones can be evicted first. */

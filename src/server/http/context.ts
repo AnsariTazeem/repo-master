@@ -4,7 +4,7 @@ import type { SemanticSearch } from '../embeddings/index.ts';
 import type { SummaryService } from '../summary/index.ts';
 import type { RankOptions } from '../retrieval/index.ts';
 import type { ChatServices, createChatLogs } from '../chat/index.ts';
-import type { CatalogSource, MergeRecord, RepositoryRecord, RepositorySummaryRecord, RepositoryMergeSelection } from '../repositories/index.ts';
+import type { CatalogSource, MergeRecord, RepositoryRecord, RepositorySummaryRecord, RepositoryMergeSelection, RepositoryHistoryPage, PageQuery } from '../repositories/index.ts';
 import type { VisitorCollections } from '../visitors/index.ts';
 import type { WorkspaceBudget } from '../packages/index.ts';
 import type { FastifyRequest } from 'fastify';
@@ -45,6 +45,8 @@ export interface RouteContext {
   find: (request: FastifyRequest, owner: string, name: string) => RepositoryRecord | undefined;
   /** Exact comparison lookup; no need for a full repository history. */
   findMerge:(request:FastifyRequest,owner:string,name:string,number:number)=>RepositoryMergeSelection|undefined;
+  /** Exact persisted member-only pagination when available; no global fallback. */
+  findHistoryPage?: (request:FastifyRequest,owner:string,name:string,query:PageQuery)=>RepositoryHistoryPage|undefined;
   /** Answer for a merge whose background indexing has not finished: its progress, or why it failed. */
   awaitingIndex: (repository: RepositorySummaryRecord, merge: MergeRecord) => object | undefined;
 }
