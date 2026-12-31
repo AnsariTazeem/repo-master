@@ -1,5 +1,6 @@
 import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes, StorageCapacityError } from '../capacity/index.ts';
 import { createStorageCapacityLedger, storageCapacityMigration, type StorageReservationRecord, type StorageCapacityOutstanding } from './storage-capacity.ts';
+import { branchWorkspaceCoreMigration } from './branch-workspace-schema.ts';
 import { archiveFoldedRepository, orphanDerivedTables } from './orphan-derived-keys.ts';
 import { createRepositoryLifecycle, repositoryLifecycleMigration, type AccessIdentity, type AccessMemberIdentity, type SavedRepositoryAddress, type VisibilityReservation } from './repository-lifecycle.ts';
 import { createCollectionSummaryReader } from './collection-summaries.ts';
@@ -170,6 +171,7 @@ export const migrations = [
      BEGIN SELECT RAISE(ABORT,'Repository access changed'); END;`,
   repositoryLifecycleMigration,
   storageCapacityMigration,
+  branchWorkspaceCoreMigration,
 ];
 
 export const defaultMergeLimit = 30;

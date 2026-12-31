@@ -37,7 +37,7 @@ test('v25 appends an isolated storage ledger; old metadata and derived schema re
   try{
     const db=new DatabaseSync(path,{readOnly:true});
     try{
-      equal(db.prepare('PRAGMA user_version').get()?.user_version,25);
+      equal(db.prepare('PRAGMA user_version').get()?.user_version,migrations.length);
       equal(db.prepare('SELECT checked_at FROM repository_visibility_checks WHERE id=9').get()?.checked_at,12345);
       equal(db.prepare('SELECT enforced FROM repository_namespace_settings').get()?.enforced,namespace);
       equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
