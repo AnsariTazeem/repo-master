@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError } from '../../errors.ts';
 import { buildImpactReport, buildOverviewReport, impactDefaults } from '../../analysis/index.ts';
+import { commitPattern } from '../../git/index.ts';
 import { summaryInput } from '../../views/index.ts';
 import { indexStatusBody, localGitPath, readFilePatch, readMergeInventory, resolveMergeSelection } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
@@ -9,7 +10,11 @@ import type { MergeParams, RouteContext } from '../context.ts';
 
 const unknownMerge = () => new AppError('not-found', 'Unknown merged pull request');
 
-export function registerMergeRoutes(app: FastifyInstance, { findMerge, gitRoot, graph, patchLimit, awaitingIndex, limiter, semantic, queue, summaries, views }: RouteContext) {
+/** Keep only exact full commit IDs in a strict unavailable patch response. */
+const exactPatchPin = (value: unknown): string =>
+  typeof value === 'string' && (value.length === 40 || value.length === 64) && commitPattern.test(value) ? value : '';
+
+export function registerMergeRoutes(app: FastifyInstance, { findMerge, gitRoot, graph, patchLimit, awaitingIndex, limiter, semantic, queue, summaries, views, access }: RouteContext) {
   // Direct links read one exact merge, even when it is outside the displayed history page.
   app.get<{ Params: MergeParams }>('/api/repositories/:owner/:name/merges/:number', (request) => {
     const resolved = resolveMergeSelection((owner,name,number)=>findMerge(request,owner,name,number), request.params);
@@ -142,6 +147,14 @@ export function registerMergeRoutes(app: FastifyInstance, { findMerge, gitRoot, 
       comparison: { before: merge.before, landed: merge.landed },
       path,
     };
+    if (access) {
+      const comparison = { before: exactPatchPin(merge.before), landed: exactPatchPin(merge.landed) };
+      // The selected merge itself must have a usable, pinned comparison.
+      // Resident objects or another merge with the same pins are not enough.
+      if ((merge.status !== 'ready' && merge.status !== 'partial') || !comparison.before || !comparison.landed) {
+        return { ...base, comparison, state: 'unavailable', reason: 'The merged pull request comparison is not available.' };
+      }
+    }
     const repositoryPath = localGitPath(gitRoot, repository);
     if (!repositoryPath) {
       return { ...base, state: 'unavailable', reason: `No local Git data is available for ${base.repository}.` };

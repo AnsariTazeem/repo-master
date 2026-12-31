@@ -4,6 +4,7 @@ import { localGitPath } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
 import { isMergeNumber, isQuestion, isRankerChoice, isRevision, parseRepositoryName, questionError, rankerError, retrievalLimits, retrieveEvidence, retrieveRevisionEvidence } from '../../retrieval/index.ts';
 import type { RouteContext } from '../context.ts';
+import { assertCataloguedRevision } from './catalogued-revision.ts';
 
 type RetrieveBody = { repository?: unknown; merge?: unknown; revision?: unknown; question?: unknown; limit?: unknown; ranker?: unknown };
 
@@ -19,6 +20,7 @@ export function registerRetrievalRoutes(app: FastifyInstance, { find, gitRoot, g
     const work = () => {
       const repository = find(request, parsed.owner, parsed.name);
       if (!repository) throw new AppError('not-found', 'Unknown repository');
+      if (access) assertCataloguedRevision(repository, revision);
       queue?.requestEmbedding(repository.owner, repository.name);
       return retrieveRevisionEvidence({
         graph,

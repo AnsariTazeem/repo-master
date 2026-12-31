@@ -6652,7 +6652,8 @@
           },
           "revision": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$"
+            "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+            "description": "Full lowercase commit ID recorded as the repository head or the before or landed revision of a usable merged pull request comparison. A supplied revision takes precedence over merge and uses the default result limit."
           },
           "ranker": {
             "type": "string",
@@ -6690,7 +6691,8 @@
           },
           "revision": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$"
+            "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+            "description": "Full lowercase commit ID recorded as the repository head or the before or landed revision of a usable merged pull request comparison. If merge is also supplied, its landed revision takes precedence; both the supplied and selected revisions must be recorded for the repository."
           },
           "path": {
             "type": "string",

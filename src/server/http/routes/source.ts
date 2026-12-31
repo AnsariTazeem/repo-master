@@ -4,6 +4,7 @@ import { isTreePath, maxSourceLines, parseRange, readSourceRange, readTreeLevel 
 import { isUsable, localGitPath, prepareMergeBlobs } from '../../merges/index.ts';
 import { repositoryId } from '../../repositories/index.ts';
 import type { RepositoryParams, RouteContext } from '../context.ts';
+import { assertCataloguedRevision } from './catalogued-revision.ts';
 
 const sourceErrors: Record<'invalid' | 'not-found' | 'binary' | 'too-large', ErrorCode> = {
   invalid: 'invalid',
@@ -12,7 +13,7 @@ const sourceErrors: Record<'invalid' | 'not-found' | 'binary' | 'too-large', Err
   'too-large': 'too-large',
 };
 
-export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot }: RouteContext) {
+export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot, access }: RouteContext) {
   /** The local Git data of a known repository, or the error that explains why there is none. */
   const localRepository = (request: FastifyRequest<{ Params: RepositoryParams }>) => {
     const { owner, name } = request.params;
@@ -34,6 +35,7 @@ export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot }: Ro
       }
       const range = parseRange(start, end);
       if (!range) throw new AppError('invalid', `Give start and end lines, at most ${maxSourceLines} lines apart`);
+      if (access) assertCataloguedRevision(repository, revision);
       const gitPath = repositoryPath();
 
       // Lines of a merge's revisions come from the files that merge fetched; nothing else is fetched here.
@@ -51,6 +53,7 @@ export function registerSourceRoutes(app: FastifyInstance, { find, gitRoot }: Ro
     if (typeof revision !== 'string' || typeof path !== 'string' || (path !== '' && !isTreePath(path))) {
       throw new AppError('invalid', 'A revision and a directory path inside the tree are required');
     }
+    if (access) assertCataloguedRevision(repository, revision);
     const result = await readTreeLevel(repositoryPath(), revision, path, {
       ...(offset === undefined ? {} : { offset: /^\d{1,9}$/.test(offset) ? Number(offset) : -1 }),
       ...(limit === undefined ? {} : { limit: /^\d{1,9}$/.test(limit) ? Number(limit) : 0 }),
