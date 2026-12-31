@@ -162,6 +162,36 @@ test('strict Tree exact member revision lookup preserves catalogue and error sem
   assert.ok(!plan.some(x=>/^SCAN m\b/.test(x)),plan.join(' | '));
   t.diagnostic('member revision query: '+plan.join(' | '));
 
+  // Each package-file page needs exactly the same scoped header and pin.
+  const readFiles=(client:typeof app,revision:string)=>client.inject({
+    url:address+'/map/files'+q(revision,'&package=pkg'),headers:cookie(visitor)});
+  async function sampledFiles(client:typeof app,revision:string,status:number){
+    work=empty();try{
+      const response=await readFiles(client,revision);
+      assert.equal(response.statusCode,status,response.body);
+      assert.equal(response.headers['cache-control'],'private, no-store');
+      assert.ok(response.headers['x-repository-scope']);
+      assert.equal(work.touches,1);
+      return {body:response.body,work:{...work}};
+    }finally{work=undefined;}
+  }
+  async function filesParity(revision:string,status:number){
+    const old=await sampledFiles(baseline,revision,status),current=await sampledFiles(app,revision,status);
+    assert.equal(current.body,old.body);
+    assert.equal(current.work.historyHydrations,0,'package file pages must not hydrate catalogue histories');
+    assert.equal(current.work.indexHydrations,0);
+    assert.equal(current.work.writes,old.work.writes);
+    assert.ok(old.work.historyHydrations>=1&&old.work.indexHydrations>=1);
+    return {old:old.work,current:current.work};
+  }
+  const smallFilesHead=await filesParity(head,503);
+  const smallFilesPr=await filesParity(directLanded,503);
+  const smallFilesMiss=await filesParity(unlisted,404);
+  assert.equal(smallFilesHead.current.pinQueries,0);
+  assert.equal(smallFilesPr.current.pinQueries,1);
+  assert.equal(smallFilesMiss.current.pinQueries,1);
+  await filesParity('HEAD',400);
+
   // Current strict path does not hydrate globally, even if a scoped result
   // disappears. Baseline retains its previously captured old function only.
   store.repositories=()=>{throw new Error('Tree must not hydrate the full catalogue');};
@@ -170,6 +200,12 @@ test('strict Tree exact member revision lookup preserves catalogue and error sem
   try {
     const denied=await read(app,q(head));assert.equal(denied.statusCode,404,denied.body);
     assert.deepEqual(denied.json(),{error:'Unknown repository'});
+    work=empty();try{
+      const deniedFiles=await readFiles(app,head);
+      assert.equal(deniedFiles.statusCode,404,deniedFiles.body);
+      assert.deepEqual(deniedFiles.json(),{error:'Unknown repository'});
+      assert.equal(work.touches,0);assert.equal(work.historyHydrations,0);
+    }finally{work=undefined;}
   }finally{store.memberRevision=originalReader;}
 
   async function sampled(client:typeof app,query:string,status:number):Promise<Work>{
@@ -212,6 +248,15 @@ test('strict Tree exact member revision lookup preserves catalogue and error sem
     assert.ok(large.old.rows>12000&&small.old.rows>=500);
     assert.ok(large.current.rows<=24&&large.current.statements<=24,JSON.stringify(large.current));
   }
+  const largeFilesHead=await filesParity(head,503);
+  const largeFilesPr=await filesParity(directLanded,503);
+  const largeFilesMiss=await filesParity(foreign,404);
+  for(const [small,large] of [[smallFilesHead,largeFilesHead],[smallFilesPr,largeFilesPr],[smallFilesMiss,largeFilesMiss]]){
+    assert.deepEqual(large.current,small.current);
+    assert.ok(large.old.rows>12000&&small.old.rows>=500);
+    assert.ok(large.current.rows<=24&&large.current.statements<=24,JSON.stringify(large.current));
+  }
+
   // Head replacement does not bless old cached/current-local OIDs; direct
   // history pins still authorized exactly under the released semantics.
   store.setBrowsable(member.repositoryId,nextHead);
