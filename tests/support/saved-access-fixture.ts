@@ -80,6 +80,7 @@ export async function savedAccessFixture(t: TestContext, options: { clientRoot?:
     [upstream + '/branches/alternate']: { name: 'alternate', commit: { sha: head } },
     [listing]: [{ number: 7, title: 'Improve current value', merged_at: '2026-01-01T00:01:00Z', merge_commit_sha: head }],
     [upstream + '/pulls/7']: { html_url: repositoryUrl + '/pull/7', merged_at: '2026-01-01T00:01:00Z', commits: 1, merge_commit_sha: head, base: { sha: before, ref: 'main' }, head: { sha: head } },
+    [upstream + '/pulls/8']: { html_url: repositoryUrl + '/pull/8', merged_at: '2026-01-01T00:02:00Z', commits: 1, merge_commit_sha: head, base: { sha: before, ref: 'main' }, head: { sha: head } },
     [upstream + '/commits/' + head]: { sha: head, parents: [{ sha: before }], commit: { message: 'Improve current value (#7)' } },
     [upstream + '/pulls/7/commits?per_page=100']: [{ sha: head, parents: [{ sha: before }], commit: { message: 'Improve current value (#7)' } }],
   };

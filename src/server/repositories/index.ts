@@ -5,5 +5,5 @@ export { GithubError, createGithubClient, createPublicGithubClient, tokenNotice 
 export type { GithubClient, GithubRepository } from './github.ts';
 export type { PinRequest } from './landing.ts';
 export { ImportFailure, pinBatch, resolveLanding } from './landing.ts';
-export { RequestError, isRepositoryNamePair, parseBranch, parseRepositoryUrl } from './repository-url.ts';
+export { RequestError, isRepositoryNamePair, isLiteralBranch, parseBranch, parseRepositoryUrl } from './repository-url.ts';
 export { parseWorkspacePath } from './workspace-route.ts';

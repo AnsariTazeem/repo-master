@@ -14,16 +14,19 @@ const store = (context: { after(fn: () => void): void }) => {
   return opened;
 };
 
-test('queues a repository with one job and does not duplicate it on repeated submits', (context) => {
+test('queues one job on repeated same-branch submits and refuses a different tracked branch', (context) => {
   const db = store(context);
   const first = db.enqueueImport(request, 0);
-  const again = db.enqueueImport({ ...request, branch: 'next' }, 5);
+  // Reusing the original job after moving the catalogue to next would
+  // label main's eventual HEAD/history as next. Preserve the original job.
+  throws(()=>db.enqueueImport({ ...request, branch: 'next' }, 1),{code:'conflict'});
+  const again = db.enqueueImport({ ...request, branch: 'main' }, 5);
   strictEqual(first.created, true);
   strictEqual(again.created, false);
   strictEqual(again.jobId, first.jobId);
   const repository = findRepository(db, 'acme', 'widgets');
   strictEqual(repository?.status, 'queued');
-  strictEqual(repository?.branch, 'next');
+  strictEqual(repository?.branch, 'main');
   strictEqual(db.repositories().length, 1);
 });
 
