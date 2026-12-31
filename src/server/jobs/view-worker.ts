@@ -1,6 +1,6 @@
 import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence } from '../access/index.ts';
-import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence, WorkerAccessLost } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background view precompute: claims queued view jobs and fills the merge view cache before anyone opens the page.
 // Runs at lower priority than import and index jobs, and before summary jobs. One job at a time per worker.
@@ -51,21 +51,21 @@ export function createViewWorker({
         const repository = findRepository(source, job.owner, job.name) as RepositoryRecord | undefined;
         const merge = repository?.merges.find((candidate) => candidate.number === job.number) as MergeRecord | undefined;
         if (!repository || !merge) {
-          store.completeJob(job);
+          if(!store.completeJob(job,now))throw new WorkerAccessLost();
           log({ ...entry, status: 'skipped', reason: 'merge not found', durationMs: Math.round(performance.now() - began) });
           return;
         }
         if (!(await views.warm(repository, merge))) throw new Error('The indexed merge view is unavailable.');
         assertRepositoryFence();
-        store.completeJob(job);
+        if(!store.completeJob(job,now))throw new WorkerAccessLost();
         log({ ...entry, status: 'done', durationMs: Math.round(performance.now() - began) });
       });
     } catch (error) {
       if (handleWorkerAccessError(error, store, proof, job, now)) return;
-      log({ ...entry, status: 'failed', reason: error instanceof Error ? error.message.slice(0, 300) : 'unknown' });
       try {
-        if (job.attempt < job.maxAttempts) store.retryJob(job, 'The view could not be precomputed.', now() + retryDelayMs);
-        else store.failJob(job, 'The view could not be precomputed.');
+        const retry=job.attempt<job.maxAttempts;
+        const recorded=retry?store.retryJob(job,'The view could not be precomputed.',now()+retryDelayMs,now):store.failJob(job,'The view could not be precomputed.',now);
+        if(recorded)log({...entry,status:retry?'retry':'failed',reason:error instanceof Error?error.message.slice(0,300):'unknown'});
       } catch (writeError) {
         if (!isStoreBusy(writeError)) throw writeError;
       }

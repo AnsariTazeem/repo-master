@@ -10,7 +10,7 @@ import { callSie } from '../src/server/sie/transport.ts';
 import { runGit } from '../src/server/git/run-git.ts';
 import { chatCompletion } from '../src/server/sie/chat.ts';
 import { withJobRepositoryFence, handleWorkerAccessError } from '../src/server/jobs/job-fence.ts';
-import { openStore, type Store } from '../src/server/store/index.ts';
+import { openStore, type ImportJob, type Store } from '../src/server/store/index.ts';
 import type { RepositoryProofChecker } from '../src/server/jobs/repository-visibility.ts';
 
 const address = { owner: 'owner', name: 'repo' };
@@ -96,7 +96,8 @@ test('stream cannot emit later chunk or return content after original permission
 });
 
 test('job cannot borrow a renewed or replaced grant; unknown result pauses only its current lease', async () => {
-  const job = { ...first, id: 4, token: 'claim', repositoryId: 9, upstreamId: 123 };
+  const job: ImportJob = { ...first, id: 4, token: 'claim', repositoryId: 9, upstreamId: 123,
+    kind: 'import', claimedAt: 1, trackedBranch: 'main', branch: 'main', limit: 10, mode: 'refresh', attempt: 1, maxAttempts: 3 };
   let owns = true;
   let valid = true;
   let released = 0;
@@ -217,7 +218,8 @@ test('query vector cap prunes only the current artifact and never retained old h
 });
 
 test('worker pending uses the verifier measured retry window without burning attempts or starting work', async () => {
-  const job = {...first,id:4,token:'claim',repositoryId:9,upstreamId:123};
+  const job: ImportJob = { ...first, id: 4, token: 'claim', repositoryId: 9, upstreamId: 123,
+    kind: 'import', claimedAt: 1_000, trackedBranch: 'main', branch: 'main', limit: 10, mode: 'refresh', attempt: 1, maxAttempts: 3 };
   let releasedAt=0;
   const store={ownsCurrentJob:()=>true,releaseJob:(_job:unknown,when:number)=>{releasedAt=when;return true;}} as unknown as Store;
   const proof={acquire:async()=>({state:'unavailable',retryAfterSeconds:173})} as unknown as RepositoryProofChecker;

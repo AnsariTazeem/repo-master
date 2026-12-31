@@ -71,7 +71,7 @@ test('strict explicit retrieval and chat revisions require catalogue authority b
 
   const imported = store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main', upstreamId: 702 }, 1);
   const job = store.claimJob(2, 1000);
-  assert.ok(job && job.id === imported.jobId && store.completeJob(job));
+  assert.ok(job && job.id === imported.jobId && store.completeJob(job,2));
   store.setBrowsable(imported.repositoryId, head);
   store.saveMerge(imported.repositoryId, {
     number: 7, url: 'https://github.com/acme/widgets/pull/7', before, landed, status: 'ready', basis: 'squash',

@@ -1,9 +1,9 @@
 import { assertStorageCapacity, StorageCapacityError, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
-import { isStoreBusy, type Store } from '../store/index.ts';
+import { isStoreBusy, type Store, type JobLease } from '../store/index.ts';
 import type { RepositoryProofChecker, VisibilityBinding } from './repository-visibility.ts';
 import { withRepositoryFence, repositoryDataKey } from '../access/index.ts';
 
-type ClaimedJob = { id: number; token: string; repositoryId: number; owner: string; name: string; artifactKey?: string; upstreamId?: number };
+type ClaimedJob = JobLease;
 export class WorkerAccessLost extends Error {}
 export class WorkerAccessPending extends Error {
   readonly retryAfterSeconds: number;
@@ -41,12 +41,13 @@ export const isWorkerStorageCapacityError = (error: unknown): boolean => error i
 
 /** Unknown upstream or an expired original grant pauses a job; it is not a failed analysis or a fresh grant. */
 export function handleWorkerAccessError(error: unknown, store: Store, proof: RepositoryProofChecker | undefined, job: ClaimedJob, now: () => number): boolean {
+  if(error instanceof WorkerAccessLost)return true;
   if (isWorkerStorageCapacityError(error)) {
     // Capacity backpressure never consumes a failed analysis attempt. If the
     // original generation/lease was lost, never alter the replacement job.
     if (!proof || store.ownsCurrentJob(job, now())) {
       const retry = error instanceof StorageCapacityError ? error.retryAfterSeconds : 60;
-      try { store.releaseJob(job, now() + retry * 1000); }
+      try { store.releaseJob(job, now() + retry * 1000,now); }
       catch (writeError) {
         // At actual ENOSPC no metadata update can be promised. Leave the
         // original lease to expire rather than purging or retrying writes.
@@ -56,9 +57,9 @@ export function handleWorkerAccessError(error: unknown, store: Store, proof: Rep
     return true;
   }
   if (!proof) return false;
-  if (error instanceof WorkerAccessLost || !store.ownsCurrentJob(job, now())) return true;
+  if (!store.ownsCurrentJob(job, now())) return true;
   if (error instanceof WorkerAccessPending) {
-    store.releaseJob(job, now() + error.retryAfterSeconds * 1000);
+    store.releaseJob(job, now() + error.retryAfterSeconds * 1000,now);
     return true;
   }
   return false;

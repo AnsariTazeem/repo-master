@@ -64,7 +64,7 @@ test('fresh explicit branch and branchless unfinished reopen share that branch a
   const binding=f.store.accessIdentity(owner,name)!;
   const pending=f.store.claimJob(wall,1_000)!;
   assert.equal(pending.branch,branch);
-  assert.ok(f.store.writeImport(pending,()=>f.store.saveMerge(binding.repositoryId,{number:7,url:url+'/pull/7',before:'',landed:'',status:'queued'})));
+  assert.ok(f.store.writeImport(pending,()=>f.store.saveMerge(binding.repositoryId,{number:7,url:url+'/pull/7',before:'',landed:'',status:'queued'}),now));
   wall+=1;
   const reopen=await svc.submit({url},'visitor');
   assert.equal(reopen.branch,branch);assert.equal(reopen.defaultBranch,'main');
@@ -142,7 +142,7 @@ function strictFixture(t:TestContext){
   const seeded=async()=>{
     const reply=await post(collection,{url,branch});assert.equal(reply.statusCode,202,reply.body);
     const binding=f.store.accessIdentity(owner,name)!;
-    const job=f.store.claimJob(now(),1000)!;assert.ok(f.store.completeJob(job));f.store.setRepositoryStatus(binding.repositoryId,'ready');
+    const job=f.store.claimJob(now(),1000)!;assert.ok(f.store.completeJob(job,now));f.store.setRepositoryStatus(binding.repositoryId,'ready');
     f.store.saveImportCursor(binding.repositoryId,branch,{oldest:{mergedAt:'2026-01-01T00:00:00Z',number:1},exhausted:false});
     return binding;
   };

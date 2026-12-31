@@ -10,7 +10,7 @@ import { createViewService } from '../src/server/views/index.ts';
 import type { RepositoryRecord, MergeRecord } from '../src/server/repositories/index.ts';
 import type { SummaryService } from '../src/server/summary/index.ts';
 import { handleWorkerAccessError } from '../src/server/jobs/job-fence.ts';
-import type { Store } from '../src/server/store/index.ts';
+import type { ImportJob, Store } from '../src/server/store/index.ts';
 
 const identity = { hostId:'a'.repeat(64), bootId:'11111111-1111-4111-8111-111111111111' };
 const GiB = 1024n**3n;
@@ -72,7 +72,8 @@ test('actual local synthetic child loses headroom mid-fetch; owned process group
 });
 
 test('capacity-paused job returns its exact lease at minimum retry without a failure attempt', () => {
-  const job={id:3,token:'fixture-claim',owner:'owner',name:'repo',repositoryId:9};
+  const job: ImportJob = { id: 3, token: 'fixture-claim', owner: 'owner', name: 'repo', repositoryId: 9,
+    kind: 'import', claimedAt: 1_000, trackedBranch: 'main', branch: 'main', limit: 10, mode: 'refresh', attempt: 1, maxAttempts: 3 };
   let returned:{id:number;token:string;at:number}|undefined;
   const store={releaseJob:(j:typeof job,when:number)=>{returned={id:j.id,token:j.token,at:when};return true;}} as unknown as Store;
   assert.equal(handleWorkerAccessError(new StorageCapacityError(),store,undefined,job,()=>1_000),true);

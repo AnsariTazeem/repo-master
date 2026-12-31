@@ -91,7 +91,7 @@ export function createIndexWorker({
     const step = (done: number) => {
       assertRepositoryFence();
       if (expired()) throw new TimedOut();
-      if (!store.extendLease(job, now(), leaseMs) || !store.setIndexProgress(job, done, steps)) throw new Superseded();
+      if (!store.extendLease(job, now, leaseMs) || !store.setIndexProgress(job, done, steps,now)) throw new Superseded();
     };
 
     step(0);
@@ -122,7 +122,7 @@ export function createIndexWorker({
     if (expired()) throw new TimedOut();
     assertRepositoryFence();
     const inputs = snapshots.flatMap((snapshot) => (snapshot.input ? [snapshot.input] : []));
-    if (!store.publishIndex(job, inputs, outcome)) throw new Superseded();
+    if (!store.publishIndex(job, inputs, outcome,now)) throw new Superseded();
   }
 
   async function run(job: IndexJob) {
@@ -138,9 +138,9 @@ export function createIndexWorker({
       await withJobRepositoryFence(store, proof, job, now, async () => {
         heartbeat = setInterval(() => {
           try {
-            if (expired()) return;
+            if(expired()){if(heartbeat)clearInterval(heartbeat);return;}
             assertRepositoryFence();
-            store.extendLease(job, now(), leaseMs);
+            if(!store.extendLease(job,now,leaseMs)&&heartbeat)clearInterval(heartbeat);
           } catch (error) {
             // Stop renewing a superseded/expired original grant.
             if (heartbeat) clearInterval(heartbeat);
@@ -157,18 +157,18 @@ export function createIndexWorker({
         return;
       }
       if (isStoreBusy(error)) {
-        finished('index-job-failed', { reason: 'database busy, job returned to the queue' });
-        await releaseLockedJob(store, job, now() + retryDelayMs, leaseMs);
+        const returned=await releaseLockedJob(store,job,now()+retryDelayMs,leaseMs,now);
+        finished('index-job-failed',{reason:returned?'database busy, job returned to the queue':'database busy, disposition not recorded'});
         return;
       }
       const reason = error instanceof TimedOut ? timedOutReason : failedReason;
-      finished('index-job-failed', { reason: error instanceof Error ? error.message.slice(0, 300) : reason, willRetry: job.attempt < job.maxAttempts });
       try {
-        if (job.attempt < job.maxAttempts) store.retryJob(job, reason, now() + retryDelayMs * 2 ** (job.attempt - 1));
-        else store.failJob(job, reason);
+        const retry=job.attempt<job.maxAttempts;
+        const recorded=retry?store.retryJob(job,reason,now()+retryDelayMs*2**(job.attempt-1),now):store.failJob(job,reason,now);
+        if(recorded)finished('index-job-failed',{reason:error instanceof Error?error.message.slice(0,300):reason,willRetry:retry});
       } catch (writeError) {
         if (!isStoreBusy(writeError)) throw writeError;
-        await releaseLockedJob(store, job, now() + retryDelayMs, leaseMs);
+        await releaseLockedJob(store, job, now() + retryDelayMs, leaseMs,now);
       }
     } finally {
       if (heartbeat) clearInterval(heartbeat);

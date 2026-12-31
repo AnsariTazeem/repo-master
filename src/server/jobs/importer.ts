@@ -135,6 +135,7 @@ export function createImporter({
     while (abandoned.size) await Promise.allSettled([...abandoned]);
   };
   const backoffAt = (job: ImportJob) => now() + retryDelayMs * 2 ** (job.attempt - 1);
+  const writeImport=(job:ImportJob,write:()=>void)=>store.writeImport(job,write,now);
 
   /** Records the size of one repository's Git data; only that repository's directory is read. */
   async function measure(repositoryId: number, path: string) {
@@ -177,7 +178,7 @@ export function createImporter({
       if (head) {
         if (recheck) await recheck();
         const verifiedHead = head;
-        if (!store.writeImport(job, () => store.setBrowsable(repositoryId, verifiedHead))) return 'lost';
+        if (!writeImport(job, () => store.setBrowsable(repositoryId, verifiedHead))) return 'lost';
       }
     }
 
@@ -205,7 +206,7 @@ export function createImporter({
       if (recheck) await recheck();
       const known = store.mergeStatuses(repositoryId);
       const pending = pulls.filter((pull) => !done(known.get(pull.number) ?? 'queued'));
-      if (!store.writeImport(job, () => {
+      if (!writeImport(job, () => {
         if (job.targetNumber === undefined) store.includeInHistory(repositoryId, pulls.map((pull) => pull.number));
         for (const pull of pending) {
           store.saveMerge(repositoryId, {
@@ -253,7 +254,7 @@ export function createImporter({
           assertRepositoryFence();
           if (capacityFailure) return { listed, deadline, error: capacityFailure };
           if (limited) return { listed, deadline, error: limited };
-          if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, deadline, lost: true };
+          if (!writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'importing' }))) return { listed, deadline, lost: true };
           let pin: PinRequest | undefined;
           const controller = new AbortController();
           const permissionSignal = currentRepositoryFence()?.signal;
@@ -279,7 +280,7 @@ export function createImporter({
       const settleAll = () => Promise.all(planned);
 
       const markWaiting = (items: typeof pending, reason: string) =>
-        store.writeImport(job, () => {
+        writeImport(job, () => {
           for (const waitingPull of items) store.saveMerge(repositoryId, { ...mergeOf(waitingPull), status: 'queued', reason });
         });
 
@@ -328,7 +329,7 @@ export function createImporter({
             continue;
           }
           if (!failed) {
-            const published = store.publishImportedMerge(job, { ...mergeOf(listed), ...pinned.verified.get(listed.number)! }, now());
+            const published = store.publishImportedMerge(job, { ...mergeOf(listed), ...pinned.verified.get(listed.number)! }, now);
             if (!published) {
               await settleAll();
               return 'lost';
@@ -365,7 +366,7 @@ export function createImporter({
               ? { reason: failed.message, retryable: failed.retryable }
               : { reason: unexpected, retryable: true };
           if (failure.retryable) retryable += 1;
-          if (!store.writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'failed', reason: failure.reason }))) {
+          if (!writeImport(job, () => store.saveMerge(repositoryId, { ...mergeOf(listed), status: 'failed', reason: failure.reason }))) {
             await settleAll();
             return 'lost';
           }
@@ -448,11 +449,11 @@ export function createImporter({
   }
 
   const retry = (job: ImportJob, reason: string, at: number, repositoryReason?: string) => {
-    store.writeImport(job, () => {
-      store.retryJob(job, reason, at);
+    writeImport(job, () => {
       if (job.targetNumber !== undefined) {
         store.setTargetImportState(job.repositoryId, job.targetNumber, 'queued', reason);
       } else store.setRepositoryStatus(job.repositoryId, store.hasHead(job.repositoryId) ? 'browsable' : 'queued', repositoryReason);
+      if(!store.retryJob(job,reason,at,now))throw new WorkerAccessLost();
     });
   };
 
@@ -461,7 +462,7 @@ export function createImporter({
       const startedAt = performance.now();
       // A queued job can outlive admission. Verify its original identity before any Git or PR work.
       const binding = store.importIdentity(job.owner, job.name);
-      if (job.artifactKey && (!binding || job.artifactKey !== binding.artifactKey)) return;
+      if (job.artifactKey && (!binding || job.artifactKey !== binding.artifactKey || !store.ownsCurrentJob(job,now()))) return;
       const github = binding ? publicGithub : legacyGithub;
       if (!github) throw new GithubError('Anonymous import verification is unavailable.', 503, true);
       const recheck = binding ? async () => {
@@ -474,10 +475,10 @@ export function createImporter({
       if (identity.owner.toLowerCase() !== job.owner.toLowerCase() || identity.name.toLowerCase() !== job.name.toLowerCase()) {
         throw new GithubError('The repository has moved. Open its current GitHub URL to import it.', 404, false);
       }
-      if (!store.extendLease(job, now(), leaseMs)) return;
+      if (!store.extendLease(job, now, leaseMs)) return;
       if (!job.branch) {
         // Older queued jobs may not yet have a default branch; use the same proof, not a second request.
-        store.setDefaultBranch(job, identity.defaultBranch);
+        if(!store.setDefaultBranch(job,identity.defaultBranch,now))return;
         job = { ...job, branch: identity.defaultBranch };
       }
       const outcome = await importJob(job, startedAt, github, recheck);
@@ -487,9 +488,8 @@ export function createImporter({
         retry(job, 'Some commits could not be fetched.', backoffAt(job));
       } else if (typeof outcome === 'object') {
         if (recheck) await recheck();
-        store.writeImport(job, () => {
+        writeImport(job, () => {
           if (outcome.cursor) store.saveImportCursor(job.repositoryId, job.branch, outcome.cursor);
-          store.completeJob(job);
           if (job.targetNumber === undefined) finish(job, undefined, outcome.stopped);
           else {
             // Older databases store the completed history summary as text. Only replace the
@@ -497,6 +497,7 @@ export function createImporter({
             const reason = store.settledHistoryReason(job.repositoryId, job.targetNumber);
             if (reason && /^\d+ of \d+ merged PRs could not be imported\.$/.test(reason)) finish(job);
           }
+          if(!store.completeJob(job,now))throw new WorkerAccessLost();
         });
       }
     } catch (error) {
@@ -513,10 +514,10 @@ export function createImporter({
       } else if (failure.retryable && job.attempt < job.maxAttempts) {
         retry(job, failure.reason, backoffAt(job));
       } else {
-        store.writeImport(job, () => {
-          store.failJob(job, failure.reason);
+        writeImport(job, () => {
           if (job.targetNumber !== undefined) store.setTargetImportState(job.repositoryId, job.targetNumber, 'failed', failure.reason);
           else finish(job, failure.reason);
+          if(!store.failJob(job,failure.reason,now))throw new WorkerAccessLost();
         });
       }
     }
@@ -543,7 +544,7 @@ export function createImporter({
         heartbeat = setInterval(() => {
           try {
             assertRepositoryFence();
-            store.extendLease(active, now(), leaseMs);
+            if(!store.extendLease(active,now,leaseMs)&&heartbeat)clearInterval(heartbeat);
           } catch (error) {
             if (heartbeat) clearInterval(heartbeat);
             if (!proof && !isStoreBusy(error)) console.error('Could not renew the import lease.', error);
@@ -554,7 +555,7 @@ export function createImporter({
     } catch (error) {
       if (handleWorkerAccessError(error, store, proof, active, now)) return true;
       if (!isStoreBusy(error)) throw error;
-      await releaseLockedJob(store, active, now() + retryDelayMs, leaseMs);
+      await releaseLockedJob(store, active, now() + retryDelayMs, leaseMs,now);
     } finally {
       if (heartbeat) clearInterval(heartbeat);
     }
