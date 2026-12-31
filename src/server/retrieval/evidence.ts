@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
+import { assertRequiredRepositoryFence } from '../access/index.ts';
 import { localGitPath, readFilePatch } from '../merges/index.ts';
 import { type ChangedPath, commitPattern, inspectLandedChanges, readSourceRange, runGit } from '../git/index.ts';
 import { type GraphNode, type GraphStore, type SnapshotKey, isSourcePath } from '../indexing/index.ts';
-import { type MergeRecord, type RepositoryRecord, repositoryId } from '../repositories/index.ts';
+import { type MergeRecord, type RepositoryComparisonInput, repositoryId } from '../repositories/index.ts';
 import { buildImpactReport } from '../analysis/index.ts';
 import type { EmbeddingUnit, SemanticSearch } from '../embeddings/index.ts';
 import { baselineOrder, maxCandidates, terms } from './baseline.ts';
@@ -75,11 +76,15 @@ class Sources {
   private cache = new Map<string, string[] | undefined>();
   private repositoryPath: string;
 
-  constructor(repositoryPath: string) {
+  private check: () => void;
+
+  constructor(repositoryPath: string, check: () => void) {
     this.repositoryPath = repositoryPath;
+    this.check = check;
   }
 
   async lines(commit: string, path: string): Promise<string[] | undefined> {
+    this.check();
     const key = `${commit}:${path}`;
     if (!this.cache.has(key)) {
       let lines: string[] | undefined;
@@ -90,8 +95,10 @@ class Sources {
           if (lines.at(-1) === '') lines.pop();
         }
       } catch {
+        this.check();
         lines = undefined;
       }
+      this.check();
       this.cache.set(key, lines);
     }
     return this.cache.get(key);
@@ -160,10 +167,12 @@ const compare = (left: string, right: string) => (left < right ? -1 : left > rig
  * Every excerpt is read from the before or landed revision of the merge.
  */
 export async function buildEvidencePool(
-  repository: RepositoryRecord,
+  repository: RepositoryComparisonInput,
   merge: MergeRecord,
-  options: { gitRoot?: string; graph?: GraphStore; testSearchGit?: typeof runGit },
+  options: { gitRoot?: string; graph?: GraphStore; testSearchGit?: typeof runGit; check?: () => void },
 ): Promise<EvidencePool | { unavailable: string }> {
+  const check = options.check ?? assertRequiredRepositoryFence;
+  check();
   const id = repositoryId(repository);
   const repositoryPath = localGitPath(options.gitRoot, repository);
   if (!repositoryPath) return { unavailable: `No local Git data is available for ${id}.` };
@@ -172,12 +181,15 @@ export async function buildEvidencePool(
   try {
     files = (await inspectLandedChanges(repositoryPath, merge.before, merge.landed)).files;
   } catch {
+    check();
     return { unavailable: 'The pinned revisions could not be read from the local Git data.' };
   }
+  check();
   const report = await buildImpactReport(repository, merge, { gitRoot: options.gitRoot, graph: options.graph });
+  check();
   if (report.state === 'unavailable') return { unavailable: report.reason };
 
-  const sources = new Sources(repositoryPath);
+  const sources = new Sources(repositoryPath, check);
   const collector = new Collector(id, merge.number, sources);
   const notes: PoolNote[] = [];
   const sorted = [...files].sort((left, right) => compare(left.path, right.path));
@@ -186,7 +198,9 @@ export async function buildEvidencePool(
     notes.push({ kind: 'truncated', detail: `Only the first ${poolLimits.files} of ${sorted.length} changed files contribute hunks.` });
   }
   for (const file of sorted.slice(0, poolLimits.files)) {
+    check();
     const patch = await readFilePatch(repositoryPath, merge.before, merge.landed, file.path);
+    check();
     if (patch.state !== 'available') continue;
     const kind: EvidenceKind = isTestPath(file.path) ? 'test' : 'hunk';
     for (const hunk of patch.hunks.slice(0, poolLimits.hunksPerFile)) {
@@ -267,6 +281,7 @@ export async function buildEvidencePool(
       .sort()
       .slice(0, poolLimits.testSymbols);
     await collectTests(repositoryPath, merge.landed, names, sources, collector, notes, options.testSearchGit);
+    check();
   } else {
     notes.push({ kind: 'unavailable-index', detail: 'No graph index is available, so symbols, neighbors and tests are not part of the evidence.' });
   }
@@ -285,6 +300,7 @@ export async function buildEvidencePool(
       left.endLine - right.endLine ||
       compare(left.commit, right.commit),
   );
+  check();
   return { repository: id, merge: merge.number, commits: { before: merge.before, landed: merge.landed }, items, notes };
 }
 
@@ -346,7 +362,10 @@ export async function buildRevisionPool(options: {
   path?: string;
   /** Preserve matching file chunks even when they contain no named symbol. */
   includeFileChunks?: boolean;
+  check?: () => void;
 }): Promise<RevisionPool> {
+  const check = options.check ?? assertRequiredRepositoryFence;
+  check();
   const { graph, repository, repositoryPath, revision, question } = options;
   if (!commitPattern.test(revision)) return { state: 'unavailable', reason: 'The revision must be a full lowercase commit ID' };
   if (!graph || !graph.findSnapshot({ repository, commit: revision })) {
@@ -357,6 +376,7 @@ export async function buildRevisionPool(options: {
   const nodes = graph
     .readNodes({ repository, commit: revision }, { limit: maxNodes })
     .filter((node) => node.kind !== 'file' && node.span);
+  check();
   const labels = nodes.map((node) => ({ id: node.id, text: `${node.name} ${node.path} ${terms(node.name).join(' ')}` }));
   const byId = new Map(nodes.map((node) => [node.id, {
     id: node.id, name: node.name, kind: node.kind, path: node.path, startLine: node.span!.startLine, endLine: node.span!.endLine,
@@ -365,7 +385,9 @@ export async function buildRevisionPool(options: {
   let order = baselineOrder(labels, question);
   let search: SearchReport = { mode: 'lexical' };
   if (options.semantic) {
+    check();
     const outcome = await options.semantic.search({ repository, commits: [revision], question, path: options.path });
+    check();
     if (outcome.status === 'ok') {
       const candidatesOf = (units: EmbeddingUnit[]) => units.flatMap((unit) => {
         if (unit.kind !== 'chunk' || !options.includeFileChunks) return nodesOfUnit(unit, nodes);
@@ -385,7 +407,9 @@ export async function buildRevisionPool(options: {
     if (!node) continue;
     const startLine = node.startLine;
     const endLine = Math.min(node.endLine, startLine + poolLimits.excerptLines - 1);
+    check();
     const source = await readSourceRange(repositoryPath, revision, node.path, startLine, endLine);
+    check();
     if (source.state !== 'ok') continue;
     items.push({
       id: node.id,
@@ -403,6 +427,7 @@ export async function buildRevisionPool(options: {
       onImpactPath: false,
     });
   }
+  check();
   return { state: 'available', items, search };
 }
 
