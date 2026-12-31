@@ -61,7 +61,7 @@ test('strict file patches require the exact selected usable comparison role and 
 
   const imported = store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main', upstreamId: 703 }, 1);
   const job = store.claimJob(2, 1000);
-  assert.ok(job && job.id === imported.jobId && store.completeJob(job));
+  assert.ok(job && job.id === imported.jobId && store.completeJob(job,2));
   store.setBrowsable(imported.repositoryId, partial);
   const record = (number: number, base: string, tip: string, status: MergeRecord['status'], extra: Partial<MergeRecord> = {}): MergeRecord =>
     ({ number, url: 'https://github.com/' + repository + '/pull/' + number, before: base, landed: tip, status, ...extra });

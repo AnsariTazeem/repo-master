@@ -1,6 +1,6 @@
 import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence } from '../access/index.ts';
-import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence, WorkerAccessLost } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background summaries: the lowest-priority job kind. It runs only when no import or index job is due, stops for the
 // rest of the UTC day once the daily generation budget is used, and writes at most a fixed number per repository per day.
@@ -55,18 +55,19 @@ export function createSummaryWorker({
       await withJobRepositoryFence(store, proof, job, now, async () => {
         const outcome = await write(job);
         assertRepositoryFence();
-        if (outcome === 'written') store.completeJob(job);
-        else if (outcome === 'budget') store.releaseJob(job, Math.floor(now() / dayMs + 1) * dayMs);
-        else if (job.attempt < job.maxAttempts) store.retryJob(job, 'The summary was unavailable.', now() + retryDelayMs);
-        else store.failJob(job, 'The summary was unavailable.');
+        const recorded=outcome==='written'?store.completeJob(job,now):
+          outcome==='budget'?store.releaseJob(job,Math.floor(now()/dayMs+1)*dayMs,now):
+          job.attempt<job.maxAttempts?store.retryJob(job,'The summary was unavailable.',now()+retryDelayMs,now):
+          store.failJob(job,'The summary was unavailable.',now);
+        if(!recorded)throw new WorkerAccessLost();
         log({ ...entry, status: outcome, durationMs: Math.round(performance.now() - began) });
       });
     } catch (error) {
       if (handleWorkerAccessError(error, store, proof, job, now)) return;
-      log({ ...entry, status: 'failed', reason: error instanceof Error ? error.message.slice(0, 300) : 'unknown' });
       try {
-        if (job.attempt < job.maxAttempts) store.retryJob(job, 'The summary failed.', now() + retryDelayMs);
-        else store.failJob(job, 'The summary failed.');
+        const retry=job.attempt<job.maxAttempts;
+        const recorded=retry?store.retryJob(job,'The summary failed.',now()+retryDelayMs,now):store.failJob(job,'The summary failed.',now);
+        if(recorded)log({...entry,status:retry?'retry':'failed',reason:error instanceof Error?error.message.slice(0,300):'unknown'});
       } catch (writeError) {
         if (!isStoreBusy(writeError)) throw writeError;
       }

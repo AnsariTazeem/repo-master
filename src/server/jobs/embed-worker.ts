@@ -1,6 +1,6 @@
 import { assertStorageCapacity, storageMetadataBytes, storageMetadataInodes } from '../capacity/index.ts';
 import { assertRepositoryFence } from '../access/index.ts';
-import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence } from './job-fence.ts';
+import { handleWorkerAccessError, isWorkerStorageCapacityError, withJobRepositoryFence, WorkerAccessLost } from './job-fence.ts';
 import type { RepositoryProofChecker } from './repository-visibility.ts';
 // Background embedding: its own job type with the lowest priority. It runs only when no index job is due, only for
 // repositories a visitor has asked about, and stops for the rest of the UTC day once the shared token budget is used.
@@ -73,25 +73,25 @@ export function createEmbedWorker({
         const progress = await embed({ repository: entry.repository, repositoryPath: localRepositoryPath(gitRoot, job), commit: job.landed }, observe);
         assertRepositoryFence();
         if (!progress || progress.status === 'done') {
-          store.completeJob(job);
+          if(!store.completeJob(job,now))throw new WorkerAccessLost();
           summary(progress ? 'done' : 'skipped', { chunks: progress?.total ?? 0 });
         } else if (exhausted()) {
-          store.releaseJob(job, nextDay());
+          if(!store.releaseJob(job,nextDay(),now))throw new WorkerAccessLost();
           summary('paused', { chunks: progress.done, reason: 'Daily embedding budget used up.' });
         } else if (job.attempt < job.maxAttempts) {
-          store.retryJob(job, 'Embedding was unavailable.', now() + retryDelayMs);
+          if(!store.retryJob(job,'Embedding was unavailable.',now()+retryDelayMs,now))throw new WorkerAccessLost();
           summary('retry', { chunks: progress.done });
         } else {
-          store.failJob(job, 'Embedding was unavailable.');
+          if(!store.failJob(job,'Embedding was unavailable.',now))throw new WorkerAccessLost();
           summary('failed', { chunks: progress.done });
         }
       });
     } catch (error) {
       if (handleWorkerAccessError(error, store, proof, job, now)) return;
-      summary('failed', { reason: error instanceof Error ? error.message.slice(0, 300) : 'unknown' });
       try {
-        if (job.attempt < job.maxAttempts) store.retryJob(job, 'Embedding failed.', now() + retryDelayMs);
-        else store.failJob(job, 'Embedding failed.');
+        const retry=job.attempt<job.maxAttempts;
+        const recorded=retry?store.retryJob(job,'Embedding failed.',now()+retryDelayMs,now):store.failJob(job,'Embedding failed.',now);
+        if(recorded)summary(retry?'retry':'failed',{reason:error instanceof Error?error.message.slice(0,300):'unknown'});
       } catch (writeError) {
         if (!isStoreBusy(writeError)) throw writeError;
       }

@@ -23,7 +23,7 @@ test('v23 upgrade retains old histories, queue rows, membership and parse bytes;
   for(const migration of migrations.slice(0,23))db.exec(migration);
   db.exec("PRAGMA user_version=23");
   db.exec("INSERT INTO repositories(id,owner,name,default_branch,status) VALUES(1,'sample','legacy','main','active')");
-  db.prepare("INSERT INTO repositories(id,owner,name,default_branch,status,upstream_id,artifact_key) VALUES(2,'sample','bound','main','active',27,?)").run(artifact);
+  db.prepare("INSERT INTO repositories(id,owner,name,default_branch,branch,status,upstream_id,artifact_key) VALUES(2,'sample','bound','main','main','active',27,?)").run(artifact);
   db.exec("INSERT INTO visitors(id,created_at) VALUES('a',1),('b',2)");
   db.exec("INSERT INTO collection_entries(visitor_id,repository_id,added_at) VALUES('a',1,1),('b',1,2),('a',2,3)");
   db.exec("INSERT INTO merges(repository_id,number,url,before,landed,basis) VALUES(1,12,'https://example.test/pr/12','before','after','merge-commit')");
@@ -156,7 +156,7 @@ test('verified namespace persists on reopen; old physical cache keys and blob by
   old.exec('PRAGMA foreign_keys=ON');
   for(const migration of migrations.slice(0,23))old.exec(migration);
   old.exec('PRAGMA user_version=23');
-  old.prepare("INSERT INTO repositories(id,owner,name,default_branch,status,upstream_id,artifact_key) VALUES(2,'sample','bound','main','active',27,?)").run(artifact);
+  old.prepare("INSERT INTO repositories(id,owner,name,default_branch,branch,status,upstream_id,artifact_key) VALUES(2,'sample','bound','main','main','active',27,?)").run(artifact);
   old.exec("INSERT INTO visitors(id,created_at) VALUES('a',1); INSERT INTO collection_entries(visitor_id,repository_id,added_at) VALUES('a',2,1)");
   old.exec("INSERT INTO merges(repository_id,number,url,before,landed,basis) VALUES(2,12,'https://example.test/pr/12','before','after','merge-commit')");
   old.prepare("INSERT INTO import_jobs(repository_id,branch,merge_limit,status,max_attempts,run_after,kind,merge_number,index_version) VALUES(2,'',0,'done',3,0,'index',12,?)").run(indexerVersion);
@@ -203,7 +203,7 @@ test('verified namespace persists on reopen; old physical cache keys and blob by
   equal(inspect.prepare("SELECT count(*) n FROM import_jobs WHERE kind='index' AND artifact_data_epoch=0 AND status='done'").get()!.n,1);
   equal(inspect.prepare("SELECT count(*) n FROM import_jobs WHERE kind='index' AND artifact_data_epoch=1 AND status='queued'").get()!.n,1);
   const job=s.claimIndexJob(100,100)!;ok(job);
-  withRepositoryFence(scope,()=>equal(s.publishIndex(job,[],'indexed'),true));
+  withRepositoryFence(scope,()=>equal(s.publishIndex(job,[],'indexed',100),true));
   equal(s.requestEmbedding('sample','bound',101),1);
   equal(inspect.prepare("SELECT count(*) n FROM import_jobs WHERE kind='embed' AND artifact_data_epoch=0 AND status='done'").get()!.n,1);
   s.close();

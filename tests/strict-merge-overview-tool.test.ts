@@ -63,7 +63,7 @@ test('strict model-selected merge overview requires the selected usable comparis
 
   const imported = store.enqueueImport({ owner: 'acme', name: 'widgets', defaultBranch: 'main', upstreamId: 704 }, 1);
   const job = store.claimJob(2, 1000);
-  assert.ok(job && job.id === imported.jobId && store.completeJob(job));
+  assert.ok(job && job.id === imported.jobId && store.completeJob(job,2));
   store.setBrowsable(imported.repositoryId, partial);
   const row = (number: number, base: string, landed: string, status: MergeRecord['status'], extra: Partial<MergeRecord> = {}): MergeRecord =>
     ({ number, url: 'https://github.com/' + repository + '/pull/' + number, before: base, landed, status, ...extra });
