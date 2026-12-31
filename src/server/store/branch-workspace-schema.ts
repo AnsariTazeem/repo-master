@@ -81,7 +81,7 @@ export const branchWorkspaceCoreMigration = `
       AND instr(head_oid,char(0))=0 AND head_oid NOT GLOB '*[^0-9a-f]*'
     ),
     PRIMARY KEY(workspace_id,generation)
-  ) STRICT;
+  ) STRICT, WITHOUT ROWID;
   CREATE TABLE branch_workspace_pull_requests (
     workspace_id INTEGER NOT NULL CHECK(workspace_id BETWEEN 1 AND 9007199254740991),
     generation INTEGER NOT NULL CHECK(generation BETWEEN 1 AND 9007199254740991),
@@ -104,7 +104,7 @@ export const branchWorkspaceCoreMigration = `
     FOREIGN KEY(workspace_id,generation) REFERENCES branch_workspace_generations(workspace_id,generation),
     FOREIGN KEY(workspace_id,origin_id,base_branch) REFERENCES branch_workspaces(id,origin_id,branch),
     FOREIGN KEY(origin_id,upstream_id) REFERENCES branch_workspace_origins(id,upstream_id)
-  ) STRICT;
+  ) STRICT, WITHOUT ROWID;
 
   -- Derived immutable role metadata, not eligibility or a serving permit.
   CREATE VIEW branch_workspace_revision_roles(workspace_id,generation,pr_number,role,oid) AS

@@ -359,6 +359,40 @@ for (const recursive of [false, true]) {
   });
 }
 
+test('hidden SQLite rowid aliases cannot replace immutable generation and pull request facts', t => {
+  for (const recursive of [false, true]) {
+    const db = upgraded(t, 1, recursive);
+    assert.equal(db.prepare('PRAGMA recursive_triggers').get()?.recursive_triggers, Number(recursive));
+    addOrigin(db);
+    addWorkspace(db);
+    addGeneration(db); // Generation one has no PR child to block a hidden-rowid replacement.
+    addGeneration(db, 1, 3);
+    addPull(db, 1, 3);
+    const before = coreSnapshot(db);
+    for (const alias of ['rowid', '_rowid_', 'oid']) {
+      const rejectAlias = (operation: () => unknown) => {
+        assert.throws(operation, (error: unknown) =>
+          error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' &&
+          (error.errcode & 255) === 1 && error.message.includes('has no column named ' + alias));
+        assert.deepEqual(coreSnapshot(db), before);
+      };
+      rejectAlias(() => db.prepare(`INSERT OR REPLACE INTO branch_workspace_generations
+        (${alias},workspace_id,generation,head_oid) VALUES(1,1,2,?)`).run(before40));
+      rejectAlias(() => db.prepare(`INSERT OR REPLACE INTO branch_workspace_pull_requests
+        (${alias},workspace_id,generation,number,origin_id,upstream_id,base_branch,before_oid,landed_oid)
+        VALUES(1,1,3,8,1,12,'main',?,?)`).run(sha40, before40));
+    }
+    for (const name of ['branch_workspace_generations', 'branch_workspace_pull_requests']) {
+      const metadata = db.prepare('PRAGMA table_list').all().find(row => row.schema === 'main' && row.name === name);
+      assert.equal(metadata?.wr, 1);
+      assert.equal(metadata?.strict, 1);
+    }
+    assert.deepEqual(coreSnapshot(db), before);
+    assert.equal(db.prepare('PRAGMA foreign_key_check').get(), undefined);
+    assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
+  }
+});
+
 test('sealed epoch and irreversible retirement fence new facts, while historical roles remain', t => {
   const db = upgraded(t);
   seededCore(db);
