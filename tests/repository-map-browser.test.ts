@@ -297,7 +297,7 @@ test('Explorer opens unchanged files at the displayed revision without changing 
     await report.waitFor();
     await page.getByRole('tab', { name: 'Explorer', exact: true }).click();
     await explorer.getByRole('button', { name: 'All files', exact: true }).click();
-    await tree.getByRole('button', { name: 'src', exact: true }).click();
+    await tree.getByRole('button', { name: 'src M 1', exact: true }).click();
     await source.waitFor();
     const priorPath = new URL(page.url()).pathname;
     await source.press('Enter');
