@@ -13,14 +13,15 @@ test('only the rows in view, plus a margin, are rendered', () => {
 test('a folder tree flattens opened folders in order, with loading and next-page rows', () => {
   const entry = (path: string, kind: 'directory' | 'file' = 'file') => ({ name: path.split('/').pop()!, path, kind, fileCount: 1 });
   const levels = new Map<string, LoadedLevel>([
-    ['', { entries: [entry('a', 'directory'), entry('b', 'directory'), entry('c.ts')], nextOffset: 3 }],
-    ['a', { entries: [entry('a/x.ts')] }],
+    ['', { entries: [entry('a', 'directory'), entry('b', 'directory'), entry('c.ts')], nextOffset: 3, omitted: 7 }],
+    ['a', { entries: [entry('a/x.ts')], omitted: 0 }],
   ]);
   const rows = flattenTree(levels, new Set(['a', 'b']));
   deepStrictEqual(
     rows.map((row) => (row.kind === 'entry' ? `${row.depth}:${row.entry.path}${row.expanded ? '+' : ''}` : `${row.depth}:${row.kind}:${row.directory}`)),
     ['0:a+', '1:a/x.ts', '0:b+', '1:loading:b', '0:c.ts', '0:more:'],
   );
+  deepStrictEqual(rows.filter((row) => row.kind === 'more'), [{ kind: 'more', directory: '', depth: 0, offset: 3, omitted: 7 }]);
 });
 
 test('large repositories open on the package map, and a merge opens only its changed packages', () => {

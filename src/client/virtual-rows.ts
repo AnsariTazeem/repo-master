@@ -8,16 +8,17 @@ export function visibleRange(scrollTop: number, viewportHeight: number, rowHeigh
   return { start: Math.max(0, first - overscan), end: Math.min(total, first + count + overscan) };
 }
 
-/** One folder level read so far: its entries and where the next page starts. */
+/** One folder level read so far: its entries and the last page's remaining direct entries. */
 export interface LoadedLevel {
   entries: readonly TreeEntry[];
+  omitted: number;
   nextOffset?: number;
 }
 
 export type TreeRow =
   | { kind: 'entry'; entry: TreeEntry; depth: number; expanded: boolean }
   | { kind: 'loading'; directory: string; depth: number }
-  | { kind: 'more'; directory: string; depth: number; offset: number };
+  | { kind: 'more'; directory: string; depth: number; offset: number; omitted: number };
 
 /**
  * The rows of a folder tree in display order. Opened folders show their loaded entries, a loading row while the first
@@ -34,6 +35,6 @@ export function flattenTree(levels: ReadonlyMap<string, LoadedLevel>, open: Read
     rows.push({ kind: 'entry', entry, depth, expanded });
     if (expanded) flattenTree(levels, open, entry.path, depth + 1, rows);
   }
-  if (level.nextOffset !== undefined) rows.push({ kind: 'more', directory, depth, offset: level.nextOffset });
+  if (level.nextOffset !== undefined) rows.push({ kind: 'more', directory, depth, offset: level.nextOffset, omitted: level.omitted });
   return rows;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink, File, Folder } from 'lucide-react';
 import { readTreePage, type RepositorySummary } from '../api.ts';
 import { plural, statusLabels } from '../format.ts';
@@ -62,7 +62,7 @@ export function FullTree({
         if (!entries || (offset > 0 && previous?.nextOffset !== offset)) return;
         if (from && document.activeElement === from) returnFocus.current = { from, to: level.entries.find((entry) => entry.kind === 'directory' || entry.kind === 'file')?.path };
         const next = new Map(levelsRef.current);
-        next.set(directory, { entries: [...entries, ...level.entries], nextOffset: level.nextOffset });
+        next.set(directory, { entries: [...entries, ...level.entries], omitted: level.omitted, nextOffset: level.nextOffset });
         levelsRef.current = next;
         setLevels(next);
         setFailed((current) => { const next = new Set(current); next.delete(key); return next; });
@@ -193,20 +193,29 @@ function Row({
   onMore: (directory: string, offset: number, from?: HTMLElement) => void;
   onSelectPath: (path: string) => void;
 }) {
+  const remainingId = useId();
   const style = { top, height: rowHeight, paddingLeft: `min(${row.depth * 0.875}rem, 30%)` };
   if (row.kind === 'loading' || row.kind === 'more') {
     const initial = row.kind === 'loading';
     const offset = initial ? 0 : row.offset;
     const location = row.directory || 'repository files';
+    const remaining = row.kind === 'more' && Number.isSafeInteger(row.omitted) && row.omitted > 0
+      ? row.omitted : undefined;
+    const remainingLabel = remaining === undefined ? undefined : remaining + (remaining === 1 ? ' entry remaining' : ' entries remaining');
     return (
       <li className="explorer-row explorer-load-state" style={style}>
         {initial && !failed ? <span role="status">Reading folder...</span> : <>
           {failed && <span role="status">{busy ? 'Reading...' : 'Could not read folder'}</span>}
           <button type="button" className="explorer-more" aria-disabled={busy}
             aria-label={failed ? (initial ? 'Retry reading ' + location : 'Retry loading more entries in ' + location) : 'Show more entries in ' + location}
+            aria-describedby={remaining ? remainingId : undefined}
             onClick={(event) => { if (!busy) onMore(row.directory, offset, event.currentTarget); }}>
-            {failed ? 'Retry' : busy ? 'Reading...' : 'Show more entries'}
+            {failed ? 'Retry' : busy ? 'Reading...' : remaining ? 'More' : 'Show more entries'}
           </button>
+          {remainingLabel && <>
+            <span className="explorer-remaining" aria-hidden="true" title={remainingLabel}>{remaining} more</span>
+            <span className="sr-only" id={remainingId}>{remainingLabel}</span>
+          </>}
         </>}
       </li>
     );

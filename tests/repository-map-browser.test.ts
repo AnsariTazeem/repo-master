@@ -168,7 +168,7 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
   await server.listen({ host: '127.0.0.1', port: 0 });
   t.after(async () => { await server.close(); store.close(); });
   const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
-  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 1200, height: 768 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   const reads = new Map<string, number>();
@@ -210,19 +210,41 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
     });
     await page.goto(url + '/r/acme/app');
     await page.locator('.package-map').waitFor();
+    await page.evaluate(() => document.fonts.ready);
     const explorer = page.getByRole('complementary', { name: 'Repository navigation' });
     const tree = explorer.locator('.explorer-viewport');
+    ok(await explorer.evaluate((el) => Math.abs(el.getBoundingClientRect().width - 240) <= 1), 'the sidebar is at its minimum desktop width');
+    const countFits = (el: Element) => {
+      const row = el.closest('.explorer-load-state');
+      const button = row?.querySelector('button');
+      if (!row || !button) return false;
+      const bounds = el.getBoundingClientRect();
+      const rowBounds = row.getBoundingClientRect();
+      return bounds.width > 0 && el.scrollWidth <= el.clientWidth + 1 &&
+        bounds.left >= button.getBoundingClientRect().right - 1 && bounds.right <= rowBounds.right + 1 &&
+        row.scrollWidth <= row.clientWidth + 1;
+    };
     const entry = (path: string) => tree.locator('[data-path=' + JSON.stringify(path) + ']');
     for (const directory of ['', 'src']) {
       if (directory) await tree.getByRole('button', { name: 'src', exact: true }).click();
       const label = directory || 'repository files';
       const retryFirst = tree.getByRole('button', { name: 'Retry reading ' + label, exact: true });
       await retryFirst.waitFor();
+      strictEqual(await retryFirst.locator('..').locator('.explorer-remaining').count(), 0);
+      strictEqual(await retryFirst.getAttribute('aria-describedby'), null);
       strictEqual(reads.get(key(directory, 0)), 1);
       if (directory) await entry('README.md').waitFor();
       await retryFirst.press('Enter');
       const more = tree.getByRole('button', { name: 'Show more entries in ' + label, exact: true });
       await more.waitFor();
+      const remaining = more.locator('..').locator('.explorer-remaining');
+      await remaining.waitFor();
+      strictEqual(await remaining.textContent(), '1 more');
+      strictEqual(await remaining.getAttribute('aria-hidden'), 'true');
+      ok(await remaining.evaluate(countFits), 'remaining count fits the narrow folder row');
+      const remainingId = await more.locator('..').getByText('1 entry remaining', { exact: true }).getAttribute('id');
+      ok(remainingId);
+      strictEqual(await more.getAttribute('aria-describedby'), remainingId);
       const first = firstPaths.get(directory);
       const last = lastPaths.get(directory);
       ok(first && last);
@@ -232,12 +254,20 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
       await more.press('Enter');
       const retryMore = tree.getByRole('button', { name: 'Retry loading more entries in ' + label, exact: true });
       await retryMore.waitFor();
+      const retryRemaining = retryMore.locator('..').locator('.explorer-remaining');
+      await retryRemaining.waitFor();
+      strictEqual(await retryRemaining.textContent(), '1 more');
+      ok(await retryRemaining.evaluate(countFits), 'remaining count fits the narrow retry row');
+      strictEqual(await retryMore.locator('..').getByText('1 entry remaining', { exact: true }).getAttribute('id'), remainingId);
+      strictEqual(await retryMore.getAttribute('aria-describedby'), remainingId);
       strictEqual(reads.get(key(directory, 1)), 1);
       await entry(first).waitFor();
       if (directory) await entry('README.md').waitFor();
       await retryMore.press('Enter');
       await entry(last).waitFor();
       await retryMore.waitFor({ state: 'hidden' });
+      strictEqual(await tree.locator('.explorer-remaining').count(), 0);
+      strictEqual(await tree.getByText('1 entry remaining', { exact: true }).count(), 0);
       strictEqual(await entry(first).count(), 1);
       strictEqual(await entry(last).count(), 1, 'no duplicate entries after retry');
       strictEqual(reads.get(key(directory, 1)), 2, 'one deliberate retry of the same offset in ' + label);
