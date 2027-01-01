@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   readFilePatch,
-  type PatchHunk,
+  type FilePatchResponse,
   type PatchLine,
   type MergeInventory,
   type MergeRecord,
@@ -10,6 +10,7 @@ import {
 } from '../api.ts';
 import { scrollRowIntoView } from '../file-graph.ts';
 import { stepHunk } from '../hunk-steps.ts';
+import { hunkSourceLinks } from '../hunk-source.ts';
 import { useLoad, type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
 import { RevisionComparison } from './revision-comparison.tsx';
@@ -179,7 +180,7 @@ function FileHunksSelection({ repository, merge, path, status, scope }: FileHunk
   } else if (!patch.value.hunks.length) {
     body = <p role="status">No line changes are recorded for this file, for example a mode change.</p>;
   } else {
-    body = <HunkList key={`${repository.id}:${merge.number}:${path}`} hunks={patch.value.hunks} path={path} />;
+    body = <HunkList key={`${repository.id}:${merge.number}:${path}`} patch={patch.value} repository={repository} merge={merge} path={path} />;
   }
 
   return (
@@ -195,10 +196,17 @@ function FileHunksSelection({ repository, merge, path, status, scope }: FileHunk
 
 const sizeLabel = (bytes?: number) => (bytes === undefined ? 'none' : bytes < 1024 ? `${bytes} B` : `${Math.round((bytes / 1024) * 10) / 10} KiB`);
 
-function HunkList({ hunks, path }: { hunks: readonly PatchHunk[]; path: string }) {
+function HunkList({ patch, repository, merge, path }: {
+  patch: Extract<FilePatchResponse, { state: 'available' }>;
+  repository: RepositorySummary;
+  merge: MergeRecord;
+  path: string;
+}) {
+  const { hunks } = patch;
   const language = syntaxLanguage(path);
   const [active, setActive] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const sources = hunkSourceLinks(repository, merge, path, patch, active);
   const step = (delta: -1 | 1) => {
     const next = stepHunk(active, delta, hunks.length);
     setActive(next);
@@ -217,6 +225,15 @@ function HunkList({ hunks, path }: { hunks: readonly PatchHunk[]; path: string }
           Next hunk <ChevronRight size={13} aria-hidden="true" />
         </button>
       </div>
+      {sources.length > 0 && (
+        <div className="impact-source-actions" role="group" aria-label="Active hunk source">
+          {sources.map(({ label, href, start, end }) => (
+            <a key={label} className="impact-source-link" href={href} target="_blank" rel="noreferrer">
+              {label}: {start === end ? `line ${start}` : `lines ${start}–${end}`}
+            </a>
+          ))}
+        </div>
+      )}
       <div ref={list} className="patch-lines">
         {hunks.map((hunk, index) => (
         <table

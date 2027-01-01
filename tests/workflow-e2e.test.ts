@@ -501,9 +501,18 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await input.press('Enter');
     await page.locator('.chat-answer[data-status="done"]').nth(2).waitFor();
     strictEqual(await retryAnswer.count(), 0, 'retrying an older answer cannot erase newer messages');
+    // A citation or map hover owns Escape before the workspace shortcut.
+    // Leave the citation and blur the input to exercise the latter explicitly.
+    await input.hover();
     await input.blur();
+    await page.locator('.map3d-hover[hidden]').waitFor({ state: 'attached' });
+    ok(await page.evaluate(() => {
+      const active = document.activeElement;
+      return !(active instanceof HTMLElement && (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)));
+    }), 'the workspace Escape shortcut is not blocked by typing');
 
     await page.keyboard.press('Escape');
+    await page.waitForURL(app.url + repositoryUrl);
     await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
     await banner.waitFor({ state: 'detached' });
     strictEqual(new URL(page.url()).pathname, repositoryUrl);
