@@ -6,6 +6,7 @@ import {
 } from './api.ts';
 import { fileSelectionScope, resolveSelectedPath } from './file-graph.ts';
 import { resolveImpactSelection } from './impact-graph.ts';
+import { useOverviewImpactNavigation } from './use-overview-impact-navigation.ts';
 import { useLoad, usePolled } from './hooks.ts';
 import { RepositoryAccessBoundary, useWorkspaceCollection } from './workspace-access.tsx';
 import { useSelectedMerge } from './use-selected-merge.ts';
@@ -78,6 +79,7 @@ function WorkspaceSession() {
     isIndexingState,
   );
   const impact = expanded ? expandedImpact : viewImpact;
+  const { impactSymbols, openImpactEndpoint } = useOverviewImpactNavigation({ repository, merge, selection, overview, impact: viewImpact });
   const resolvedImpact = resolveImpactSelection(
     impactSelection,
     impact?.state === 'ready' && impact.value.state === 'available' ? impact.value.findings : undefined,
@@ -209,6 +211,7 @@ function WorkspaceSession() {
                         summary={summary} summaryPaused={viewPaused}
                         repository={repository}
                         title={merge?.title} basis={merge?.basis}
+                        impactSymbols={impactSymbols} onOpenImpact={openImpactEndpoint}
                         onOpenDiff={() => actions.setReportTab('diff')}
                         onSelectPath={actions.openFile}
                       />
