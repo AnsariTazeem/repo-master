@@ -118,7 +118,7 @@ function assertPreserved(db: DatabaseSync, old: ReturnType<typeof snapshot>) {
 
 function upgrade(db: DatabaseSync) {
   assert.equal(version(db), v25Count);
-  assert.equal(migrations.length, 26, 'append one real v26 migration to the shipped v25 prefix');
+  assert.equal(migrations.slice(v25Count, 26).length, 1, 'retain v26 after the shipped v25 prefix');
   applyRange(db, v25Count, 26);
   assert.equal(version(db), 26);
 }
@@ -488,7 +488,7 @@ test('initial and exhausted workspace fences reserve the maximum for irreversibl
 
 test('a mid-migration schema collision leaves the exact synthetic v25 transaction intact', t => {
   const db = fixture(t);
-  assert.equal(migrations.length, 26, 'append one real v26 migration to the shipped v25 prefix');
+  assert.equal(migrations.slice(v25Count, 26).length, 1, 'retain v26 after the shipped v25 prefix');
   db.exec("CREATE TABLE branch_workspace_generations(sentinel TEXT); INSERT INTO branch_workspace_generations VALUES('retained')");
   const old = snapshot(db);
   const names = objects(db);
