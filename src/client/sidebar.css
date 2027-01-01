@@ -271,3 +271,7 @@
   #left-pane .explorer-viewport { --tree-row-size: 44px; }
   #left-pane :is(.explorer-toggle, .explorer-file, .explorer-folder, .explorer-mode button, .back-to-repository, .merge-more, .explorer-more, .unavailable button, .sidebar-search input) { min-height: var(--workspace-touch-height); }
 }
+
+#left-pane .explorer-load-state { display: flex; align-items: center; gap: 6px; }
+#left-pane .explorer-load-state span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#left-pane .explorer-load-state .explorer-more { flex: none; }
