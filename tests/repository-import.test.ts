@@ -70,6 +70,9 @@ test('returns a queued repository promptly, then publishes every landed merge', 
   strictEqual(calls.some((call) => call.url.includes('/pulls?')), false);
 
   await importer.idle();
+  const summary = (await app.inject('/api/repositories')).json().repositories[0];
+  strictEqual(summary.branch, 'main');
+  strictEqual(summary.defaultBranch, 'main');
   const body = await merges(app);
   strictEqual(body.status, 'partial');
   deepStrictEqual(body.merges.map((merge: { number: number }) => merge.number), [1, 2, 3, 4, 5, 6]);
@@ -204,6 +207,9 @@ test('tracks a requested branch', async (context) => {
   const response = await post({ url, branch: 'release' });
   strictEqual(response.json().repository.branch, 'release');
   await importer.idle();
+  const summary = (await app.inject('/api/repositories')).json().repositories[0];
+  strictEqual(summary.branch, 'release');
+  strictEqual(summary.defaultBranch, 'main');
   const body = await merges(app);
   strictEqual(body.status, 'ready');
   deepStrictEqual(body.merges, []);

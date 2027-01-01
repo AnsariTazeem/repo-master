@@ -1,4 +1,6 @@
 import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -780,6 +782,126 @@ test('Overview opens only the exact direct Impact evidence for the chosen symbol
       await dock.getByRole('tab', { name: 'Overview', exact: true }).click();
       await page.waitForURL((address) => address.pathname === '/r/acme/app/pull/7');
     }
+  } finally {
+    await context.close();
+  }
+});
+
+
+test('a recorded non-default branch stays literal from history to its pinned Explorer tree', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'src/default.ts': 'export const base = 1;',
+  }, { 'src/release-only.ts': 'export const release = 2;' });
+  const [defaultPin, trackedPin] = fixture.commits;
+  const branch = 'Release/β-' + 'feature'.repeat(14);
+  const checkout = join(fixture.root, 'acme', 'app.git');
+  execFileSync('git', ['-C', checkout, 'update-ref', 'refs/heads/main', defaultPin]);
+  execFileSync('git', ['-C', checkout, 'update-ref', 'refs/heads/' + branch, trackedPin]);
+  const legacy = { owner: 'acme', name: 'legacy', defaultBranch: 'main', status: 'ready', merges: [] };
+  const store = openStore(':memory:', [legacy]);
+  // Record the completed local import using the same ordinary store operations as the importer.
+  const imported = store.enqueueImport({ owner: 'acme', name: 'app', defaultBranch: 'main', branch }, 1);
+  const job = store.claimJob(2, 1000);
+  ok(job && job.id === imported.jobId && store.completeJob(job, 2));
+  store.setBrowsable(imported.repositoryId, trackedPin);
+  store.setRepositoryStatus(imported.repositoryId, 'ready');
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  store.add(visitor, 'acme', 'legacy');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1200, height: 768 } });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  await context.addInitScript(() => {
+    const opened: { url: string; target?: string; features?: string }[] = [];
+    Object.defineProperty(window, '__sourceOpenCalls', { value: opened });
+    Object.defineProperty(window, 'open', {
+      configurable: true,
+      value: (source?: string | URL, target?: string, features?: string) => {
+        opened.push({ url: String(source), target, features });
+        return null;
+      },
+    });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  let posts = 0;
+  page.on('request', (request) => {
+    const target = new URL(request.url());
+    if (target.origin === url && target.pathname === '/api/repositories' && request.method() === 'POST') posts += 1;
+  });
+  try {
+    const collection = await context.request.get(url + '/api/repositories');
+    strictEqual(collection.ok(), true);
+    const summaries = (await collection.json()).repositories as { id: string; branch?: string; defaultBranch: string; headRevision?: string }[];
+    const tracked = summaries.find((record) => record.id === 'acme/app');
+    ok(tracked);
+    strictEqual(tracked.branch, branch);
+    strictEqual(tracked.defaultBranch, 'main');
+    strictEqual(tracked.headRevision, trackedPin);
+    strictEqual(summaries.find((record) => record.id === 'acme/legacy')?.branch, undefined);
+    await page.goto(url);
+    const history = page.getByRole('region', { name: 'Previously opened' });
+    const card = history.getByRole('button', { name: /^acme\/app\b/ });
+    const legacyCard = history.getByRole('button', { name: /^acme\/legacy\b/ });
+    await card.getByText(branch, { exact: true }).waitFor();
+    strictEqual(await card.locator('.repository-card-meta').getAttribute('title'), 'Tracked branch: ' + branch);
+    await legacyCard.getByText('Default: main', { exact: true }).waitFor();
+    strictEqual(await legacyCard.locator('.repository-card-meta').getAttribute('title'), 'Default branch: main; tracked branch not recorded');
+    const input = page.getByRole('textbox', { name: 'Public GitHub URL: repository or merged pull request', exact: true });
+    await input.fill('acme/legacy');
+    await page.getByText('Specify branch', { exact: true }).click();
+    const metadata = page.getByRole('textbox', { name: 'Branch metadata', exact: true });
+    await metadata.waitFor();
+    strictEqual(await metadata.inputValue(), 'Default: main');
+    strictEqual(await metadata.isEditable(), false);
+    strictEqual(await metadata.getAttribute('title'), 'Default branch: main; tracked branch not recorded');
+    await input.fill('acme/app');
+    const recorded = page.getByRole('textbox', { name: 'Recorded branch', exact: true });
+    await recorded.waitFor();
+    strictEqual(await recorded.inputValue(), branch);
+    strictEqual(await recorded.isEditable(), false);
+    await card.click();
+    await page.waitForURL((address) => address.pathname === '/r/acme/app');
+    const explorer = page.getByRole('complementary', { name: 'Repository navigation' });
+    const heading = explorer.getByRole('heading', { name: 'Tracked branch: ' + branch + '; recorded revision ' + trackedPin, exact: true });
+    const status = page.getByRole('group', { name: 'Repository status', exact: true });
+    const expected = { url: 'https://github.com/acme/app/blob/' + trackedPin + '/src/release-only.ts', target: '_blank', features: 'noopener,noreferrer' };
+    for (let visit = 0; visit < 2; visit++) {
+      const branchName = heading.getByText(branch, { exact: true });
+      await branchName.waitFor();
+      const revision = heading.getByText('Recorded ' + trackedPin.slice(0, 7), { exact: true });
+      await revision.waitFor();
+      strictEqual(await revision.getAttribute('title'), trackedPin);
+      await page.evaluate(async () => { await document.fonts.ready; });
+      ok(await explorer.evaluate((el) => Math.abs(el.getBoundingClientRect().width - 240) <= 1), 'the sidebar is at minimum desktop width');
+      const geometry = await branchName.evaluate((el) => {
+        const container = el.closest('.explorer-branch-heading');
+        const revision = container?.querySelector('.explorer-revision');
+        if (!container || !revision) return false;
+        const bounds = container.getBoundingClientRect();
+        const pin = revision.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const fragments = Array.from(range.getClientRects());
+        return fragments.length > 1 && container.scrollWidth <= container.clientWidth + 1 && fragments.every((r) =>
+          r.left >= bounds.left - 1 && r.right <= bounds.right + 1 && r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1 &&
+          (r.right <= pin.left + 1 || r.left >= pin.right - 1 || r.bottom <= pin.top + 1 || r.top >= pin.bottom - 1));
+      });
+      ok(geometry, 'long literal branch wraps without clipping or covering the exact recorded revision');
+      await status.getByText(branch, { exact: true }).waitFor();
+      strictEqual(await status.locator('.workspace-branch').getAttribute('title'), 'Tracked branch: ' + branch);
+      const tree = explorer.locator('.explorer-viewport');
+      await tree.getByRole('button', { name: 'src', exact: true }).click();
+      const source = tree.getByRole('button', { name: 'Open source for src/release-only.ts on GitHub (new tab)', exact: true });
+      await source.press('Enter');
+      deepStrictEqual(await page.evaluate(() => Reflect.get(window, '__sourceOpenCalls')), [expected]);
+      strictEqual(new URL(page.url()).pathname, '/r/acme/app');
+      if (visit === 0) await page.reload();
+    }
+    strictEqual(posts, 0, 'opening and refreshing a saved branch does not reimport it');
   } finally {
     await context.close();
   }

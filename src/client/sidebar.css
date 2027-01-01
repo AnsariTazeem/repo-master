@@ -95,6 +95,9 @@
   letter-spacing: normal;
 }
 #left-pane .explorer-heading svg { flex: none; color: var(--muted-foreground); }
+#left-pane .explorer-branch-heading { flex: none; flex-wrap: wrap; }
+#left-pane .explorer-branch-heading .branch-name { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; overflow: visible; text-overflow: clip; }
+#left-pane .explorer-revision { flex: none; color: var(--muted-foreground); font-size: var(--type-caption); font-weight: 400; }
 #left-pane .explorer-head {
   flex: none;
   align-items: center;

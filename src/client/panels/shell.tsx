@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, CircleHelp, FileText, GitBranch, MessageSquare, Network, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import type { MergeRecord, RepositorySummary } from '../api.ts';
+import { repositoryBranchDisplay } from '../repository-branch.ts';
 import { ProductHeader } from './product-header.tsx';
 import { waitingForGithub } from '../state-view.ts';
 import { ChatDisclosure, toggleChatPane } from './chat-disclosure.tsx';
@@ -236,10 +237,11 @@ export function RepositoryContext({ repository, health }: {
   repository?: RepositorySummary;
   health?: 'loading' | 'error' | 'ready';
 }) {
+  const branch = repository ? repositoryBranchDisplay(repository) : undefined;
   return <div className="repository-context-footer" aria-label="Repository status" role="group">
     <div className="repository-context-line">
-      {repository && <span className="workspace-branch" title={`Branch: ${repository.defaultBranch}`}>
-        <GitBranch size={13} aria-hidden="true" /><span className="sr-only">Branch: </span><span>{repository.defaultBranch}</span>
+      {branch && <span className="workspace-branch" title={branch.description}>
+        <GitBranch size={13} aria-hidden="true" /><span className="sr-only">{branch.description}</span><span aria-hidden="true">{branch.label}</span>
       </span>}
       <ApiStatus state={health} />
     </div>

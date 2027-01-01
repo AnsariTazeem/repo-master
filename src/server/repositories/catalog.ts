@@ -59,7 +59,7 @@ export interface RepositoryRecord {
   name: string;
   defaultBranch: string;
   status?: string;
-  /** Tracked branch when it differs from the default branch. */
+  /** Explicitly recorded tracked branch, when available. */
   branch?: string;
   failureReason?: string;
   /** Tip of the tracked branch once it is fetched; the tree and the map can be read at this revision. */
