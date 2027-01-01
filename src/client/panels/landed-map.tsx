@@ -130,7 +130,7 @@ export function LandedMap({
             directory={directory}
             onOpenDirectory={workspaceStore().getState().setMapDirectory}
             selectedPath={selectedPath}
-            onSelectPath={onSelectPath}
+            onSelectPath={impactReport ? onSelectPath : (open ?? onSelectPath)}
           />
         }
       />

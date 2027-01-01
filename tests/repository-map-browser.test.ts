@@ -786,6 +786,107 @@ test('Overview opens only the exact direct Impact evidence for the chosen symbol
 });
 
 
+test('the 2D map retries the displayed folder and opens exact source and PR Diff', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'README.md': 'original',
+    'src/change.ts': 'export const value = 1;',
+    'src/space #.ts': 'export const stable = 3;',
+  }, { 'src/change.ts': 'export const value = 2;' }, { 'src/change.ts': 'export const value = 99;', 'src/space #.ts': 'export const stable = 4;' });
+  const repository = { ...fixture.repository([[7, 0, 1], [8, 1, 2]]), status: 'ready', branch: 'main', headRevision: fixture.commits[2] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  await context.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+        return type === 'webgl' || type === 'webgl2' ? null : Reflect.apply(getContext, this, [type, ...args]);
+      },
+    });
+    const opened: { url: string; target?: string; features?: string }[] = [];
+    Object.defineProperty(window, '__sourceOpenCalls', { value: opened });
+    Object.defineProperty(window, 'open', {
+      configurable: true,
+      value: (source?: string | URL, target?: string, features?: string) => {
+        opened.push({ url: String(source), target, features });
+        return null;
+      },
+    });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  let posts = 0;
+  page.on('request', (request) => {
+    const target = new URL(request.url());
+    if (target.origin === url && target.pathname === '/api/repositories' && request.method() === 'POST') posts += 1;
+  });
+  let armed = false;
+  const reads: string[] = [];
+  let releaseRetry!: () => void;
+  const retryGate = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  try {
+    await page.route('**/api/repositories/acme/app/tree?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (!armed || query.get('path') !== 'src') return route.continue();
+      strictEqual(route.request().method(), 'GET');
+      strictEqual(query.get('revision'), fixture.commits[2]);
+      reads.push(query.get('path') + '@' + query.get('revision'));
+      if (reads.length === 1) return route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } });
+      if (reads.length === 2) await retryGate;
+      return route.continue();
+    });
+    strictEqual(fixture.commits[1] === fixture.commits[2], false);
+    await page.goto(url + '/r/acme/app/pull/7');
+    const map = page.locator('.map3d-list .repository-map');
+    const folder = map.getByRole('button', { name: /src, folder/ });
+    await folder.waitFor();
+    armed = true;
+    await folder.click();
+    const retry = map.getByRole('button', { name: 'Retry reading src', exact: true });
+    await retry.waitFor();
+    strictEqual(await map.locator('[aria-current="page"]').textContent(), 'src');
+    await map.getByText('Repository tree unavailable', { exact: true }).waitFor();
+    const expectedRead = 'src@' + fixture.commits[2];
+    deepStrictEqual(reads, [expectedRead]);
+    await retry.press('Enter');
+    await map.locator('button[aria-disabled="true"]').waitFor();
+    await retry.press('Enter');
+    releaseRetry();
+    const source = map.getByRole('button', { name: 'Open source for src/space #.ts on GitHub (new tab)', exact: true });
+    const changed = map.getByRole('button', { name: 'change.ts, modified file', exact: true });
+    await source.waitFor();
+    await changed.waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-path') === 'src/change.ts');
+    deepStrictEqual(reads, [expectedRead, expectedRead]);
+    const opened = () => page.evaluate(() => Reflect.get(window, '__sourceOpenCalls') as
+      { url: string; target?: string; features?: string }[]);
+    await source.click();
+    await source.press('Enter');
+    const expected = { url: 'https://github.com/acme/app/blob/' + fixture.commits[2] + '/src/space%20%23.ts', target: '_blank', features: 'noopener,noreferrer' };
+    deepStrictEqual(await opened(), [expected, expected]);
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7');
+    await changed.press('Enter');
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await page.waitForURL((target) => target.pathname === '/r/acme/app/pull/7/diff' && target.searchParams.get('file') === 'src/change.ts');
+    await dock.getByText('export const value = 2;', { exact: false }).first().waitFor();
+    strictEqual(await dock.getByText('export const value = 99;', { exact: false }).count(), 0);
+    strictEqual(posts, 0);
+    deepStrictEqual(reads, [expectedRead, expectedRead]);
+  } finally {
+    releaseRetry();
+    await context.close();
+  }
+});
+
+
 test('package map describes sampled links without claiming complete dependencies', async (t) => {
   const fixture = createMergeRepo(t, {
     'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
