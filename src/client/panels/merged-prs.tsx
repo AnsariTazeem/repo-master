@@ -148,7 +148,7 @@ export function MergedPrs({
 
   // File counts for the cards on screen, read one merge at a time.
   const windowStart = visibleRange(scrollTop, viewportHeight, current?.rows.length ?? 0);
-  const wanted = current ? mergesNeedingCounts(current.rows, windowStart.start, windowStart.end, counts) : [];
+  const wanted = current ? mergesNeedingCounts(current.rows, windowStart.start, windowStart.end, counts, selected, fileCount) : [];
   const nextCount = wanted[0];
   useEffect(() => {
     setCounts(new Map());

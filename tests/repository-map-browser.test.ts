@@ -507,3 +507,83 @@ test('Overview reveals changed symbols per file while preserving group limits', 
     await context.close();
   }
 });
+
+
+test('merged PR cards reuse the selected report count and read unknown neighboring counts', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'src/a.ts': 'export const a = 1;',
+    'src/b.ts': 'export const b = 1;',
+  }, { 'src/a.ts': 'export const a = 2;' },
+  { 'src/a.ts': 'export const a = 3;', 'src/b.ts': 'export const b = 2;' });
+  const record = fixture.repository([[7, 0, 1], [8, 1, 2]]);
+  const repository = {
+    ...record, status: 'ready', branch: 'main', headRevision: fixture.commits[2],
+    merges: record.merges.map((merge) => ({
+      ...merge, status: 'ready' as const, mergedAt: '2024-01-0' + (merge.number - 6) + 'T00:00:00Z',
+    })),
+  };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const counts = new Map<number, number>();
+  const repoPath = '/api/repositories/acme/app';
+  page.on('request', (request) => {
+    if (request.method() !== 'GET') return;
+    const target = new URL(request.url());
+    if (target.origin !== url) return;
+    for (const number of [7, 8]) {
+      if (target.pathname === repoPath + '/merges/' + number + '/inventory') {
+        counts.set(number, (counts.get(number) ?? 0) + 1);
+      }
+    }
+  });
+  let releaseHistory!: () => void;
+  const historyReady = new Promise<void>((resolve) => { releaseHistory = resolve; });
+  let heldPages = 0;
+  await page.route('**/api/repositories/acme/app/merges?**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('limit') === '50') {
+      heldPages += 1;
+      await historyReady;
+    }
+    await route.continue();
+  });
+  try {
+    const historyRequest = page.waitForRequest((request) => {
+      const target = new URL(request.url());
+      return target.origin === url && target.pathname === repoPath + '/merges' && target.searchParams.get('limit') === '50';
+    });
+    const selectedView = page.waitForResponse((response) => {
+      const target = new URL(response.url());
+      return target.origin === url && target.pathname === repoPath + '/merges/8/view' && response.ok();
+    });
+    await page.goto(url + '/r/acme/app/pull/8/diff');
+    await Promise.all([historyRequest, selectedView]);
+    const report = page.getByRole('region', { name: 'Report dock' });
+    await report.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await report.getByText('2 changed paths', { exact: true }).waitFor();
+    ok(heldPages > 0, 'history was held until the selected report was available');
+    releaseHistory();
+    const navigation = page.getByRole('complementary', { name: 'Repository navigation' });
+    const list = navigation.getByRole('list', { name: 'Merged PRs', exact: true });
+    const selected = list.locator('li[aria-posinset="1"]').getByRole('button', { name: /#8\b/ });
+    const neighbor = list.getByRole('button', { name: /#7\b/ });
+    await selected.locator('.merge-meta').filter({ hasText: /\b2 files\b/ }).waitFor();
+    await neighbor.locator('.merge-meta').filter({ hasText: /\b1 file\b/ }).waitFor();
+    strictEqual(await selected.getAttribute('aria-pressed'), 'true');
+    strictEqual(counts.get(8) ?? 0, 0, 'selected report count needs no separate inventory request');
+    strictEqual(counts.get(7), 1, 'unknown visible neighbor still loads its count');
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/8/diff');
+  } finally {
+    releaseHistory();
+    await context.close();
+  }
+});

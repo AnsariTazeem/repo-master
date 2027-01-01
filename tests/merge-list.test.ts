@@ -32,3 +32,14 @@ test('lists visible ready merges whose file count is unknown', () => {
   deepStrictEqual(mergesNeedingCounts(rows, 0, 4, new Map([[3, 7]])), [5, 2]);
   deepStrictEqual(mergesNeedingCounts(rows, 4, 10, new Map()), [1]);
 });
+
+
+test('does not schedule a visible selected merge whose report already supplies a count', () => {
+  const rows = [merge(8), merge(7), { ...merge(6), status: 'queued' as const }, merge(5)];
+  deepStrictEqual(mergesNeedingCounts(rows, 0, 3, new Map(), 8, 2), [7]);
+  deepStrictEqual(mergesNeedingCounts(rows, 0, 3, new Map(), 8, 0), [7]);
+  deepStrictEqual(mergesNeedingCounts(rows, 0, 3, new Map(), 8, undefined), [8, 7]);
+  deepStrictEqual(mergesNeedingCounts(rows, 0, 3, new Map(), 5, 1), [8, 7]);
+  deepStrictEqual(mergesNeedingCounts(rows, 0, 3, new Map([[7, -1]]), 8, 0), []);
+  deepStrictEqual(mergesNeedingCounts(rows, 0, 3, new Map(), undefined, 2), [8, 7]);
+});

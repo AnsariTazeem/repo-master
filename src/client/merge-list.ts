@@ -28,10 +28,10 @@ export function mergeRows(loaded: readonly MergeRecord[], incoming: readonly Mer
 
 const countable = (merge: MergeRecord) => merge.status === undefined || merge.status === 'ready' || merge.status === 'partial';
 
-/** Numbers of rows in the window whose landed file count is not known yet. */
-export function mergesNeedingCounts(rows: readonly MergeRecord[], start: number, end: number, known: ReadonlyMap<number, number>) {
+/** Numbers of visible rows whose landed file count is not cached or supplied by the selected report. */
+export function mergesNeedingCounts(rows: readonly MergeRecord[], start: number, end: number, known: ReadonlyMap<number, number>, selected?: number, selectedCount?: number) {
   return rows
     .slice(start, end)
-    .filter((merge) => countable(merge) && !known.has(merge.number))
+    .filter((merge) => countable(merge) && !known.has(merge.number) && (merge.number !== selected || selectedCount === undefined))
     .map((merge) => merge.number);
 }
