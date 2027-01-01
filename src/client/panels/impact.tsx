@@ -9,7 +9,7 @@ import {
   type ImpactStep,
   type RepositorySummary,
 } from '../api.ts';
-import { ImpactEvidence } from './impact-evidence.tsx';
+import { EffectLineSource, ImpactEvidence } from './impact-evidence.tsx';
 import { isSelectKey } from '../file-graph.ts';
 import { impactGraphLayout, impactRowY, layoutImpactPath, roleLabels, spanLabel, type ImpactSelection } from '../impact-graph.ts';
 import { type Loadable } from '../hooks.ts';
@@ -247,14 +247,7 @@ export function ImpactPanel({
                             {file.lines.map((line, index) => (
                               <li key={index}>
                                 {line.text}
-                                {line.path && line.line !== undefined && (
-                                  <>
-                                    {' '}
-                                    <code className="impact-evidence">
-                                      {line.path}:{line.line}
-                                    </code>
-                                  </>
-                                )}
+                                <EffectLineSource repository={repository} comparison={report.comparison} line={line} />
                               </li>
                             ))}
                           </ul>

@@ -6,6 +6,25 @@ import { isTestPath } from '../impact-groups.ts';
 import { describeEdge, edgeProofLabel, isPinnedRevision, proofForPath, type PathProof } from '../impact-proof.ts';
 import type { ImpactPathSelection } from './impact.tsx';
 
+/** A file note may name a source line without recording its comparison side. Never infer that pin. */
+export function EffectLineSource({ repository, comparison, line }: {
+  repository: RepositorySummary;
+  comparison: ImpactReport['comparison'];
+  line: ImpactReport['effects'][number]['files'][number]['lines'][number];
+}) {
+  const { path, line: lineNumber, revision } = line;
+  if (!path || lineNumber === undefined) return null;
+  const before = revision === comparison.before;
+  const after = revision === comparison.landed;
+  if (!revision || !isPinnedRevision(revision) || !Number.isSafeInteger(lineNumber) || lineNumber < 1 || (!before && !after)) {
+    return <> <code className="impact-evidence">{path}:{lineNumber}</code></>;
+  }
+  const side = before && after ? 'Recorded revision' : before ? 'Before' : 'After';
+  return <> <a className="impact-source-link" title={revision}
+    href={citationSourceUrl(repository.id, { path, revision, startLine: lineNumber, endLine: lineNumber })}
+    target="_blank" rel="noreferrer">{side}: <code>{path}:{lineNumber}</code></a></>;
+}
+
 function EdgeSource({ repository, step }: { repository: RepositorySummary; step: ImpactStep }) {
   const range = sourceWindow(step.span);
   const source = useLoad(
