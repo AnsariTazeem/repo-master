@@ -38,6 +38,13 @@ function OverviewGroups({
   const submitted = basis === 'submitted-patch';
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expandedSymbols, setExpandedSymbols] = useState<Set<string>>(() => new Set());
+  const toggleSymbols = (path: string) => setExpandedSymbols((previous) => {
+    const next = new Set(previous);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    return next;
+  });
   const initiallyOpen = initiallyOpenGroups(report.groups);
   const symbolsByPath = new Map(report.symbols.map((entry) => [entry.path, entry.symbols]));
 
@@ -74,7 +81,8 @@ function OverviewGroups({
       {report.groups.length === 0 && <p>The pinned revisions have identical trees.</p>}
       {report.groups.map((group) => {
         const open = toggled[group.id] ?? initiallyOpen.has(group.id);
-        const files = visibleItems(group.files, overviewBudget.groupFiles, expanded[group.id] === true);
+        const groupExpanded = expanded[group.id] === true;
+        const files = visibleItems(group.files, overviewBudget.groupFiles, groupExpanded);
         return (
           <section key={group.id} className="overview-group" data-group={group.id} aria-label={group.label}>
             <h3>
@@ -94,7 +102,10 @@ function OverviewGroups({
               <>
                 <ul className="overview-files">
                   {files.shown.map((file) => {
-                    const symbols = visibleItems(symbolsByPath.get(file.path) ?? [], overviewBudget.fileSymbols, expanded[group.id] === true);
+                    const allSymbols = symbolsByPath.get(file.path) ?? [];
+                    const fileExpanded = expandedSymbols.has(file.path);
+                    const symbols = visibleItems(allSymbols, overviewBudget.fileSymbols, groupExpanded || fileExpanded);
+                    const symbolLabel = fileExpanded ? 'Show fewer symbols' : 'Show ' + plural(symbols.hidden, 'more symbol');
                     return (
                       <li key={file.path}>
                         <span className={`status status-${file.status}`}>{statusLabels[file.status]}</span>{' '}
@@ -108,8 +119,13 @@ function OverviewGroups({
                                 <code>{symbol.name}</code> <span className="impact-note">{symbol.side === 'removed' ? `removed ${symbol.kind}` : symbol.kind}</span>
                               </li>
                             ))}
-                            {symbols.hidden > 0 && <li className="impact-note">{plural(symbols.hidden, 'more symbol')} not shown</li>}
                           </ul>
+                        )}
+                        {!groupExpanded && allSymbols.length > overviewBudget.fileSymbols && (
+                          <button type="button" className="overview-expand" aria-expanded={fileExpanded}
+                            aria-label={symbolLabel + ' in ' + file.path} onClick={() => toggleSymbols(file.path)}>
+                            {symbolLabel}
+                          </button>
                         )}
                       </li>
                     );
@@ -173,5 +189,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={`${report.repository}:${report.merge}`} report={report} fallbackTitle={title} basis={basis} repository={repository} summary={summary} summaryPaused={summaryPaused} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={JSON.stringify([report.repository, report.merge, report.comparison.before, report.comparison.landed])} report={report} fallbackTitle={title} basis={basis} repository={repository} summary={summary} summaryPaused={summaryPaused} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }

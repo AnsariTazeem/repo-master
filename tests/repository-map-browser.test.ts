@@ -9,6 +9,8 @@ import { mockGithubFetch } from './support/mock-github.ts';
 import { createGithubClient } from '../src/server/repositories/github.ts';
 import { createImportService } from '../src/server/jobs/import-service.ts';
 import { openStore } from '../src/server/store/store.ts';
+import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
+import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
 
 let app: ReturnType<typeof createApp>;
 let origin: string;
@@ -401,6 +403,106 @@ test('Chat Sources match rendered citation markers while retaining literal code 
     const expected = { url: 'https://github.com/acme/app/blob/' + revision + '/src/value.ts#L1', target: '_blank', features: 'noopener,noreferrer' };
     deepStrictEqual(await opened(), [expected, expected]);
     strictEqual(new URL(page.url()).pathname, '/r/acme/app');
+  } finally {
+    await context.close();
+  }
+});
+
+
+test('Overview reveals changed symbols per file while preserving group limits', async (t) => {
+  const functions = (prefix: string, version: number, count = 7) =>
+    Array.from({ length: count }, (_, index) => 'export function ' + prefix + index + '() {\n  return ' + (version * 100 + index) + ';\n}\n').join('\n');
+  const extras = (version: number) => Object.fromEntries(Array.from({ length: 7 }, (_, index) =>
+    ['src/extra' + index + '.ts', functions('extra' + index + '_', version, 1)]));
+  const fixture = createMergeRepo(t, {
+    'src/a.ts': functions('alpha', 1),
+    'src/b.ts': functions('beta', 1),
+    ...extras(1),
+  }, { 'src/a.ts': functions('alpha', 2), 'src/b.ts': functions('beta', 2) },
+  { 'src/a.ts': functions('alpha', 3), 'src/b.ts': functions('beta', 3), ...extras(3) });
+  const repository = { ...fixture.repository([[7, 0, 1], [8, 1, 2]]), status: 'ready', branch: 'main', headRevision: fixture.commits[2] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const readReport = async (number: number, count: number, before: string, landed: string) => {
+    const response = await context.request.get(url + '/api/repositories/acme/app/merges/' + number + '/overview');
+    strictEqual(response.ok(), true);
+    const overview = await response.json() as OverviewReport;
+    strictEqual(overview.state, 'available');
+    strictEqual(overview.merge, number);
+    deepStrictEqual(overview.comparison, { before, landed });
+    strictEqual(overview.groups.find((group) => group.id === 'source')?.count, count);
+    for (const [path, prefix] of [['src/a.ts', 'alpha'], ['src/b.ts', 'beta']]) {
+      const symbols = overview.symbols.find((entry) => entry.path === path)?.symbols;
+      ok(symbols);
+      deepStrictEqual(symbols.map((symbol) => symbol.name).sort(), Array.from({ length: 7 }, (_, index) => prefix + index));
+    }
+    return overview;
+  };
+  const names = (overview: OverviewReport, path: string) => overview.symbols.find((entry) => entry.path === path)!.symbols.map((symbol) => symbol.name);
+  try {
+    const seven = await readReport(7, 2, fixture.commits[0], fixture.commits[1]);
+    const eight = await readReport(8, 9, fixture.commits[1], fixture.commits[2]);
+    await page.goto(url + '/r/acme/app/pull/7');
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    const report = dock.getByRole('tabpanel', { name: 'Overview', exact: true });
+    const source = report.locator('[data-group="source"]');
+    const groupToggle = source.locator('.overview-toggle');
+    const symbols = (path: string) => source.getByRole('list', { name: 'Changed symbols in ' + path, exact: true }).locator('li > code');
+    const a = symbols('src/a.ts');
+    const b = symbols('src/b.ts');
+    const more = source.getByRole('button', { name: 'Show 1 more symbol in src/a.ts', exact: true });
+    const fewer = source.getByRole('button', { name: 'Show fewer symbols in src/a.ts', exact: true });
+    await a.first().waitFor();
+    deepStrictEqual(await a.allTextContents(), names(seven, 'src/a.ts').slice(0, 6));
+    deepStrictEqual(await b.allTextContents(), names(seven, 'src/b.ts').slice(0, 6));
+    strictEqual(await source.getByRole('button', { name: /^Show \d+ more files?$/ }).count(), 0);
+    strictEqual(await more.getAttribute('aria-expanded'), 'false');
+    await more.press('Enter');
+    await fewer.waitFor();
+    strictEqual(await fewer.getAttribute('aria-expanded'), 'true');
+    strictEqual(await fewer.evaluate((button) => button === document.activeElement), true);
+    deepStrictEqual(await a.allTextContents(), names(seven, 'src/a.ts'));
+    deepStrictEqual(await b.allTextContents(), names(seven, 'src/b.ts').slice(0, 6));
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7');
+    await fewer.press('Space');
+    await more.waitFor();
+    strictEqual(await more.evaluate((button) => button === document.activeElement), true);
+    deepStrictEqual(await a.allTextContents(), names(seven, 'src/a.ts').slice(0, 6));
+    await more.press('Enter');
+    await fewer.waitFor();
+    await groupToggle.click();
+    await a.first().waitFor({ state: 'hidden' });
+    await groupToggle.click();
+    await fewer.waitFor();
+    deepStrictEqual(await a.allTextContents(), names(seven, 'src/a.ts'));
+    const nav = page.getByRole('complementary', { name: 'Repository navigation' });
+    await nav.getByRole('tab', { name: 'Merged PRs', exact: true }).click();
+    await nav.getByRole('list', { name: 'Merged PRs', exact: true }).getByRole('button', { name: /#8\b/ }).click();
+    await page.waitForURL((target) => target.pathname === '/r/acme/app/pull/8');
+    await report.locator('.overview-number').filter({ hasText: /^#8$/ }).waitFor();
+    strictEqual(await groupToggle.getAttribute('aria-expanded'), 'false');
+    await groupToggle.click();
+    await a.first().waitFor();
+    deepStrictEqual(await a.allTextContents(), names(eight, 'src/a.ts').slice(0, 6));
+    await more.waitFor();
+    const moreFiles = source.getByRole('button', { name: 'Show 1 more file', exact: true });
+    await moreFiles.click();
+    await moreFiles.waitFor({ state: 'hidden' });
+    strictEqual(await source.locator('.overview-files > li').count(), 9);
+    deepStrictEqual(await a.allTextContents(), names(eight, 'src/a.ts'));
+    deepStrictEqual(await b.allTextContents(), names(eight, 'src/b.ts'));
+    strictEqual(await more.count(), 0);
+    strictEqual(await fewer.count(), 0);
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/8');
   } finally {
     await context.close();
   }
