@@ -175,6 +175,18 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
   try {
     const added = await context.request.post(url + '/api/repositories', { data: { url: 'https://github.com/acme/app' } });
     strictEqual(added.ok(), true);
+    // Keep the independent repository map on its package view. Its small-tree
+    // sampler would otherwise request the same root and folder URLs as Explorer.
+    await page.route('**/api/repositories/acme/app/map?**', (route) => route.fulfill({
+      json: {
+        repository: 'acme/app',
+        revision: new URL(route.request().url()).searchParams.get('revision'),
+        totalFiles: 20_221,
+        totalPackages: 1,
+        edges: [],
+        nodes: [{ id: 'src', label: 'Src', kind: 'package', fileCount: 20_221 }],
+      },
+    }));
     await page.route('**/api/repositories/acme/app/tree?**', async (route) => {
       const params = new URL(route.request().url()).searchParams;
       const directory = params.get('path') ?? '';
@@ -194,6 +206,7 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
       return route.fulfill({ response, json: { ...level, entries: level.entries.slice(0, 1), omitted: 1, nextOffset: 1 } });
     });
     await page.goto(url + '/r/acme/app');
+    await page.locator('.package-map').waitFor();
     const explorer = page.getByRole('complementary', { name: 'Repository navigation' });
     const tree = explorer.locator('.explorer-viewport');
     const entry = (path: string) => tree.locator('[data-path=' + JSON.stringify(path) + ']');
@@ -212,7 +225,7 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
       ok(first && last);
       await entry(first).waitFor();
       strictEqual(await entry(last).count(), 0);
-      strictEqual(reads.get(key(directory, 0)), 2, 'one deliberate first-page retry');
+      strictEqual(reads.get(key(directory, 0)), 2, 'one deliberate first-page retry in ' + label);
       await more.press('Enter');
       const retryMore = tree.getByRole('button', { name: 'Retry loading more entries in ' + label, exact: true });
       await retryMore.waitFor();
@@ -224,7 +237,7 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
       await retryMore.waitFor({ state: 'hidden' });
       strictEqual(await entry(first).count(), 1);
       strictEqual(await entry(last).count(), 1, 'no duplicate entries after retry');
-      strictEqual(reads.get(key(directory, 1)), 2, 'one deliberate retry of the same offset');
+      strictEqual(reads.get(key(directory, 1)), 2, 'one deliberate retry of the same offset in ' + label);
     }
     strictEqual(reads.size, 4);
   } finally {
