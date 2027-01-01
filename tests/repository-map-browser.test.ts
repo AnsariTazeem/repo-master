@@ -15,6 +15,7 @@ import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts
 import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
 import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
 import type { MergeInventory } from '../src/server/merges/inventory.ts';
+import type { FilePatch } from '../src/server/merges/file-patch.ts';
 import type { PackageMap } from '../src/server/packages/map.ts';
 
 let app: ReturnType<typeof createApp>;
@@ -1184,6 +1185,117 @@ test('Impact file notes link recorded source lines to their exact comparison rev
     strictEqual(await note.getByRole('link').count(), cases.length);
     await note.getByRole('button', { name: 'Open file diff for ' + path, exact: true }).waitFor();
     strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/impact');
+  } finally {
+    await context.close();
+  }
+});
+
+
+test('the 3D map uses recorded positive line counts before opening a historical PR patch', async (t) => {
+  const a = 'docs/a.md';
+  const b = 'docs/b.md';
+  const fixture = createMergeRepo(t, {
+    [a]: 'First old instruction\nStable line\n',
+    [b]: 'Second old instruction\n',
+  }, {
+    [a]: 'First new instruction\nStable line\nFirst extra instruction\n',
+    [b]: 'Second new instruction\n',
+  }, {
+    [a]: 'Later revision\n',
+  });
+  const repository = { ...fixture.repository([[7, 0, 1], [8, 1, 2]]), status: 'ready', branch: 'main', headRevision: fixture.commits[2] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  await context.route('**/*', route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const reads: Array<{ merge: string; path: string | null }> = [];
+  page.on('request', request => {
+    const target = new URL(request.url());
+    const match = target.origin === url && /^\/api\/repositories\/acme\/app\/merges\/(\d+)\/files$/.exec(target.pathname);
+    if (match) reads.push({ merge: match[1], path: target.searchParams.get('path') });
+  });
+  const viewUrl = url + '/api/repositories/acme/app/merges/7/view';
+  try {
+    // Real Git numstat and actual patch hunks must agree on the historical comparison.
+    const view = await context.request.get(viewUrl);
+    strictEqual(view.ok(), true);
+    const { files: inventory } = await view.json() as { files: MergeInventory };
+    strictEqual(inventory.state, 'available');
+    strictEqual(inventory.repository, 'acme/app');
+    strictEqual(inventory.merge, 7);
+    deepStrictEqual(inventory.comparison, { before: fixture.commits[0], landed: fixture.commits[1] });
+    deepStrictEqual(inventory.files, [{ path: a, status: 'M' }, { path: b, status: 'M' }]);
+    deepStrictEqual(inventory.lineCounts, { [a]: { added: 2, removed: 1 }, [b]: { added: 1, removed: 1 } });
+    for (const path of [a, b] as const) {
+      const response = await context.request.get(url + '/api/repositories/acme/app/merges/7/files?' + new URLSearchParams({ path }));
+      strictEqual(response.ok(), true);
+      const patch = await response.json() as FilePatch;
+      strictEqual(patch.state, 'available');
+      const lines = patch.hunks.flatMap(hunk => hunk.lines);
+      deepStrictEqual({ added: lines.filter(line => line.kind === 'add').length, removed: lines.filter(line => line.kind === 'remove').length }, inventory.lineCounts![path]);
+    }
+    // Keep the real view intact except for one absent count, to exercise its original patch fallback.
+    await page.route('**/api/repositories/acme/app/merges/7/view', async route => {
+      const response = await route.fetch();
+      strictEqual(response.ok(), true);
+      const body = await response.json() as { files: MergeInventory };
+      strictEqual(body.files.state, 'available');
+      deepStrictEqual(body.files.comparison, inventory.comparison);
+      deepStrictEqual(body.files.lineCounts, inventory.lineCounts);
+      const lineCounts = { ...body.files.lineCounts };
+      delete lineCounts[b];
+      await route.fulfill({ response, json: { ...body, files: { ...body.files, lineCounts } } });
+    });
+
+    await page.goto(url + '/r/acme/app/pull/7');
+    const map = page.locator('.map3d[data-ready="true"][data-mode="3d"][data-highlight="true"]');
+    await map.locator('canvas').waitFor();
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    await dock.getByRole('tab', { name: 'Overview', selected: true }).waitFor();
+    const card = map.getByRole('region', { name: 'Selected file', exact: true });
+    const inspect = async (path: string) => {
+      await map.getByRole('button', { name: /^Explore map:/ }).click();
+      const navigator = map.getByRole('dialog', { name: 'Explore visible map' });
+      await navigator.getByRole('textbox', { name: 'Find visible files or folders' }).fill(path);
+      await navigator.getByRole('button', { name: 'Inspect file ' + path, exact: true }).click();
+      await card.getByText(path, { exact: true }).waitFor();
+    };
+    await inspect(a);
+    await card.getByTitle('Recorded line counts', { exact: true }).waitFor();
+    strictEqual(await card.getByRole('link', { name: 'Open source', exact: true }).getAttribute('href'),
+      'https://github.com/acme/app/blob/' + fixture.commits[1] + '/' + a);
+    strictEqual(await card.locator('.map3d-added').textContent(), '+2');
+    strictEqual(await card.locator('.map3d-removed').textContent(), '\u22121');
+    deepStrictEqual(reads, [], 'the selected map card uses the recorded count, not a full patch request');
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7');
+
+    await card.getByRole('button', { name: 'Open diff', exact: true }).click();
+    await page.waitForURL(target => target.pathname === '/r/acme/app/pull/7/diff' && target.searchParams.get('file') === a);
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    const patch = dock.locator('section.hunks');
+    strictEqual(await patch.locator('h2 code').textContent(), a);
+    const added = patch.locator('.line-add .line-text code');
+    const removed = patch.locator('.line-remove .line-text code');
+    await added.filter({ hasText: 'First extra instruction' }).waitFor();
+    deepStrictEqual(await added.allTextContents(), ['First new instruction', 'First extra instruction']);
+    deepStrictEqual(await removed.allTextContents(), ['First old instruction']);
+    deepStrictEqual(reads, [{ merge: '7', path: a }], 'only opening Diff reads the known-count file patch');
+
+    await inspect(b);
+    await card.locator('.map3d-added').waitFor();
+    strictEqual(await card.locator('.map3d-added').textContent(), '+1');
+    strictEqual(await card.locator('.map3d-removed').textContent(), '\u22121');
+    strictEqual(await card.getByTitle('Recorded line counts', { exact: true }).count(), 0);
+    deepStrictEqual(reads, [{ merge: '7', path: a }, { merge: '7', path: b }], 'the unknown count retains the original patch fallback');
+    strictEqual(new URL(page.url()).searchParams.get('file'), a, 'inspecting another map node leaves the selected historical Diff unchanged');
   } finally {
     await context.close();
   }

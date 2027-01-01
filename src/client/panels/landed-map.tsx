@@ -114,6 +114,7 @@ export function LandedMap({
         merge={merge}
         revision={revision}
         files={files}
+        inventory={inventory?.state === 'ready' ? inventory.value : undefined}
         repositoryFiles={repositoryFiles.value.files}
         sample={repositoryFiles.value}
         impact={impactReport}

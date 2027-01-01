@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { Folder, ChevronDown, Filter, Info, Layers3, X } from 'lucide-react';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
-import { readFilePatch, type ImpactReport, type MergeRecord, type RepositorySummary } from '../api.ts';
+import { readFilePatch, type ImpactReport, type MergeInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
 import { useLoad } from '../hooks.ts';
 import {
   workspaceGraphLayouts,
@@ -25,7 +25,7 @@ import { MapFileInspector } from './map-file-inspector.tsx';
 import { spatialInk } from '../map-spatial-material.ts';
 import './map-file-inspector.css';
 import { MapNavigator } from './map-navigator.tsx';
-import { mapFileSource } from '../map-source.ts';
+import { mapFileSource, recordedMapLineCounts } from '../map-source.ts';
 import { withinFolder } from '../map-navigator.ts';
 
 import { prefersReducedMotion, webglAvailable } from '../webgl.ts';
@@ -73,6 +73,7 @@ export function Map3dView({
   merge,
   revision,
   files,
+  inventory,
   repositoryFiles,
   sample,
   impact,
@@ -91,6 +92,7 @@ export function Map3dView({
   revision: string;
   /** Landed files of the selected PR. */
   files: readonly ChangedPath[];
+  inventory?: MergeInventory;
   repositoryFiles: readonly string[];
   sample: RepositoryFileSample;
   /** Impact report, present while the Impact tab is active. */
@@ -191,11 +193,14 @@ export function Map3dView({
   }, [proofFindings, selected]);
   const landed = selected ? files.find((file) => file.path === selected.path) : undefined;
   const source = selected ? mapFileSource(revision, selected.status, merge, landed?.status) : undefined;
-  const patch = useLoad(
-    merge && landed && supported ? (signal) => readFilePatch(repository, merge.number, landed.path, signal) : undefined,
-    `map3d-patch:${repository.id}:${merge?.number}:${landed?.path}`,
+  const recordedCounts = recordedMapLineCounts(inventory, repository.id, merge, landed);
+  const readPatch = merge && landed && supported && !recordedCounts
+    ? (signal: AbortSignal) => readFilePatch(repository, merge.number, landed.path, signal)
+    : undefined;
+  const patch = useLoad(readPatch,
+    JSON.stringify(['map3d-patch', repository.id, repository.accessScope, merge?.number, merge?.before, merge?.landed, landed?.path, !!readPatch]),
   );
-  const counts = patch?.state === 'ready' && patch.value.state === 'available' ? patchLineCounts(patch.value.hunks) : undefined;
+  const counts = recordedCounts ?? (patch?.state === 'ready' && patch.value.state === 'available' ? patchLineCounts(patch.value.hunks) : undefined);
   const lines = useMemo(
     () => new Map(selected && counts ? [[selected.path, counts.added + counts.removed]] : []),
     [selected, counts?.added, counts?.removed],
@@ -377,7 +382,7 @@ export function Map3dView({
           <div className="map3d-card-meta">
             <span className={`map3d-badge map3d-badge-${selected.status}`}>{statusLabel(selected.status)}</span>
             {counts && (
-              <span>
+              <span title={recordedCounts ? 'Recorded line counts' : undefined}>
                 <span className="map3d-added">+{counts.added}</span> <span className="map3d-removed">−{counts.removed}</span>
               </span>
             )}
