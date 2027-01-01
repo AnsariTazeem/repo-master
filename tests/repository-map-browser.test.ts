@@ -313,3 +313,95 @@ test('Explorer opens unchanged files at the displayed revision without changing 
     await context.close();
   }
 });
+
+
+test('Chat Sources match rendered citation markers while retaining literal code and pinned source links', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'src/indexed.ts': 'export const values = [1, 2];',
+    'src/value.ts': 'export const value = 2;',
+  }, { 'src/value.ts': 'export const value = 3;' });
+  const store = openStore(':memory:', [fixture.repository([[7, 0, 1]])]);
+  const github = createGithubClient({ token: '', fetch: mockGithubFetch({
+    '/repos/acme/app': { name: 'app', private: false, default_branch: 'main', owner: { login: 'acme' } },
+  }).fetch });
+  const imports = createImportService({ store, github, importer: { kick() {} }, gitRoot: fixture.root });
+  const server = createApp({ store, github, imports, gitRoot: fixture.root, clientRoot: client.directory,
+    graph: store.graph, visitors: store, backgroundIndexing: true });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  await context.addInitScript(() => {
+    const opened: { url: string; target?: string; features?: string }[] = [];
+    Object.defineProperty(window, '__sourceOpenCalls', { value: opened });
+    Object.defineProperty(window, 'open', {
+      configurable: true,
+      value: (source?: string | URL, target?: string, features?: string) => {
+        opened.push({ url: String(source), target, features });
+        return null;
+      },
+    });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const revision = fixture.commits[1];
+  const shortRevision = revision.slice(0, 7);
+  const citations = [
+    { id: 1, path: 'src/indexed.ts', symbol: 'values', kind: 'file', startLine: 1, endLine: 1, revision, shortRevision },
+    { id: 2, path: 'src/value.ts', symbol: 'value', kind: 'file', startLine: 1, endLine: 1, revision, shortRevision },
+  ];
+  const answer = ['See [2].', '', 'Use `values[1]`.', '', '```ts', 'const x = values[1];', '```'].join('\n');
+  const events = [
+    { type: 'start' },
+    { type: 'delta', text: answer },
+    { type: 'citations', citations },
+    { type: 'done', mode: 'model', unverified: [] },
+  ];
+  let requests = 0;
+  try {
+    const added = await context.request.post(url + '/api/repositories', { data: { url: 'https://github.com/acme/app' } });
+    strictEqual(added.ok(), true);
+    const listed = await context.request.get(url + '/api/repositories');
+    strictEqual(listed.ok(), true);
+    const collection = await listed.json() as { repositories: { id: string; accessScope?: string }[] };
+    const repository = collection.repositories.find((entry) => entry.id === 'acme/app');
+    ok(repository);
+    await page.route(url + '/api/chat', async (route) => {
+      requests += 1;
+      strictEqual(route.request().method(), 'POST');
+      const request = route.request().postDataJSON();
+      strictEqual(request.repository, 'acme/app');
+      strictEqual(request.merge, undefined);
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream', ...(repository.accessScope ? { 'x-repository-scope': repository.accessScope } : {}) },
+        body: events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''),
+      });
+    });
+    await page.goto(url + '/r/acme/app');
+    const chat = page.getByRole('complementary', { name: 'Chat', exact: true });
+    await chat.getByRole('button', { name: 'How is this repository organized?', exact: true }).click();
+    const complete = chat.locator('.chat-answer[data-status="done"]');
+    await complete.waitFor();
+    strictEqual(requests, 1);
+    const sources = complete.getByRole('list', { name: 'Sources', exact: true });
+    const chip = sources.getByRole('button', { name: 'src/value.ts:1 @ ' + shortRevision + ': open in GitHub', exact: true });
+    await chip.waitFor();
+    strictEqual(await sources.getByRole('button').count(), 1);
+    strictEqual(await complete.getByRole('button', { name: 'Open citation 1', exact: true }).count(), 0);
+    const inline = complete.getByRole('button', { name: 'Open citation 2', exact: true });
+    await inline.waitFor();
+    strictEqual(await complete.locator('p code').textContent(), 'values[1]');
+    strictEqual(await complete.locator('pre code').textContent(), 'const x = values[1];');
+    const opened = () => page.evaluate(() => Reflect.get(window, '__sourceOpenCalls') as
+      { url: string; target?: string; features?: string }[]);
+    strictEqual((await opened()).length, 0);
+    await chip.click();
+    await inline.press('Enter');
+    const expected = { url: 'https://github.com/acme/app/blob/' + revision + '/src/value.ts#L1', target: '_blank', features: 'noopener,noreferrer' };
+    deepStrictEqual(await opened(), [expected, expected]);
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app');
+  } finally {
+    await context.close();
+  }
+});

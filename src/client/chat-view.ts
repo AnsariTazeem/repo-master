@@ -1,6 +1,15 @@
 import { RequestFailure } from './limits.ts';
 import type { Citation } from '../server/chat/answer.ts';
 import type { ImpactSelection } from './impact-graph.ts';
+import { renderedCitationIds, type Block } from './markdown.ts';
+import type { ThreadMessage } from './chat-thread.ts';
+
+/** Selects available citations from the same tree rendered in the answer, retaining evidence fallback. */
+export function citationsForAnswer<T extends Pick<Citation, 'id'>>(blocks: readonly Block[], citations: readonly T[], mode: ThreadMessage['mode']): T[] {
+  const ids = renderedCitationIds(blocks);
+  const used = citations.filter((citation) => ids.has(citation.id));
+  return used.length || mode === 'model' ? used : citations.slice(0, 6);
+}
 
 /** `path:12-30 @ 1a2b3c4`, or `path:12 @ 1a2b3c4` for one line. */
 export const citationLabel = (citation: Pick<Citation, 'path' | 'startLine' | 'endLine' | 'shortRevision'>) =>
