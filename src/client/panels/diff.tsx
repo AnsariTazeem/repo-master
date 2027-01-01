@@ -152,9 +152,11 @@ function FileHunksSelection({ repository, merge, path, status, scope }: FileHunk
   let body;
   if (retrying || patch?.state === 'error') {
     body = (
-      <div className="unavailable" role="status">
-        <strong>{retrying ? 'Reading the patch…' : 'Patch unavailable'}</strong>
-        <p>{retrying ? 'Retrying the selected file.' : 'The patch service could not be reached.'}</p>
+      <div className="unavailable">
+        <div role="status">
+          <strong>{retrying ? 'Reading the patch…' : 'Patch unavailable'}</strong>
+          <p>{retrying ? 'Retrying the selected file.' : 'The patch service could not be reached.'}</p>
+        </div>
         <button ref={retryButton} type="button" aria-label="Retry patch" aria-disabled={retrying} onClick={retry}>
           {retrying ? 'Retrying…' : 'Retry patch'}
         </button>
