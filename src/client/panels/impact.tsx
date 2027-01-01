@@ -166,6 +166,7 @@ export function ImpactPanel({
   }
 
   const coverage = describeImpactCoverage(report, changedFiles);
+  const changedPaths = new Set(changedFiles?.map(file => file.path));
   const groups = groupByDistance(coverage.findings);
   const paths = groups.filter(group => group.id !== 'direct');
   const direct = groups.find(group => group.id === 'direct');
@@ -237,6 +238,10 @@ export function ImpactPanel({
                     {section.files.map((file) => (
                       <li key={file.path} className="impact-effect" data-effect-path={file.path}>
                         <code title={file.path}>{file.path}</code> <span className="impact-note">{file.summary}</span>
+                        {changedPaths.has(file.path) && (
+                          <> <button type="button" className="impact-focus" aria-label={'Open file diff for ' + file.path}
+                            onClick={() => onOpenDiff(file.path)}>Open file diff</button></>
+                        )}
                         {file.lines.length > 0 && (
                           <ul>
                             {file.lines.map((line, index) => (

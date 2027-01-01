@@ -14,6 +14,7 @@ import { openStore } from '../src/server/store/store.ts';
 import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
 import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
 import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
+import type { MergeInventory } from '../src/server/merges/inventory.ts';
 import type { PackageMap } from '../src/server/packages/map.ts';
 
 let app: ReturnType<typeof createApp>;
@@ -1014,6 +1015,97 @@ test('a transient patch failure can be retried without leaving the selected PR f
     deepStrictEqual(reads, ['src/a.ts', 'src/a.ts', 'src/b.ts']);
   } finally {
     releaseRetry();
+    await context.close();
+  }
+});
+
+
+test('Impact changed file notes open the exact changed path in Diff', async (t) => {
+  const a = 'docs/a/guide.md';
+  const b = 'docs/b/guide.md';
+  const fixture = createMergeRepo(t, {
+    [a]: '# First guide\n## Setup\nFirst old instruction\n',
+    [b]: '# Second guide\n## Usage\nSecond old instruction\n',
+  }, {
+    [a]: '# First guide\n## Setup\nFirst new instruction\n',
+    [b]: '# Second guide\n## Usage\nSecond new instruction\n',
+  });
+  const repository = { ...fixture.repository([[7, 0, 1]]), status: 'ready', branch: 'main', headRevision: fixture.commits[1] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  // Only the report's selected-file patch should be read, not spatial map line counts.
+  await context.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+        return type === 'webgl' || type === 'webgl2' ? null : Reflect.apply(getContext, this, [type, ...args]);
+      },
+    });
+  });
+  await context.route('**/*', route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const reads: string[] = [];
+  page.on('request', request => {
+    const target = new URL(request.url());
+    if (target.origin === url && target.pathname === '/api/repositories/acme/app/merges/7/files') {
+      reads.push(target.searchParams.get('path') ?? '');
+    }
+  });
+  try {
+    const response = await context.request.get(url + '/api/repositories/acme/app/merges/7/view');
+    strictEqual(response.ok(), true);
+    const { files: inventory, impact } = await response.json() as { files: MergeInventory; impact: ImpactReport };
+    strictEqual(inventory.state, 'available');
+    deepStrictEqual(inventory.comparison, { before: fixture.commits[0], landed: fixture.commits[1] });
+    deepStrictEqual(inventory.files, [{ status: 'M', path: a }, { status: 'M', path: b }]);
+    strictEqual(impact.state, 'available');
+    strictEqual(impact.repository, 'acme/app');
+    strictEqual(impact.merge, 7);
+    deepStrictEqual(impact.comparison, inventory.comparison);
+    deepStrictEqual(impact.effects.find(section => section.group === 'docs')?.files.map(file => ({ path: file.path, lines: file.lines.map(line => line.text) })), [
+      { path: a, lines: ['Changed headings: Setup'] },
+      { path: b, lines: ['Changed headings: Usage'] },
+    ]);
+
+    await page.goto(url + '/r/acme/app/pull/7/impact');
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    const details = dock.getByRole('tabpanel', { name: 'Impact', exact: true }).locator('.impact-report-context');
+    await details.locator('summary').waitFor();
+    if (await details.getAttribute('open') === null) await details.locator('summary').click();
+    const notes = details.getByRole('region', { name: 'Changed file notes', exact: true });
+    const actions = (path: string) => notes.getByRole('button', { name: 'Open file diff for ' + path, exact: true });
+    await actions(a).waitFor();
+    await actions(b).waitFor();
+    await page.locator('.map3d-list .repository-map').waitFor();
+    strictEqual(await notes.locator('.impact-effect').count(), 2);
+    strictEqual(await notes.locator('.impact-effect ul button').count(), 0);
+    deepStrictEqual(reads, [], 'displaying notes does not select a patch');
+
+    await actions(b).press('Enter');
+    await page.waitForURL(target => target.pathname === '/r/acme/app/pull/7/diff' && target.searchParams.get('file') === b);
+    const diff = dock.getByRole('tab', { name: 'Diff', selected: true });
+    await diff.waitFor();
+    strictEqual(await diff.evaluate(tab => tab === document.activeElement), true);
+    const patch = dock.locator('section.hunks');
+    strictEqual(await patch.locator('h2 code').textContent(), b);
+    strictEqual(await dock.getByRole('button', { name: b, exact: true }).getAttribute('aria-pressed'), 'true');
+    strictEqual(await dock.getByRole('button', { name: a, exact: true }).getAttribute('aria-pressed'), 'false');
+    const added = patch.locator('.line-add .line-text code');
+    const removed = patch.locator('.line-remove .line-text code');
+    await added.filter({ hasText: 'Second new instruction' }).waitFor();
+    deepStrictEqual(await added.allTextContents(), ['Second new instruction']);
+    deepStrictEqual(await removed.allTextContents(), ['Second old instruction']);
+    deepStrictEqual(reads, [b], 'only the exact activated note opens a patch');
+  } finally {
     await context.close();
   }
 });

@@ -232,7 +232,7 @@ function WorkspaceSession() {
                         onSelect={actions.setImpactSelection}
                         onExpand={(endpoint) => actions.setImpactExpansion({ endpoint, depth: 5 })}
                         onFocus={actions.focusOnMap}
-                        onOpenDiff={actions.openFile}
+                        onOpenDiff={(path) => { actions.openFile(path); document.getElementById('report-diff-tab')?.focus(); }}
                       />
                     ),
                   },
