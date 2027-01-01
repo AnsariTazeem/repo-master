@@ -35,5 +35,10 @@ test('large repositories open on the package map, and a merge opens only its cha
   deepStrictEqual(openedForMerge(nodes), ['packages/a']);
   const edges = [{ from: 'packages/b', to: 'packages/a', weight: 1 }, { from: 'packages/a', to: 'packages/c', weight: 3 }];
   deepStrictEqual(packageLinks({ nodes, edges }, 'packages/a'), { uses: ['@x/c'], usedBy: ['@x/b'] });
+  const grouped: MapNode = { id: '\0others', label: '100 more packages', kind: 'aggregate', fileCount: 500, packages: 100 };
+  deepStrictEqual(packageLinks({
+    nodes: [...nodes, grouped],
+    edges: [{ from: 'packages/a', to: grouped.id, weight: 1 }, { from: grouped.id, to: 'packages/a', weight: 1 }],
+  }, 'packages/a'), { uses: ['one or more grouped packages'], usedBy: ['one or more grouped packages'] });
   strictEqual(insidePackage('packages/a', 'packages/a/src/x.ts'), 'src/x.ts');
 });

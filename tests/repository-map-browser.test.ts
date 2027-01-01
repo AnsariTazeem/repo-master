@@ -12,6 +12,7 @@ import { openStore } from '../src/server/store/store.ts';
 import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
 import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
 import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
+import type { PackageMap } from '../src/server/packages/map.ts';
 
 let app: ReturnType<typeof createApp>;
 let origin: string;
@@ -779,6 +780,89 @@ test('Overview opens only the exact direct Impact evidence for the chosen symbol
       await dock.getByRole('tab', { name: 'Overview', exact: true }).click();
       await page.waitForURL((address) => address.pathname === '/r/acme/app/pull/7');
     }
+  } finally {
+    await context.close();
+  }
+});
+
+
+test('package map describes sampled links without claiming complete dependencies', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+    'packages/core/package.json': JSON.stringify({ name: '@fixture/core' }),
+    'packages/core/index.ts': 'export const value = 1;',
+    'packages/client/package.json': JSON.stringify({ name: '@fixture/client', dependencies: { '@fixture/core': '*' } }),
+    'packages/client/index.ts': 'export const client = 1;',
+    'packages/tool/package.json': JSON.stringify({ name: '@fixture/tool' }),
+    'packages/tool/tsconfig.json': JSON.stringify({ references: [{ path: '../client' }] }),
+    'packages/tool/index.ts': 'export const tool = 1;',
+    'packages/idle/package.json': JSON.stringify({ name: '@fixture/idle' }),
+    'packages/idle/index.ts': 'export const idle = 1;',
+  }, { 'packages/core/index.ts': 'export const value = 2;' });
+  const repository = { ...fixture.repository([[7, 0, 1]]), status: 'ready', branch: 'main', headRevision: fixture.commits[1] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const maps = new Map<string, PackageMap>();
+  try {
+    await page.route('**/api/repositories/acme/app/map?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      strictEqual(query.get('revision'), fixture.commits[1]);
+      const response = await route.fetch();
+      strictEqual(response.ok(), true);
+      const map = await response.json() as PackageMap;
+      strictEqual(map.totalPackages, 4);
+      strictEqual(map.partial, undefined);
+      strictEqual(map.aggregated, undefined);
+      ok(map.totalFiles < 20_000);
+      deepStrictEqual(map.edges.map(({ from, to, weight }) => [from, to, weight]).sort(), [
+        ['packages/client', 'packages/core', 1],
+        ['packages/tool', 'packages/client', 0],
+      ]);
+      maps.set(query.get('merge') ?? 'base', map);
+      // Only change the presentation threshold; package nodes, edges and PR roles are genuine Git data.
+      await route.fulfill({ response, json: { ...map, totalFiles: 20_221 } });
+    });
+    const disclosure = 'Package links are inferred from available manifests, project references and sampled source files; this is not a complete dependency analysis.';
+    const map = page.locator('.package-map');
+    await page.goto(url + '/r/acme/app');
+    await map.getByText(disclosure, { exact: true }).waitFor();
+    ok(maps.has('base'));
+    await page.goto(url + '/r/acme/app/pull/7');
+    await map.getByText(disclosure + ' PR highlighting identifies possible dependents within two detected links.', { exact: true }).waitFor();
+    const overlay = maps.get('7');
+    ok(overlay);
+    strictEqual(overlay.nodes.find((node) => node.id === 'packages/core')?.role, 'changed');
+    for (const id of ['client', 'tool']) {
+      strictEqual(overlay.nodes.find((node) => node.id === 'packages/' + id)?.role, 'dependent');
+      const button = map.locator('button[data-package="packages/' + id + '"]');
+      await button.getByText('Possible dependent', { exact: true }).waitFor();
+      match(await button.getAttribute('aria-label') ?? '', /possible dependent through detected package links$/);
+    }
+    strictEqual(overlay.nodes.find((node) => node.id === 'packages/idle')?.role, undefined);
+    await map.getByText(/2 possible dependents identified through detected links/).waitFor();
+    const core = map.getByRole('region', { name: 'Files of @fixture/core', exact: true });
+    await core.getByText('Detected references from: @fixture/client', { exact: true }).waitFor();
+    const changed = core.getByRole('button', { name: 'index.ts, modified file', exact: true });
+    await changed.waitFor();
+    await map.locator('button[data-package="packages/client"]').click();
+    const client = map.getByRole('region', { name: 'Files of @fixture/client', exact: true });
+    await client.getByText('Detected references to: @fixture/core', { exact: true }).waitFor();
+    await client.getByText('Detected references from: @fixture/tool', { exact: true }).waitFor();
+    await map.locator('button[data-package="packages/tool"]').click();
+    await map.getByRole('region', { name: 'Files of @fixture/tool', exact: true }).getByText('Detected references to: @fixture/client', { exact: true }).waitFor();
+    await map.locator('button[data-package="packages/idle"]').click();
+    await map.getByRole('region', { name: 'Files of @fixture/idle', exact: true }).getByText('No package links detected for this package in this map.', { exact: true }).waitFor();
+    await changed.click();
+    await page.waitForURL((target) => target.pathname === '/r/acme/app/pull/7/diff' && target.searchParams.get('file') === 'packages/core/index.ts');
   } finally {
     await context.close();
   }
