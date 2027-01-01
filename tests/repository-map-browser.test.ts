@@ -275,9 +275,8 @@ test('Explorer opens unchanged files at the displayed revision without changing 
   });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
-  const opened = () => page.evaluate(() => (window as Window & {
-    __sourceOpenCalls: { url: string; target?: string; features?: string }[];
-  }).__sourceOpenCalls);
+  const opened = () => page.evaluate(() => Reflect.get(window, '__sourceOpenCalls') as
+    { url: string; target?: string; features?: string }[]);
   const sourceLink = (pin: string) => 'https://github.com/acme/app/blob/' + pin + '/src/space%20%23.ts';
   try {
     const added = await context.request.post(url + '/api/repositories', { data: { url: 'https://github.com/acme/app' } });
