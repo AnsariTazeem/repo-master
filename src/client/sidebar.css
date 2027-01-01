@@ -274,4 +274,4 @@
 
 #left-pane .explorer-load-state { display: flex; align-items: center; gap: 6px; }
 #left-pane .explorer-load-state span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#left-pane .explorer-load-state .explorer-more { flex: none; }
+#left-pane .explorer-load-state :is(.explorer-more, .explorer-remaining) { flex: none; }

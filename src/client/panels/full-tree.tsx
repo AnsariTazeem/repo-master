@@ -200,7 +200,8 @@ function Row({
     const offset = initial ? 0 : row.offset;
     const location = row.directory || 'repository files';
     const remaining = row.kind === 'more' && Number.isSafeInteger(row.omitted) && row.omitted > 0
-      ? row.omitted + (row.omitted === 1 ? ' entry remaining' : ' entries remaining') : undefined;
+      ? row.omitted : undefined;
+    const remainingLabel = remaining === undefined ? undefined : remaining + (remaining === 1 ? ' entry remaining' : ' entries remaining');
     return (
       <li className="explorer-row explorer-load-state" style={style}>
         {initial && !failed ? <span role="status">Reading folder...</span> : <>
@@ -209,9 +210,12 @@ function Row({
             aria-label={failed ? (initial ? 'Retry reading ' + location : 'Retry loading more entries in ' + location) : 'Show more entries in ' + location}
             aria-describedby={remaining ? remainingId : undefined}
             onClick={(event) => { if (!busy) onMore(row.directory, offset, event.currentTarget); }}>
-            {failed ? 'Retry' : busy ? 'Reading...' : 'Show more entries'}
+            {failed ? 'Retry' : busy ? 'Reading...' : remaining ? 'More' : 'Show more entries'}
           </button>
-          {remaining && <span id={remainingId} title={remaining}>{remaining}</span>}
+          {remainingLabel && <>
+            <span className="explorer-remaining" aria-hidden="true" title={remainingLabel}>{remaining} more</span>
+            <span className="sr-only" id={remainingId}>{remainingLabel}</span>
+          </>}
         </>}
       </li>
     );
