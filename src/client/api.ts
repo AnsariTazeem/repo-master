@@ -27,7 +27,12 @@ export type SummaryResult =
 export type { TreeEntry, TreeLevel };
 export type { FilePatch, MergeInventory, MergeRecord, PatchHunk, PatchLine };
 
-export type FilePatchResponse = FilePatch & { path: string };
+export type FilePatchResponse = FilePatch & {
+  path: string;
+  repository?: string;
+  merge?: number;
+  comparison?: MergeInventory['comparison'];
+};
 
 export interface RepositorySummary {
   id: string;

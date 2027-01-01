@@ -15,6 +15,7 @@ import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts
 import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
 import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
 import type { MergeInventory } from '../src/server/merges/inventory.ts';
+import type { FilePatchResponse } from '../src/client/api.ts';
 import type { FilePatch } from '../src/server/merges/file-patch.ts';
 import type { PackageMap } from '../src/server/packages/map.ts';
 
@@ -1296,6 +1297,103 @@ test('the 3D map uses recorded positive line counts before opening a historical 
     strictEqual(await card.getByTitle('Recorded line counts', { exact: true }).count(), 0);
     deepStrictEqual(reads, [{ merge: '7', path: a }, { merge: '7', path: b }], 'the unknown count retains the original patch fallback');
     strictEqual(new URL(page.url()).searchParams.get('file'), a, 'inspecting another map node leaves the selected historical Diff unchanged');
+  } finally {
+    await context.close();
+  }
+});
+
+
+test('Diff steps expose the active hunk at both exact source revisions', async (t) => {
+  const path = 'docs/guide #.md';
+  const beforeRows = Array.from({ length: 36 }, (_, index) => 'Guide line ' + (index + 1));
+  const afterRows = [...beforeRows];
+  afterRows.splice(5, 1, 'Replacement at six', 'New line after six');
+  afterRows[26] = 'Replacement at twenty-six';
+  const fixture = createMergeRepo(t, { [path]: beforeRows.join('\n') + '\n' }, { [path]: afterRows.join('\n') + '\n' });
+  const repository = { ...fixture.repository([[7, 0, 1]]), status: 'ready', branch: 'main', headRevision: fixture.commits[1] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  await context.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+        return type === 'webgl' || type === 'webgl2' ? null : Reflect.apply(getContext, this, [type, ...args]);
+      },
+    });
+  });
+  await context.route('**/*', route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const reads: string[] = [];
+  page.on('request', request => {
+    const target = new URL(request.url());
+    if (target.origin === url && target.pathname === '/api/repositories/acme/app/merges/7/files') {
+      reads.push(target.searchParams.get('path') ?? '');
+    }
+  });
+  const address = '/r/acme/app/pull/7/diff?file=' + encodeURIComponent(path);
+  try {
+    // Read the real comparison once through the fixture API to establish its actual ranges.
+    const response = await context.request.get(url + '/api/repositories/acme/app/merges/7/files?path=' + encodeURIComponent(path));
+    strictEqual(response.ok(), true);
+    const patch = await response.json() as FilePatchResponse;
+    strictEqual(patch.state, 'available');
+    strictEqual(patch.repository, 'acme/app');
+    strictEqual(patch.merge, 7);
+    strictEqual(patch.path, path);
+    deepStrictEqual(patch.comparison, { before: fixture.commits[0], landed: fixture.commits[1] });
+    deepStrictEqual(patch.hunks.map(hunk => [hunk.oldStart, hunk.oldLines, hunk.newStart, hunk.newLines]), [[3, 7, 3, 8], [23, 7, 24, 7]]);
+    const blobRows = fixture.commits.map(revision => execFileSync('git', [
+      '-C', join(fixture.root, 'acme', 'app.git'), 'show', revision + ':' + path,
+    ], { encoding: 'utf8' }).split('\n'));
+    for (const hunk of patch.hunks) {
+      deepStrictEqual(hunk.lines.filter(line => line.oldLine !== null).map(line => line.text), blobRows[0].slice(hunk.oldStart - 1, hunk.oldStart - 1 + hunk.oldLines));
+      deepStrictEqual(hunk.lines.filter(line => line.newLine !== null).map(line => line.text), blobRows[1].slice(hunk.newStart - 1, hunk.newStart - 1 + hunk.newLines));
+    }
+
+    await page.goto(url + address);
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    const diff = dock.getByRole('tab', { name: 'Diff', selected: true });
+    await diff.waitFor();
+    await page.locator('.map3d-list .repository-map').waitFor();
+    const steps = dock.getByRole('group', { name: 'Step through hunks' });
+    const sources = dock.getByRole('group', { name: 'Active hunk source' });
+    const assertSource = async (index: number) => {
+      const hunk = patch.hunks[index];
+      await steps.getByText('Hunk ' + (index + 1) + ' of 2', { exact: true }).waitFor();
+      strictEqual(await dock.locator('table.hunk[aria-current="true"]').getAttribute('data-hunk'), String(index));
+      for (const [label, revision, start, count] of [
+        ['Before', fixture.commits[0], hunk.oldStart, hunk.oldLines],
+        ['Landed', fixture.commits[1], hunk.newStart, hunk.newLines],
+      ] as const) {
+        const end = start + count - 1;
+        const link = sources.getByRole('link', { name: label + ': lines ' + start + '–' + end, exact: true });
+        await link.waitFor();
+        strictEqual(await link.getAttribute('href'), 'https://github.com/acme/app/blob/' + revision + '/docs/guide%20%23.md#L' + start + '-L' + end);
+        strictEqual(await link.getAttribute('target'), '_blank');
+        strictEqual(await link.getAttribute('rel'), 'noreferrer');
+        await link.focus();
+        strictEqual(await link.evaluate(element => element === document.activeElement), true);
+      }
+      strictEqual(await sources.getByRole('link').count(), 2);
+      strictEqual(await dock.getByRole('button', { name: path, exact: true }).getAttribute('aria-pressed'), 'true');
+      strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/diff');
+      strictEqual(new URL(page.url()).searchParams.get('file'), path);
+      deepStrictEqual(reads, [path], 'stepping does not read another patch');
+    };
+    await assertSource(0);
+    await steps.getByRole('button', { name: 'Next hunk' }).press('Enter');
+    await assertSource(1);
+    await steps.getByRole('button', { name: 'Previous hunk' }).press('Enter');
+    await assertSource(0);
   } finally {
     await context.close();
   }
