@@ -56,7 +56,7 @@ export function PackageMapView({
         .filter((node): node is MapNode => node !== undefined)
         .map((node) => (
           <PackageDetail
-            key={node.id}
+            key={JSON.stringify([repository.id, repository.accessScope, revision, node.id])}
             repository={repository}
             revision={revision}
             map={map}
@@ -116,23 +116,48 @@ function PackageDetail({
   selectedPath?: string;
   onSelectPath: (path: string) => void;
 }) {
-  const [paths, setPaths] = useState<string[]>([]);
-  const [next, setNext] = useState<number | null | undefined>(0);
-  const [failed, setFailed] = useState(false);
-  const requests = useRef(new AbortController());
-  useEffect(() => () => requests.current.abort(), []);
-  const load = (offset: number) => {
-    setNext(undefined);
-    readPackageFiles(repository, revision, node.id, offset, requests.current.signal)
-      .then((page) => {
-        setPaths((current) => [...current, ...page.files]);
-        setNext(page.nextOffset);
+  type PageState = { paths: string[]; next: number | null; status: 'reading' | 'ready' | 'failed'; retrying?: boolean };
+  const [page, setPage] = useState<PageState>({ paths: [], next: 0, status: 'reading' });
+  const latest = useRef(page);
+  const requests = useRef<AbortController | undefined>(undefined);
+  const pending = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const commit = (state: PageState) => {
+    latest.current = state;
+    setPage(state);
+  };
+  const load = (offset: number, from?: HTMLButtonElement) => {
+    const controller = requests.current;
+    const previous = latest.current;
+    if (!controller || controller.signal.aborted || pending.current || previous.next !== offset) return;
+    pending.current = true;
+    commit({ ...previous, status: 'reading', retrying: previous.status === 'failed' });
+    const active = () => requests.current === controller && !controller.signal.aborted;
+    readPackageFiles(repository, revision, node.id, offset, controller.signal)
+      .then((result) => {
+        if (!active()) return;
+        const returnFocus = from && document.activeElement === from && result.nextOffset === null;
+        commit({ paths: offset === 0 ? result.files : [...previous.paths, ...result.files], next: result.nextOffset, status: 'ready' });
+        if (returnFocus) requestAnimationFrame(() => {
+          if (active() && (document.activeElement === from || document.activeElement === document.body)) heading.current?.focus();
+        });
       })
       .catch(() => {
-        if (!requests.current.signal.aborted) setFailed(true);
-      });
+        if (active()) commit({ ...previous, status: 'failed' });
+      })
+      .finally(() => { if (active()) pending.current = false; });
   };
-  useEffect(() => load(0), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    requests.current = controller;
+    pending.current = false;
+    load(0);
+    return () => controller.abort();
+  }, []);
+  const { paths, next, status, retrying } = page;
+  const failed = status === 'failed';
+  const reading = status === 'reading';
+  const retry = failed || retrying;
   const { uses, usedBy } = packageLinks(map, node.id);
   const changed = files.filter((file) => file.path.startsWith(`${node.id}/`));
   // Changed files lead, so they are visible without scrolling.
@@ -140,41 +165,40 @@ function PackageDetail({
 
   return (
     <section className="package-detail" aria-label={`Files of ${node.label}`} data-package-detail={node.id}>
-      <h3>{node.label}</h3>
+      <h3 tabIndex={-1} ref={heading}>{node.label}</h3>
       <p>{node.id}</p>
       {uses.length > 0 && <p>Imports {uses.join(', ')}</p>}
       {usedBy.length > 0 && <p>Imported by {usedBy.join(', ')}</p>}
-      {failed ? (
-        <p role="status">The files of this package could not be read.</p>
-      ) : (
-        <ul className="package-files">
-          {ordered.map((path) => {
-            const change = changed.find((file) => file.path === path);
-            return (
-              <li key={path}>
-                {change ? (
-                  <button
-                    type="button"
-                    data-path={path}
-                    aria-pressed={path === selectedPath}
-                    aria-label={`${insidePackage(node.id, path)}, ${statusLabels[change.status].toLowerCase()} file`}
-                    title={path}
-                    onClick={() => onSelectPath(path)}
-                  >
-                    {insidePackage(node.id, path)}
-                  </button>
-                ) : (
-                  <span title={path}>{insidePackage(node.id, path)}</span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {next === undefined && !failed && <p role="status">Reading files…</p>}
-      {typeof next === 'number' && next > 0 && (
-        <button type="button" className="explorer-more" onClick={() => load(next)}>
-          Show more files
+      {failed && <p role="status">{paths.length ? 'The next files could not be read.' : 'The files of this package could not be read.'} Retry to continue.</p>}
+      <ul className="package-files">
+        {ordered.map((path) => {
+          const change = changed.find((file) => file.path === path);
+          return (
+            <li key={path}>
+              {change ? (
+                <button
+                  type="button"
+                  data-path={path}
+                  aria-pressed={path === selectedPath}
+                  aria-label={`${insidePackage(node.id, path)}, ${statusLabels[change.status].toLowerCase()} file`}
+                  title={path}
+                  onClick={() => onSelectPath(path)}
+                >
+                  {insidePackage(node.id, path)}
+                </button>
+              ) : (
+                <span title={path}>{insidePackage(node.id, path)}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {reading && <p role="status">Reading files…</p>}
+      {next !== null && (next > 0 || retry) && (
+        <button type="button" className="explorer-more" aria-disabled={reading} onClick={(event) => {
+          if (!reading) load(next, event.currentTarget);
+        }}>
+          {retry ? 'Retry files' : 'Show more files'}
         </button>
       )}
     </section>
