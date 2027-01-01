@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 import { prefetchView, prefetchDelayMs } from '../merge-views.ts';
 import { listMergePage, readInventory, type MergeRecord, type RepositorySummary } from '../api.ts';
@@ -67,6 +67,9 @@ export function MergedPrs({
   const [loaded, setLoaded] = useState<Loaded>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [moreFailureKey, setMoreFailureKey] = useState<string>();
+  const moreScope = useRef<symbol | undefined>(undefined);
+  const moreOperation = useRef<symbol | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(fallbackViewportHeight);
@@ -86,6 +89,15 @@ export function MergedPrs({
   const key = `${repository?.id}:${term}:${attempt}`;
   const pending = isPending(repository?.status);
   const current = loaded?.key === key ? loaded : undefined;
+
+  // A committed repository or search change invalidates an older pagination result,
+  // even if the reader returns to the previous search text before it settles.
+  useLayoutEffect(() => {
+    const scope = Symbol();
+    moreScope.current = scope;
+    setMoreFailureKey(undefined);
+    return () => { if (moreScope.current === scope) moreScope.current = undefined; };
+  }, [key]);
 
   useEffect(() => {
     const timer = setTimeout(() => setTerm(query.trim()), searchDelayMs);
@@ -168,24 +180,33 @@ export function MergedPrs({
   const canLoadMore = !!nextCursor || canLoadOlder;
 
   const loadMore = async () => {
-    if (busy) return;
+    const scope = moreScope.current;
+    if (busy || moreOperation.current || !scope || !current || !canLoadMore) return;
+    const operation = Symbol();
+    moreOperation.current = operation;
+    const active = () => moreScope.current === scope;
     setBusy(true);
+    setMoreFailureKey(undefined);
     try {
       if (nextCursor) {
         const page = await listMergePage(repository, new AbortController().signal, { cursor: nextCursor, q: term, limit: pageSize });
+        if (!active()) return;
         setLoaded((previous) =>
-          previous?.key === key
+          active() && previous?.key === key
             ? { key, rows: mergeRows(previous.rows, page.merges), nextCursor: page.nextCursor, olderAvailable: page.olderAvailable }
             : previous,
         );
       } else {
         await onLoadOlder();
-        setTick((value) => value + 1);
+        if (active()) setTick((value) => value + 1);
       }
     } catch {
-      setFailed(rows.length === 0);
+      if (active()) setMoreFailureKey(key);
     } finally {
-      setBusy(false);
+      if (moreOperation.current === operation) {
+        moreOperation.current = undefined;
+        if (moreScope.current) setBusy(false);
+      }
     }
   };
 
@@ -322,6 +343,7 @@ export function MergedPrs({
         <p className="merge-count" role="status">
           {rows.length} merged PRs loaded{term ? ' for this search' : ''}
         </p>
+        {moreFailureKey === key && <p className="merge-count merge-failed" role="alert">Could not load more merged PRs. Try again.</p>}
         {canLoadMore && (
           <button type="button" className="merge-more" disabled={busy} onClick={() => void loadMore()}>
             {busy ? 'Loading.' : nextCursor ? 'Load more' : 'Load older merges'}
