@@ -711,8 +711,48 @@ test('Overview opens only the exact direct Impact evidence for the chosen symbol
       return changed;
     });
     strictEqual(new Set(direct.map((change) => change.id)).size, cases.length);
-    await page.goto(url + '/r/acme/app/pull/7');
+    await page.goto(url + '/r/acme/app/pull/7/impact');
     const dock = page.getByRole('region', { name: 'Report dock' });
+    const impactPanel = dock.getByRole('tabpanel', { name: 'Impact', exact: true });
+    const details = impactPanel.locator('.impact-report-context');
+    await details.locator('summary').waitFor();
+    if (await details.getAttribute('open') === null) await details.locator('summary').click();
+    const group = impactPanel.locator('[data-distance="direct"]');
+    const helper = (path: string, expanded = false) => group.getByRole('button', {
+      name: (expanded ? 'Hide' : 'Show') + ' evidence for helper in ' + path, exact: true,
+    });
+    for (const path of ['src/a.ts', 'src/b.ts']) {
+      const button = helper(path);
+      const sourcePath = button.locator('.impact-item-path');
+      await sourcePath.waitFor();
+      strictEqual(await sourcePath.textContent(), path);
+      await group.getByRole('button', { name: 'Show on map: helper in ' + path, exact: true }).waitFor();
+    }
+    const assertDirectEvidence = async (index: number) => {
+      const path = cases[index].path;
+      const selected = helper(path, true);
+      await selected.waitFor();
+      strictEqual(await selected.getAttribute('aria-expanded'), 'true');
+      strictEqual(await group.locator('.impact-endpoint[aria-expanded="true"]').count(), 1);
+      const other = index === 0 ? cases[1].path : cases[0].path;
+      strictEqual(await helper(other).getAttribute('aria-expanded'), 'false');
+      const evidence = group.getByRole('region', { name: 'Impact evidence for helper', exact: true });
+      await evidence.getByRole('heading', { name: 'What changed', exact: true }).waitFor();
+      strictEqual(await evidence.locator('p').first().locator('code').textContent(), path);
+      const line = direct[index].lines?.after;
+      ok(line);
+      const source = evidence.getByRole('link', { name: 'After: line ' + line, exact: true });
+      strictEqual(await source.getAttribute('href'), 'https://github.com/acme/app/blob/' + fixture.commits[1] + '/' + path + '#L' + line);
+    };
+    await helper('src/b.ts').press('Enter');
+    await assertDirectEvidence(0);
+    ok(await helper('src/b.ts', true).evaluate((el) => document.activeElement === el), 'keyboard evidence selection retains focus');
+    await group.getByRole('button', { name: 'Show on map: helper in src/a.ts', exact: true }).click();
+    await assertDirectEvidence(1);
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/impact');
+    strictEqual(expandedReads, 0);
+    await dock.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await page.waitForURL((address) => address.pathname === '/r/acme/app/pull/7');
     for (const [index, { path, name, side }] of cases.entries()) {
       const overviewPanel = dock.getByRole('tabpanel', { name: 'Overview', exact: true });
       const target = overviewPanel.getByRole('button', { name: 'View in Impact: ' + name + ' in ' + path + (side === 'removed' ? ' (removed)' : ''), exact: true });
