@@ -11,6 +11,7 @@ import { createImportService } from '../src/server/jobs/import-service.ts';
 import { openStore } from '../src/server/store/store.ts';
 import { newVisitorId, visitorCookieName } from '../src/server/visitors/index.ts';
 import type { OverviewReport } from '../src/server/analysis/overview/report.ts';
+import type { ImpactReport } from '../src/server/analysis/impact/report.ts';
 
 let app: ReturnType<typeof createApp>;
 let origin: string;
@@ -584,6 +585,95 @@ test('merged PR cards reuse the selected report count and read unknown neighbori
     strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/8/diff');
   } finally {
     releaseHistory();
+    await context.close();
+  }
+});
+
+
+test('Overview opens only the exact direct Impact evidence for the chosen symbol', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'src/a.ts': 'export function helper() {\n  return 1;\n}\n\nexport function old() {\n  return 0;\n}\n',
+    'src/b.ts': 'export function helper() {\n  return 2;\n}\n',
+  }, {
+    'src/a.ts': 'export function helper() {\n  return 3;\n}\n',
+    'src/b.ts': 'export function helper() {\n  return 4;\n}\n',
+  });
+  const repository = { ...fixture.repository([[7, 0, 1]]), status: 'ready', branch: 'main', headRevision: fixture.commits[1] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  let expandedReads = 0;
+  page.on('request', (request) => {
+    const target = new URL(request.url());
+    if (target.origin === url && target.pathname.endsWith('/merges/7/impact') && target.searchParams.has('endpoint')) expandedReads += 1;
+  });
+  try {
+    const response = await context.request.get(url + '/api/repositories/acme/app/merges/7/view');
+    strictEqual(response.ok(), true);
+    const { overview, impact } = await response.json() as { overview: OverviewReport; impact: ImpactReport };
+    strictEqual(overview.state, 'available');
+    strictEqual(impact.state, 'available');
+    strictEqual(overview.repository, 'acme/app');
+    strictEqual(impact.repository, 'acme/app');
+    strictEqual(overview.merge, 7);
+    strictEqual(impact.merge, 7);
+    deepStrictEqual(overview.comparison, { before: fixture.commits[0], landed: fixture.commits[1] });
+    deepStrictEqual(impact.comparison, overview.comparison);
+    const cases = [
+      { path: 'src/b.ts', name: 'helper', side: 'landed' as const },
+      { path: 'src/a.ts', name: 'helper', side: 'landed' as const },
+      { path: 'src/a.ts', name: 'old', side: 'removed' as const },
+    ];
+    const direct = cases.map(({ path, name, side }) => {
+      const symbol = overview.symbols.find((entry) => entry.path === path)?.symbols.find((entry) => entry.name === name && entry.side === side);
+      ok(symbol);
+      const found = impact.findings.filter((finding) => finding.changed.id === symbol.id);
+      strictEqual(found.length, 1);
+      const { changed, traversal } = found[0];
+      strictEqual(traversal, 'indexed');
+      strictEqual(changed.scope, 'symbol');
+      strictEqual(changed.path, path);
+      strictEqual(changed.side, side === 'removed' ? 'before' : 'after');
+      return changed;
+    });
+    strictEqual(new Set(direct.map((change) => change.id)).size, cases.length);
+    await page.goto(url + '/r/acme/app/pull/7');
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    for (const [index, { path, name, side }] of cases.entries()) {
+      const overviewPanel = dock.getByRole('tabpanel', { name: 'Overview', exact: true });
+      const target = overviewPanel.getByRole('button', { name: 'View in Impact: ' + name + ' in ' + path + (side === 'removed' ? ' (removed)' : ''), exact: true });
+      await target.press('Enter');
+      await page.waitForURL((address) => address.pathname === '/r/acme/app/pull/7/impact');
+      await dock.getByRole('tab', { name: 'Impact', selected: true }).waitFor();
+      const panel = dock.getByRole('tabpanel', { name: 'Impact', exact: true });
+      const directGroup = panel.locator('[data-distance="direct"]');
+      const selected = directGroup.locator('.impact-endpoint[aria-expanded="true"]');
+      await selected.waitFor();
+      strictEqual(await selected.count(), 1);
+      strictEqual(await selected.getAttribute('title'), path);
+      await page.waitForFunction(() => document.activeElement?.matches('#report-impact-panel [data-distance="direct"] .impact-endpoint[aria-expanded="true"]'));
+      const evidence = directGroup.getByRole('region', { name: 'Impact evidence for ' + name, exact: true });
+      await evidence.getByRole('heading', { name: 'What changed', exact: true }).waitFor();
+      strictEqual(await evidence.locator('p').first().locator('code').textContent(), path);
+      const line = direct[index].lines?.[side === 'removed' ? 'before' : 'after'];
+      ok(line);
+      const label = (side === 'removed' ? 'Before' : 'After') + ': line ' + line;
+      const revision = side === 'removed' ? fixture.commits[0] : fixture.commits[1];
+      const source = evidence.getByRole('link', { name: label, exact: true });
+      strictEqual(await source.getAttribute('href'), 'https://github.com/acme/app/blob/' + revision + '/' + path + '#L' + line);
+      strictEqual(expandedReads, 0, 'direct navigation does not request a narrowed impact report');
+      await dock.getByRole('tab', { name: 'Overview', exact: true }).click();
+      await page.waitForURL((address) => address.pathname === '/r/acme/app/pull/7');
+    }
+  } finally {
     await context.close();
   }
 });

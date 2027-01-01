@@ -1,6 +1,7 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { initiallyOpenGroups, overviewBudget, visibleItems } from '../src/client/overview-view.ts';
+import { initiallyOpenGroups, overviewBudget, overviewImpactSymbols, visibleItems } from '../src/client/overview-view.ts';
+import type { OverviewSymbol } from '../src/client/api.ts';
 
 test('keeps every group open for a small merge', () => {
   deepStrictEqual([...initiallyOpenGroups([{ id: 'source', count: 2 }, { id: 'changesets', count: 1 }])], ['source', 'changesets']);
@@ -61,4 +62,53 @@ test('summarises a merge in plain language from the report numbers', async () =>
     overviewSummary({ changedFiles: 1, languages: [], groups: [{ label: 'Source', count: 1 }], symbols: [] }),
     'This merge changed 1 file.',
   );
+});
+
+
+const scope = { repository: 'acme/app', merge: 7, comparison: { before: 'a'.repeat(40), landed: 'b'.repeat(40) } };
+const alpha: OverviewSymbol = { id: 'symbol:src/a.ts#helper', name: 'helper', kind: 'function', side: 'landed' };
+const beta: OverviewSymbol = { id: 'symbol:src/b.ts#helper', name: 'helper', kind: 'function', side: 'landed' };
+const removed: OverviewSymbol = { id: 'symbol:src/a.ts#old', name: 'old', kind: 'function', side: 'removed' };
+const overview = { ...scope, symbols: [{ path: 'src/a.ts', symbols: [alpha, removed] }, { path: 'src/b.ts', symbols: [beta] }] };
+const finding = (symbol: OverviewSymbol, path: string) => ({
+  traversal: 'indexed' as const,
+  changed: { id: symbol.id, name: symbol.name, kind: symbol.kind, path, side: symbol.side === 'removed' ? 'before' as const : 'after' as const, scope: 'symbol' as const, effect: 'direct' as const },
+});
+const a = finding(alpha, 'src/a.ts');
+const b = finding(beta, 'src/b.ts');
+const prior = finding(removed, 'src/a.ts');
+const impact = { ...scope, depth: { default: 3, max: 5, requested: 3 }, findings: [a, b, prior] };
+
+test('links only unique exact changed symbol endpoints from the current Impact report', () => {
+  deepStrictEqual([...overviewImpactSymbols(scope, overview, impact)], [alpha, removed, beta]);
+  deepStrictEqual([...overviewImpactSymbols(scope, overview, { ...impact, findings: [a, prior] })], [alpha, removed]);
+  deepStrictEqual([...overviewImpactSymbols(scope, overview, { ...impact, findings: [a, { ...a, changed: { ...a.changed, path: 'src/b.ts' } }, b, prior] })], [removed, beta]);
+  for (const changed of [
+    { ...a.changed, path: 'src/b.ts' },
+    { ...a.changed, side: 'before' as const },
+    { ...a.changed, scope: 'file' as const },
+    { ...a.changed, name: 'different' },
+  ]) {
+    deepStrictEqual([...overviewImpactSymbols(scope, overview, { ...impact, findings: [{ ...a, changed }, b, prior] })], [removed, beta]);
+  }
+  deepStrictEqual([...overviewImpactSymbols(scope, overview, { ...impact, findings: [{ ...a, traversal: 'unavailable' }, b, prior] })], [removed, beta]);
+});
+
+test('leaves Overview symbols inert when the current report identity or revision pair does not match', () => {
+  strictEqual(overviewImpactSymbols(undefined, overview, impact).size, 0);
+  strictEqual(overviewImpactSymbols(scope, undefined, impact).size, 0);
+  strictEqual(overviewImpactSymbols(scope, overview, undefined).size, 0);
+  for (const mismatch of [
+    { ...scope, repository: 'acme/other' },
+    { ...scope, merge: 8 },
+    { ...scope, comparison: { ...scope.comparison, before: 'c'.repeat(40) } },
+    { ...scope, comparison: { ...scope.comparison, landed: 'c'.repeat(40) } },
+  ]) {
+    strictEqual(overviewImpactSymbols(mismatch, overview, impact).size, 0);
+    strictEqual(overviewImpactSymbols(scope, { ...overview, ...mismatch }, impact).size, 0);
+    strictEqual(overviewImpactSymbols(scope, overview, { ...impact, ...mismatch }).size, 0);
+  }
+  const moving = { ...scope, comparison: { before: 'main', landed: scope.comparison.landed } };
+  strictEqual(overviewImpactSymbols(moving, { ...overview, ...moving }, { ...impact, ...moving }).size, 0);
+  strictEqual(overviewImpactSymbols(scope, overview, { ...impact, depth: { ...impact.depth, endpoint: alpha.id } }).size, 0);
 });

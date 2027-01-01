@@ -249,3 +249,34 @@ test('a pasted PR starts in Impact while an explicit shared or old PR address re
   strictEqual(store.getState().reportTab, 'diff');
   strictEqual(store.getState().path, 'x.ts');
 });
+
+
+test('opening direct Impact evidence replaces prior expansion in one report transition', () => {
+  const store = createWorkspaceStore({ selection: { repository: 'acme/app', merge: 7, path: 'src/a.ts' } });
+  store.getState().setImpactSelection({ endpoint: 'old', dependent: 'another', edge: 1 });
+  store.getState().setImpactExpansion({ endpoint: 'old', depth: 5 });
+  store.getState().setCompactPane('chat');
+  store.getState().closeDock();
+  let transitions = 0;
+  store.subscribe(() => ++transitions);
+  store.getState().openImpactEndpoint('symbol:src/b.ts#helper');
+  const opened = store.getState();
+  strictEqual(transitions, 1);
+  strictEqual(opened.repository, 'acme/app');
+  strictEqual(opened.merge, 7);
+  strictEqual(opened.path, 'src/a.ts');
+  strictEqual(opened.report, 'impact');
+  strictEqual(opened.reportTab, 'impact');
+  strictEqual(opened.dockOpen && !opened.dockClosed, true);
+  strictEqual(opened.compactPane, 'map');
+  deepStrictEqual(opened.impactSelection, { endpoint: 'symbol:src/b.ts#helper' });
+  strictEqual(opened.impactExpansion, undefined);
+  strictEqual(selectionAddress(opened), '/r/acme/app/pull/7/impact?file=src%2Fa.ts');
+
+  const branch = createWorkspaceStore({ selection: { repository: 'acme/app' } });
+  let branchTransitions = 0;
+  branch.subscribe(() => ++branchTransitions);
+  branch.getState().openImpactEndpoint('symbol:src/b.ts#helper');
+  strictEqual(branchTransitions, 0);
+  strictEqual(branch.getState().impactSelection, undefined);
+});

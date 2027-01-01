@@ -1,3 +1,6 @@
+import type { ImpactFinding, ImpactReport, OverviewReport, OverviewSymbol } from './api.ts';
+import { isPinnedRevision } from './impact-proof.ts';
+
 /** Budgets that keep a wide merge readable; everything cut here stays reachable through an expand control or Diff. */
 export const overviewBudget = {
   /** Files listed in a group before the expand control. */
@@ -83,4 +86,42 @@ export function overviewSummary(report: {
   const symbols = report.symbols.reduce((total, entry) => total + entry.symbols.length, 0);
   if (symbols > 0) sentences.push(`${plain(symbols, 'symbol')} changed in the indexed source.`);
   return sentences.join(' ');
+}
+
+
+type ComparisonScope = Pick<OverviewReport, 'repository' | 'merge' | 'comparison'>;
+type ImpactTarget = Pick<ImpactFinding, 'traversal'> & {
+  changed: Pick<ImpactFinding['changed'], 'id' | 'path' | 'name' | 'kind' | 'side' | 'scope' | 'effect'>;
+};
+type OverviewTargets = ComparisonScope & Pick<OverviewReport, 'symbols'>;
+type ImpactTargets = ComparisonScope & Pick<ImpactReport, 'depth'> & { findings: readonly ImpactTarget[] };
+
+const sameComparison = (left: ComparisonScope, right: ComparisonScope) =>
+  left.repository === right.repository && left.merge === right.merge
+  && left.comparison.before === right.comparison.before && left.comparison.landed === right.comparison.landed;
+
+/** Only symbols with an unambiguous direct endpoint in the current base Impact report can be opened. */
+export function overviewImpactSymbols(scope: ComparisonScope | undefined, overview: OverviewTargets | undefined, impact: ImpactTargets | undefined): ReadonlySet<OverviewSymbol> {
+  const symbols = new Set<OverviewSymbol>();
+  if (!scope || !overview || !impact || impact.depth.endpoint !== undefined
+    || !isPinnedRevision(scope.comparison.before) || !isPinnedRevision(scope.comparison.landed)
+    || !sameComparison(scope, overview) || !sameComparison(scope, impact)) return symbols;
+
+  const byId = new Map<string, ImpactTarget | null>();
+  for (const finding of impact.findings) {
+    const id = finding.changed.id;
+    // The existing Impact selection resolves by endpoint id, so ambiguous ids are never actionable.
+    byId.set(id, byId.has(id) ? null : finding);
+  }
+  for (const entry of overview.symbols) {
+    for (const symbol of entry.symbols) {
+      const finding = byId.get(symbol.id);
+      if (!finding || finding.traversal !== 'indexed') continue;
+      const changed = finding.changed;
+      if (changed.scope === 'symbol' && changed.effect === 'direct' && changed.path === entry.path
+        && changed.name === symbol.name && changed.kind === symbol.kind
+        && changed.side === (symbol.side === 'removed' ? 'before' : 'after')) symbols.add(symbol);
+    }
+  }
+  return symbols;
 }

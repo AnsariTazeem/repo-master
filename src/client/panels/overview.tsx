@@ -4,6 +4,7 @@ import {
   type IndexingState,
   type RepositorySummary,
   type OverviewReport,
+  type OverviewSymbol,
   type MergeRecord,
   type OverviewResult,
 } from '../api.ts';
@@ -23,6 +24,8 @@ function OverviewGroups({
   summaryPaused,
   fallbackTitle,
   basis,
+  impactSymbols,
+  onOpenImpact,
   onOpenDiff,
   onSelectPath,
 }: {
@@ -32,6 +35,8 @@ function OverviewGroups({
   repository?: RepositorySummary;
   fallbackTitle?: string;
   basis?: MergeRecord['basis'];
+  impactSymbols?: ReadonlySet<OverviewSymbol>;
+  onOpenImpact?: (endpoint: string) => void;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
@@ -117,6 +122,16 @@ function OverviewGroups({
                             {symbols.shown.map((symbol) => (
                               <li key={symbol.id}>
                                 <code>{symbol.name}</code> <span className="impact-note">{symbol.side === 'removed' ? `removed ${symbol.kind}` : symbol.kind}</span>
+                                {onOpenImpact && impactSymbols?.has(symbol) && (
+                                  <>
+                                    {' '}
+                                    <button type="button" className="impact-focus"
+                                      aria-label={'View in Impact: ' + symbol.name + ' in ' + file.path + (symbol.side === 'removed' ? ' (removed)' : '')}
+                                      onClick={() => onOpenImpact(symbol.id)}>
+                                      View in Impact
+                                    </button>
+                                  </>
+                                )}
                               </li>
                             ))}
                           </ul>
@@ -155,6 +170,8 @@ export function OverviewPanel({
   repository,
   summary,
   summaryPaused,
+  impactSymbols,
+  onOpenImpact,
   onOpenDiff,
   onSelectPath,
 }: {
@@ -166,6 +183,8 @@ export function OverviewPanel({
   basis?: MergeRecord['basis'];
   overview?: Loadable<OverviewResult | IndexingState>;
   repository?: RepositorySummary;
+  impactSymbols?: ReadonlySet<OverviewSymbol>;
+  onOpenImpact?: (endpoint: string) => void;
   onOpenDiff: () => void;
   onSelectPath: (path: string) => void;
 }) {
@@ -189,5 +208,5 @@ export function OverviewPanel({
     );
   }
   const report = overview.value;
-  return <OverviewGroups key={JSON.stringify([report.repository, report.merge, report.comparison.before, report.comparison.landed])} report={report} fallbackTitle={title} basis={basis} repository={repository} summary={summary} summaryPaused={summaryPaused} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
+  return <OverviewGroups key={JSON.stringify([report.repository, report.merge, report.comparison.before, report.comparison.landed])} report={report} fallbackTitle={title} basis={basis} repository={repository} summary={summary} summaryPaused={summaryPaused} impactSymbols={impactSymbols} onOpenImpact={onOpenImpact} onOpenDiff={onOpenDiff} onSelectPath={onSelectPath} />;
 }

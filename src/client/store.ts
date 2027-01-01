@@ -86,6 +86,8 @@ export interface WorkspaceActions {
   setCitedPath(path: string | undefined): void;
   setExplorerMode(mode: ExplorerMode): void;
   setExplorerQuery(query: string): void;
+  /** Opens the direct evidence of an already-resolved endpoint in the current PR. */
+  openImpactEndpoint(endpoint: string): void;
   setImpactSelection(selection: ImpactSelection | undefined): void;
   setImpactExpansion(expansion: ImpactExpansion | undefined): void;
   toggleTheme(): void;
@@ -227,6 +229,9 @@ export function createWorkspaceStore({ selection = {}, storage, prefersLight = f
       focusOnMap: (path) => set({ mapFocus: { path, count: (get().mapFocus?.count ?? 0) + 1 } }),
       setExplorerMode: (explorerMode) => set({ explorerMode }),
       setExplorerQuery: (explorerQuery) => set({ explorerQuery }),
+      openImpactEndpoint: (endpoint) => {
+        if (get().merge) set({ impactSelection: { endpoint }, impactExpansion: undefined, report: 'impact', reportTab: 'impact', dockOpen: true, dockClosed: false, compactPane: 'map' });
+      },
       setImpactSelection: (impactSelection) => set({ impactSelection }),
       setImpactExpansion: (impactExpansion) => set({ impactExpansion }),
       toggleTheme: () => {
