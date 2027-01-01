@@ -82,6 +82,58 @@ test('upgrades and reopens the v26 Store with an empty inert generation closure 
   } finally { reopened.close(); }
 });
 
+test('retains exact PR revision roles from later generations across Store reopening', t => {
+  const old = v26Fixture(t);
+  const laterHead = 'c'.repeat(40);
+  const intermediate = 'd'.repeat(40);
+  const expectedRoles = [
+    [1, 1, 0, 'head', head],
+    [1, 1, 7, 'before', before],
+    [1, 1, 7, 'landed', head],
+    [1, 3, 0, 'head', head],
+    [1, 5, 0, 'head', head],
+    [1, 6, 0, 'head', laterHead],
+    [1, 6, 8, 'before', head],
+    [1, 6, 8, 'landed', intermediate],
+    [1, 6, 9, 'before', intermediate],
+    [1, 6, 9, 'landed', laterHead],
+    [2, 1, 0, 'head', head],
+  ];
+  const verify = (db: DatabaseSync) => {
+    assert.equal(version(db), 27);
+    assert.deepEqual(rows(db, 'branch_workspace_control'), [{ id: 1, epoch: 1, phase: 'sealed' }]);
+    const actualRoles = db.prepare(
+      'SELECT workspace_id,generation,pr_number,role,oid FROM branch_workspace_revision_roles ORDER BY workspace_id,generation,pr_number,role',
+    ).all().map(row => [row.workspace_id, row.generation, row.pr_number, row.role, row.oid]);
+    assert.deepEqual(actualRoles, expectedRoles);
+    assert.deepEqual(db.prepare(
+      'SELECT workspace_id,generation FROM branch_workspace_generation_closures ORDER BY workspace_id,generation',
+    ).all().map(row => [row.workspace_id, row.generation]), [[1, 3], [1, 6]]);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM branch_workspace_generations').get()?.n, 5);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM branch_workspace_pull_requests').get()?.n, 3);
+    assert.equal(db.prepare('PRAGMA foreign_key_check').get(), undefined);
+    assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
+  };
+
+  openStore(old.path).close();
+  const db = new DatabaseSync(old.path);
+  try {
+    db.exec('PRAGMA foreign_keys=ON');
+    db.prepare('INSERT INTO branch_workspace_generation_closures VALUES(?,?)').run(1, 3);
+    db.prepare('INSERT INTO branch_workspace_generations VALUES(?,?,?)').run(1, 6, laterHead);
+    const addPull = db.prepare(
+      'INSERT INTO branch_workspace_pull_requests(workspace_id,generation,number,origin_id,upstream_id,base_branch,before_oid,landed_oid) VALUES(?,?,?,?,?,?,?,?)',
+    );
+    addPull.run(1, 6, 8, 1, 12, 'main', head, intermediate);
+    addPull.run(1, 6, 9, 1, 12, 'main', intermediate, laterHead);
+    db.prepare('INSERT INTO branch_workspace_generation_closures VALUES(?,?)').run(1, 6);
+    verify(db);
+  } finally { db.close(); }
+  openStore(old.path).close();
+  const reopened = new DatabaseSync(old.path);
+  try { verify(reopened); } finally { reopened.close(); }
+});
+
 test('a conflicting final schema object rolls the Store migration back to v26', t => {
   const old = v26Fixture(t);
   const fixture = new DatabaseSync(old.path);
