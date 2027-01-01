@@ -349,10 +349,12 @@ test('Explorer opens unchanged files at the displayed revision without changing 
 
 
 test('Chat Sources match rendered citation markers while retaining literal code and pinned source links', async (t) => {
+  const alternatePath = 'src/' + 'alternate'.repeat(14) + '/value.ts';
   const fixture = createMergeRepo(t, {
     'src/indexed.ts': 'export const values = [1, 2];',
     'src/value.ts': 'export const value = 2;',
-  }, { 'src/value.ts': 'export const value = 3;' });
+    [alternatePath]: 'export const first = 1;\nexport const second = 2;\nexport const value = first + second;',
+  }, { 'src/value.ts': 'export const value = 3;', [alternatePath]: 'export const value = 4;' });
   const store = openStore(':memory:', [fixture.repository([[7, 0, 1]])]);
   const github = createGithubClient({ token: '', fetch: mockGithubFetch({
     '/repos/acme/app': { name: 'app', private: false, default_branch: 'main', owner: { login: 'acme' } },
@@ -379,11 +381,14 @@ test('Chat Sources match rendered citation markers while retaining literal code 
   page.setDefaultTimeout(30_000);
   const revision = fixture.commits[1];
   const shortRevision = revision.slice(0, 7);
+  const olderRevision = fixture.commits[0];
+  const olderShort = olderRevision.slice(0, 7);
   const citations = [
     { id: 1, path: 'src/indexed.ts', symbol: 'values', kind: 'file', startLine: 1, endLine: 1, revision, shortRevision },
     { id: 2, path: 'src/value.ts', symbol: 'value', kind: 'file', startLine: 1, endLine: 1, revision, shortRevision },
+    { id: 3, path: alternatePath, symbol: 'value', kind: 'file', startLine: 1, endLine: 3, revision: olderRevision, shortRevision: olderShort },
   ];
-  const answer = ['See [2].', '', 'Use `values[1]`.', '', '```ts', 'const x = values[1];', '```'].join('\n');
+  const answer = ['See [2] and [3].', '', 'Use `values[1]`.', '', '```ts', 'const x = values[1];', '```'].join('\n');
   const events = [
     { type: 'start' },
     { type: 'delta', text: answer },
@@ -418,12 +423,40 @@ test('Chat Sources match rendered citation markers while retaining literal code 
     await complete.waitFor();
     strictEqual(requests, 1);
     const sources = complete.getByRole('list', { name: 'Sources', exact: true });
-    const chip = sources.getByRole('button', { name: 'src/value.ts:1 @ ' + shortRevision + ': open in GitHub', exact: true });
+    const primaryLabel = 'src/value.ts:1 @ ' + shortRevision;
+    const alternateLabel = alternatePath + ':1-3 @ ' + olderShort;
+    const chip = sources.getByRole('button', { name: primaryLabel + ': open in GitHub', exact: true });
+    const alternate = sources.getByRole('button', { name: alternateLabel + ': open in GitHub', exact: true });
     await chip.waitFor();
-    strictEqual(await sources.getByRole('button').count(), 1);
+    await alternate.waitFor();
+    strictEqual(await sources.getByRole('button').count(), 2);
+    const primaryName = chip.locator('.citation-name');
+    const alternateName = alternate.locator('.citation-name');
+    await primaryName.waitFor();
+    await alternateName.waitFor();
+    strictEqual(await primaryName.textContent(), primaryLabel);
+    strictEqual(await alternateName.textContent(), alternateLabel);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const geometry = await alternateName.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box = el.getBoundingClientRect();
+      const fragments = Array.from(range.getClientRects());
+      const id = el.parentElement?.querySelector('.citation-id');
+      const target = el.parentElement?.querySelector('.citation-target');
+      return {
+        wrapped: fragments.length > 1,
+        contained: fragments.every((r) => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1),
+        noOverflow: el.scrollWidth <= el.clientWidth + 1 && !!id && !!target &&
+          box.left >= id.getBoundingClientRect().right - 1 && box.right <= target.getBoundingClientRect().left + 1,
+      };
+    });
+    deepStrictEqual(geometry, { wrapped: true, contained: true, noOverflow: true });
     strictEqual(await complete.getByRole('button', { name: 'Open citation 1', exact: true }).count(), 0);
     const inline = complete.getByRole('button', { name: 'Open citation 2', exact: true });
     await inline.waitFor();
+    const alternateInline = complete.getByRole('button', { name: 'Open citation 3', exact: true });
+    await alternateInline.waitFor();
     strictEqual(await complete.locator('p code').textContent(), 'values[1]');
     strictEqual(await complete.locator('pre code').textContent(), 'const x = values[1];');
     const opened = () => page.evaluate(() => Reflect.get(window, '__sourceOpenCalls') as
@@ -431,8 +464,11 @@ test('Chat Sources match rendered citation markers while retaining literal code 
     strictEqual((await opened()).length, 0);
     await chip.click();
     await inline.press('Enter');
+    await alternate.press('Enter');
+    await alternateInline.press('Enter');
     const expected = { url: 'https://github.com/acme/app/blob/' + revision + '/src/value.ts#L1', target: '_blank', features: 'noopener,noreferrer' };
-    deepStrictEqual(await opened(), [expected, expected]);
+    const olderExpected = { url: 'https://github.com/acme/app/blob/' + olderRevision + '/' + alternatePath + '#L1-L3', target: '_blank', features: 'noopener,noreferrer' };
+    deepStrictEqual(await opened(), [expected, expected, olderExpected, olderExpected]);
     strictEqual(new URL(page.url()).pathname, '/r/acme/app');
   } finally {
     await context.close();
