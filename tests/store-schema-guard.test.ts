@@ -83,7 +83,7 @@ test('a peer advancing the schema between discovery and the writer lock leaves n
 });
 
 test('released migration count and supported namespace reopen remain compatible', (t) => {
-  assert.equal(migrations.length, 25);
+  assert.equal(migrations.length, 26);
   const dir = mkdtempSync(join(tmpdir(), 'repo-schema-current-'));
   t.after(async () => { const { rm } = await import('node:fs/promises'); await rm(dir, { recursive: true }); });
   const path = join(dir, 'store.sqlite');
@@ -97,7 +97,7 @@ test('released migration count and supported namespace reopen remain compatible'
     store.close();
     const read = new DatabaseSync(path);
     try {
-      assert.equal(read.prepare('PRAGMA user_version').get()?.user_version, 25);
+      assert.equal(read.prepare('PRAGMA user_version').get()?.user_version, 26);
       assert.equal(read.prepare('SELECT value FROM preserved_fixture').get()?.value, 'historic value');
       assert.equal(read.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
       assert.equal(read.prepare('PRAGMA foreign_key_check').get(), undefined);
