@@ -1111,6 +1111,85 @@ test('Impact changed file notes open the exact changed path in Diff', async (t) 
 });
 
 
+test('Impact file notes link recorded source lines to their exact comparison revisions', async (t) => {
+  const path = 'package.json';
+  const before = JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { 'removed-only': '1.0.0', retained: '2.0.0' } }, null, 2) + '\n';
+  const after = JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { retained: '2.0.0', 'added-only': '3.0.0' } }, null, 2) + '\n';
+  const fixture = createMergeRepo(t, { [path]: before }, { [path]: after });
+  const repository = { ...fixture.repository([[7, 0, 1]]), status: 'ready', branch: 'main', headRevision: fixture.commits[1] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  await context.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+        return type === 'webgl' || type === 'webgl2' ? null : Reflect.apply(getContext, this, [type, ...args]);
+      },
+    });
+  });
+  await context.route('**/*', route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  try {
+    const response = await context.request.get(url + '/api/repositories/acme/app/merges/7/view');
+    strictEqual(response.ok(), true);
+    const { files: inventory, impact } = await response.json() as { files: MergeInventory; impact: ImpactReport };
+    strictEqual(inventory.state, 'available');
+    deepStrictEqual(inventory.files, [{ status: 'M', path }]);
+    strictEqual(impact.state, 'available');
+    strictEqual(impact.repository, 'acme/app');
+    strictEqual(impact.merge, 7);
+    deepStrictEqual(impact.comparison, { before: fixture.commits[0], landed: fixture.commits[1] });
+    deepStrictEqual(inventory.comparison, impact.comparison);
+    const file = impact.effects.find(section => section.group === 'manifest')?.files.find(entry => entry.path === path);
+    ok(file);
+    const cases = [
+      { side: 'Before', text: 'Removed removed-only 1.0.0 (runtime)', line: 5, revision: fixture.commits[0], content: '    "removed-only": "1.0.0",' },
+      { side: 'After', text: 'Added added-only 3.0.0 (runtime)', line: 6, revision: fixture.commits[1], content: '    "added-only": "3.0.0"' },
+    ];
+    strictEqual(file.lines.length, cases.length);
+    for (const expected of cases) {
+      deepStrictEqual(file.lines.find(line => line.text === expected.text), {
+        text: expected.text, path, line: expected.line, revision: expected.revision,
+      });
+      const blob = execFileSync('git', ['-C', join(fixture.root, 'acme', 'app.git'), 'show', expected.revision + ':' + path], { encoding: 'utf8' });
+      strictEqual(blob.split('\n')[expected.line - 1], expected.content);
+    }
+
+    await page.goto(url + '/r/acme/app/pull/7/impact');
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    const details = dock.getByRole('tabpanel', { name: 'Impact', exact: true }).locator('.impact-report-context');
+    await details.locator('summary').waitFor();
+    if (await details.getAttribute('open') === null) await details.locator('summary').click();
+    const note = details.locator('.impact-effect[data-effect-path="package.json"]');
+    await note.waitFor();
+    for (const expected of cases) {
+      const source = note.getByRole('link', { name: expected.side + ': ' + path + ':' + expected.line, exact: true });
+      await source.waitFor();
+      strictEqual(await source.getAttribute('href'), 'https://github.com/acme/app/blob/' + expected.revision + '/' + path + '#L' + expected.line);
+      strictEqual(await source.getAttribute('title'), expected.revision);
+      strictEqual(await source.getAttribute('target'), '_blank');
+      strictEqual(await source.getAttribute('rel'), 'noreferrer');
+      await source.focus();
+      strictEqual(await source.evaluate(link => link === document.activeElement), true);
+    }
+    strictEqual(await note.getByRole('link').count(), cases.length);
+    await note.getByRole('button', { name: 'Open file diff for ' + path, exact: true }).waitFor();
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/impact');
+  } finally {
+    await context.close();
+  }
+});
+
+
 test('the 2D map retries the displayed folder and opens exact source and PR Diff', async (t) => {
   const fixture = createMergeRepo(t, {
     'README.md': 'original',
