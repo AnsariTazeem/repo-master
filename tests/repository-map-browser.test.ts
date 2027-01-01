@@ -1,4 +1,4 @@
-import { match, ok, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
@@ -240,6 +240,76 @@ test('Explorer retries root and nested pages while retaining loaded entries', as
       strictEqual(reads.get(key(directory, 1)), 2, 'one deliberate retry of the same offset in ' + label);
     }
     strictEqual(reads.size, 4);
+  } finally {
+    await context.close();
+  }
+});
+
+test('Explorer opens unchanged files at the displayed revision without changing the selected report', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'README.md': 'original',
+    'src/change.ts': 'export const value = 1;',
+    'src/space #.ts': 'export const stable = 3;',
+  }, { 'src/change.ts': 'export const value = 2;' }, { 'README.md': 'later' });
+  const store = openStore(':memory:', [fixture.repository([[7, 0, 1], [8, 1, 2]])]);
+  const github = createGithubClient({ token: '', fetch: mockGithubFetch({
+    '/repos/acme/app': { name: 'app', private: false, default_branch: 'main', owner: { login: 'acme' } },
+  }).fetch });
+  const imports = createImportService({ store, github, importer: { kick() {} }, gitRoot: fixture.root });
+  const server = createApp({ store, github, imports, gitRoot: fixture.root, clientRoot: client.directory,
+    graph: store.graph, visitors: store, backgroundIndexing: true });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  await context.addInitScript(() => {
+    const opened: { url: string; target?: string; features?: string }[] = [];
+    Object.defineProperty(window, '__sourceOpenCalls', { value: opened });
+    Object.defineProperty(window, 'open', {
+      configurable: true,
+      value: (source?: string | URL, target?: string, features?: string) => {
+        opened.push({ url: String(source), target, features });
+        return null;
+      },
+    });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const opened = () => page.evaluate(() => (window as Window & {
+    __sourceOpenCalls: { url: string; target?: string; features?: string }[];
+  }).__sourceOpenCalls);
+  const sourceLink = (pin: string) => 'https://github.com/acme/app/blob/' + pin + '/src/space%20%23.ts';
+  try {
+    const added = await context.request.post(url + '/api/repositories', { data: { url: 'https://github.com/acme/app' } });
+    strictEqual(added.ok(), true);
+    await page.goto(url + '/r/acme/app');
+    const explorer = page.getByRole('complementary', { name: 'Repository navigation' });
+    const tree = explorer.locator('.explorer-viewport');
+    const source = tree.getByRole('button', { name: 'Open source for src/space #.ts on GitHub (new tab)', exact: true });
+    await tree.getByRole('button', { name: 'src', exact: true }).click();
+    await source.waitFor();
+    strictEqual((await opened()).length, 0, 'rendering a tree does not open external source');
+    await source.click();
+    deepStrictEqual(await opened(), [{ url: sourceLink(fixture.commits[2]), target: '_blank', features: 'noopener,noreferrer' }]);
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app');
+
+    await page.goto(url + '/r/acme/app/pull/7');
+    const report = page.getByRole('region', { name: 'Report dock' });
+    await report.waitFor();
+    await page.getByRole('tab', { name: 'Explorer', exact: true }).click();
+    await explorer.getByRole('button', { name: 'All files', exact: true }).click();
+    await tree.getByRole('button', { name: 'src', exact: true }).click();
+    await source.waitFor();
+    const priorPath = new URL(page.url()).pathname;
+    await source.press('Enter');
+    deepStrictEqual(await opened(), [{ url: sourceLink(fixture.commits[1]), target: '_blank', features: 'noopener,noreferrer' }]);
+    strictEqual(new URL(page.url()).pathname, priorPath, 'opening evidence does not change PR selection');
+    await report.waitFor();
+    const changed = tree.locator('button[data-path="src/change.ts"]');
+    await changed.click();
+    await report.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await page.waitForURL(target => target.pathname.includes('/pull/7/diff') && target.searchParams.get('file') === 'src/change.ts');
+    strictEqual((await opened()).length, 1, 'the changed row still uses local Diff rather than opening GitHub');
   } finally {
     await context.close();
   }

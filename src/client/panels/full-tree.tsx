@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, File, Folder } from 'lucide-react';
+import { ChevronDown, ChevronRight, ExternalLink, File, Folder } from 'lucide-react';
 import { readTreePage, type RepositorySummary } from '../api.ts';
 import { plural, statusLabels } from '../format.ts';
+import { pinnedSourceUrl } from '../map-source.ts';
+import { repositoryAccessCurrent } from '../repository-access.ts';
 import { changeDescription, changeMarker, countChanges } from '../repository-tree.ts';
 import { flattenTree, visibleRange, type LoadedLevel, type TreeRow } from '../virtual-rows.ts';
 import type { ChangedPath } from '../../server/git/landed-changes.ts';
@@ -146,7 +148,11 @@ export function FullTree({
             files={files}
             failed={row.kind !== 'entry' && failed.has(pageKey(row.directory, row.kind === 'more' ? row.offset : 0))}
             busy={row.kind !== 'entry' && busy.has(pageKey(row.directory, row.kind === 'more' ? row.offset : 0))}
+            sourceUrl={row.kind === 'entry' && row.entry.kind === 'file' ? pinnedSourceUrl(repository, revision, row.entry.path) : undefined}
             selectedPath={selectedPath}
+            onOpenSource={(url) => {
+              if (repositoryAccessCurrent(repository)) window.open(url, '_blank', 'noopener,noreferrer');
+            }}
             onToggle={toggle}
             onMore={load}
             onSelectPath={onSelectPath}
@@ -167,7 +173,9 @@ function Row({
   files,
   failed,
   busy,
+  sourceUrl,
   selectedPath,
+  onOpenSource,
   onToggle,
   onMore,
   onSelectPath,
@@ -178,7 +186,9 @@ function Row({
   files: readonly ChangedPath[];
   failed: boolean;
   busy: boolean;
+  sourceUrl?: string;
   selectedPath?: string;
+  onOpenSource: (url: string) => void;
   onToggle: (path: string) => void;
   onMore: (directory: string, offset: number, from?: HTMLElement) => void;
   onSelectPath: (path: string) => void;
@@ -238,6 +248,13 @@ function Row({
           <File size={14} aria-hidden="true" />
           <span className="explorer-name">{entry.name}</span>
           <span className={`status-dot status-${changed.status}`} role="img" aria-label={statusLabels[changed.status]} />
+        </button>
+      ) : sourceUrl ? (
+        <button type="button" className="explorer-file" data-path={entry.path} title={entry.path}
+          aria-label={'Open source for ' + entry.path + ' on GitHub (new tab)'} onClick={() => onOpenSource(sourceUrl)}>
+          <File size={14} aria-hidden="true" />
+          <span className="explorer-name">{entry.name}</span>
+          <ExternalLink size={12} aria-hidden="true" />
         </button>
       ) : (
         <span className="explorer-folder" data-path={entry.path} title={entry.path}>
