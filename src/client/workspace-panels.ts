@@ -33,12 +33,19 @@ export function buildExplorerRows(repositoryName: string, files: readonly Change
 export function filterExplorerRows(rows: readonly ExplorerRow[], query: string): ExplorerRow[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...rows];
-  const matches = rows.filter((row) => row.kind === 'file' && row.path.toLowerCase().includes(needle));
-  return rows.filter(
-    (row) =>
-      (row.kind === 'file' && matches.includes(row)) ||
-      (row.kind === 'directory' && matches.some((match) => match.path.startsWith(`${row.path}/`))),
-  );
+  const matches = new Set<ExplorerRow>();
+  const ancestors = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== 'file') continue;
+    const path = row.path;
+    if (!path.toLowerCase().includes(needle)) continue;
+    matches.add(row);
+    // The displayed directory may be compressed, so retain every literal slash prefix.
+    for (let slash = path.indexOf('/'); slash !== -1; slash = path.indexOf('/', slash + 1)) {
+      ancestors.add(path.slice(0, slash));
+    }
+  }
+  return rows.filter((row) => row.kind === 'file' ? matches.has(row) : row.kind === 'directory' && ancestors.has(row.path));
 }
 
 /** Matches a PR number (`123` or `#123`) or the start of a pinned revision. */
