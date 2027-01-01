@@ -1234,7 +1234,7 @@ test('the 3D map uses recorded positive line counts before opening a historical 
     deepStrictEqual(inventory.comparison, { before: fixture.commits[0], landed: fixture.commits[1] });
     deepStrictEqual(inventory.files, [{ path: a, status: 'M' }, { path: b, status: 'M' }]);
     deepStrictEqual(inventory.lineCounts, { [a]: { added: 2, removed: 1 }, [b]: { added: 1, removed: 1 } });
-    for (const path of [a, b]) {
+    for (const path of [a, b] as const) {
       const response = await context.request.get(url + '/api/repositories/acme/app/merges/7/files?' + new URLSearchParams({ path }));
       strictEqual(response.ok(), true);
       const patch = await response.json() as FilePatch;
