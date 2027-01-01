@@ -34,12 +34,17 @@ test('the map reuses only positive own counts from the selected exact comparison
   };
   const read = (value = inventory, change: ChangedPath = file) => recordedMapLineCounts(value, 'acme/app', selected, change);
   assert.deepEqual(read(), { added: 2, removed: 1 });
-  assert.deepEqual(read({ ...inventory, lineCounts: { [file.path]: { added: 3, removed: 0 } } }, { ...file, status: 'A' }), { added: 3, removed: 0 });
-  assert.deepEqual(read({ ...inventory, lineCounts: { [file.path]: { added: 0, removed: 2 } } }, { ...file, status: 'D' }), { added: 0, removed: 2 });
+  for (const [status, counts] of [
+    ['A', { added: 3, removed: 0 }], ['D', { added: 0, removed: 2 }],
+  ] as const) {
+    const change = { ...file, status };
+    assert.deepEqual(read({ ...inventory, files: [change], lineCounts: { [file.path]: counts } }, change), counts);
+  }
   assert.equal(read({ ...inventory, lineCounts: undefined }), undefined);
   assert.equal(read({ ...inventory, lineCounts: { 'src/another.ts': { added: 2, removed: 1 } } }), undefined);
   assert.equal(read({ ...inventory, lineCounts: Object.create(inventory.lineCounts!) }), undefined);
-  assert.equal(read(inventory, { ...file, status: 'T' }), undefined);
+  const typeChange = { ...file, status: 'T' as const };
+  assert.equal(read({ ...inventory, files: [typeChange] }, typeChange), undefined);
   for (const counts of [
     { added: 0, removed: 0 }, { added: -1, removed: 2 }, { added: 1.5, removed: 1 },
     { added: Infinity, removed: 1 }, { added: NaN, removed: 1 }, { added: Number.MAX_SAFE_INTEGER, removed: 1 },

@@ -1270,6 +1270,8 @@ test('the 3D map uses recorded positive line counts before opening a historical 
     };
     await inspect(a);
     await card.getByTitle('Recorded line counts', { exact: true }).waitFor();
+    strictEqual(await card.getByRole('link', { name: 'Open source', exact: true }).getAttribute('href'),
+      'https://github.com/acme/app/blob/' + fixture.commits[1] + '/' + a);
     strictEqual(await card.locator('.map3d-added').textContent(), '+2');
     strictEqual(await card.locator('.map3d-removed').textContent(), '\u22121');
     deepStrictEqual(reads, [], 'the selected map card uses the recorded count, not a full patch request');
