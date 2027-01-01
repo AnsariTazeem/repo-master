@@ -372,10 +372,20 @@ test('a visitor can follow the whole workflow in the browser', async () => {
     await dock.getByText('RoomProvider.tsx').first().waitFor();
     await check('node card opened the diff');
 
-    // Leaving the PR: the explorer and the map return to the default branch head.
+    // Leaving the PR returns to the recorded revision. This legacy fixture
+    // records its upstream default, not a tracked branch or fetched head.
     await navigation.getByRole('heading', { name: /^PR #40991 landed revision @ [0-9a-f]{7}$/ }).waitFor();
     await page.getByRole('button', { name: 'Back to repository' }).first().click();
-    await navigation.getByRole('heading', { name: /^develop @ [0-9a-f]{7}$/ }).waitFor();
+    const recorded = fixtureCatalog.find(repo => repo.owner === 'RocketChat' && repo.name === 'Rocket.Chat')!
+      .merges.find(merge => merge.number === 40991)!.landed;
+    const repositoryHeading = navigation.getByRole('heading', {
+      name: `Default branch: develop; tracked branch not recorded; recorded revision ${recorded}`, exact: true,
+    });
+    await repositoryHeading.waitFor();
+    strictEqual(await repositoryHeading.locator('.branch-name').innerText(), 'Default: develop');
+    const recordedRevision = repositoryHeading.locator('.explorer-revision');
+    strictEqual(await recordedRevision.innerText(), `Recorded ${recorded.slice(0, 7)}`);
+    strictEqual(await recordedRevision.getAttribute('title'), recorded);
     await page.locator('.map3d[data-ready="true"][data-highlight="false"]').waitFor();
     strictEqual(new URL(page.url()).pathname, repositoryUrl);
     strictEqual(await page.getByRole('region', { name: 'Report dock' }).count(), 0, 'no dock in the repository view');

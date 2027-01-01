@@ -122,7 +122,7 @@ test('strict collection projection is exact, passive, and independent of unrelat
     assert.ok(accessRemainingMs>0&&accessRemainingMs<=60_000);
     return {summary,savedAddresses:body.savedAddresses};
   };
-  const expected={summary:{id:pair,owner,name:primary,defaultBranch:'main',status:'browsable',
+  const expected={summary:{id:pair,owner,name:primary,defaultBranch:'main',branch,status:'browsable',
     headRevision:head,mergeProgress:{done:200,total:250}},savedAddresses:[]};
   assert.deepEqual(comparable(await read(app,visitor)),expected);
   assert.deepEqual(comparable(await read(baseline,visitor)),expected);
