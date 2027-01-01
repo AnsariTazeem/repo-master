@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mapFileSource, pinnedSourceUrl } from '../src/client/map-source.ts';
 const merge = { before:'before', landed:'landed', basis:'merge-commit' as const };
 test('neutral, changed, removed and projected source paths use distinct revision semantics', () => {
-  assert.deepEqual(mapFileSource('now','other',merge), { label:'Branch head', revision:'now' });
+  assert.deepEqual(mapFileSource('now','other'), { label:'Recorded revision', revision:'now' });
+  assert.deepEqual(mapFileSource('now','other',merge), { label:'Recorded revision', revision:'now' });
   assert.deepEqual(mapFileSource('now','deleted',merge,'D'), { label:'Before merge', revision:'before' });
   assert.deepEqual(mapFileSource('now','changed',merge,'M'), { label:'Landed revision', revision:'landed' });
   assert.deepEqual(mapFileSource('now','impacted',merge), { label:'PR source evidence', revision:undefined });

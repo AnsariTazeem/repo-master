@@ -33,7 +33,7 @@ export function Explorer({
   repository?: RepositorySummary;
   merge?: MergeRecord;
   inventory?: Loadable<MergeInventory>;
-  /** Default branch head, read while no PR is selected. */
+  /** Recorded revision, read while no PR is selected. */
   head?: Loadable<string | undefined>;
   /** Reloads the repository tree after a failed read. */
   onRetry?: () => void;

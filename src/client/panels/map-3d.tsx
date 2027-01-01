@@ -87,7 +87,7 @@ export function Map3dView({
   visit: MapVisit;
   /** Selected merged PR; the same map highlights its landed files. */
   merge?: MergeRecord;
-  /** Default branch head the repository files come from. */
+  /** Recorded revision the repository files come from. */
   revision: string;
   /** Landed files of the selected PR. */
   files: readonly ChangedPath[];

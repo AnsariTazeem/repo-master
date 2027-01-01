@@ -60,7 +60,7 @@ export interface WorkspaceActions {
   /** Opens a repository or an exact PR from the home input in one history entry. */
   openFromStart(id: string, pullNumber?: number): void;
   selectMerge(number: number | undefined): void;
-  /** Leaves the selected merged PR: clears the PR, its file and its report state, so the default branch head is shown. */
+  /** Leaves the selected merged PR: clears the PR, its file and report state, so the recorded repository revision is shown. */
   backToRepository(): void;
   selectPath(path: string | undefined): void;
   /** Opens a landed file in the Diff report. */
