@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { highlight } from '../highlight.ts';
-import { parseMarkdown, type Block, type Inline } from '../markdown.ts';
+import type { Block, Inline } from '../markdown.ts';
 
 export interface MarkdownProps {
-  source: string;
+  blocks: Block[];
   /** Renders `[n]` markers as buttons that open the citation. */
   onCite?: (id: number) => void;
   citeable?: (id: number) => boolean;
@@ -121,10 +121,10 @@ function Blocks({ blocks, onCite, citeable }: { blocks: Block[] } & Pick<Markdow
   );
 }
 
-export function Markdown({ source, onCite, citeable }: MarkdownProps) {
+export function Markdown({ blocks, onCite, citeable }: MarkdownProps) {
   return (
     <div className="markdown">
-      <Blocks blocks={parseMarkdown(source)} onCite={onCite} citeable={citeable} />
+      <Blocks blocks={blocks} onCite={onCite} citeable={citeable} />
     </div>
   );
 }

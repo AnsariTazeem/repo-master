@@ -1,7 +1,8 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref, type RefObject } from 'react';
 import { ArrowRight, ArrowUp, ChevronDown, Plus, Square, Wrench } from 'lucide-react';
 import { streamChat, type Citation, type IndexingState, type RepositorySummary } from '../api.ts';
-import { citationLabel, citationSourceUrl, errorMessage, submitsOnKey } from '../chat-view.ts';
+import { citationLabel, citationSourceUrl, citationsForAnswer, errorMessage, submitsOnKey } from '../chat-view.ts';
+import { parseMarkdown } from '../markdown.ts';
 import { applyEvent, historyFor, loadThread, saveThread, threadKey, type ThreadMessage } from '../chat-thread.ts';
 import { backoffDelay } from '../indexing.ts';
 import { IndexingNotice } from './indexing.tsx';
@@ -95,11 +96,8 @@ function AnswerSkeleton() {
 function Assistant({ message, onOpenDiff, onSource, hasDiff, onRetry, busy }: { message: ThreadMessage; onOpenDiff?: (citation: Citation) => void; onSource: (citation: Citation) => void; hasDiff: (path: string) => boolean; onRetry?: () => void; busy: boolean }) {
   const streaming = message.status === 'streaming';
   const citations = message.citations ?? [];
-  const cited = useMemo(() => {
-    const ids = new Set([...message.text.matchAll(/\[(\d{1,3})\]/g)].map((match) => Number(match[1])));
-    const used = citations.filter((citation) => ids.has(citation.id));
-    return used.length || message.mode === 'model' ? used : citations.slice(0, 6);
-  }, [message.text, message.mode, citations]);
+  const blocks = useMemo(() => parseMarkdown(message.text), [message.text]);
+  const cited = useMemo(() => citationsForAnswer(blocks, citations, message.mode), [blocks, message.mode, citations]);
   const byId = (id: number) => citations.find((citation) => citation.id === id);
   const tools = message.tools ?? [];
   return (
@@ -120,7 +118,7 @@ function Assistant({ message, onOpenDiff, onSource, hasDiff, onRetry, busy }: { 
       {message.notice && <p className="chat-notice" role="status">{message.notice}</p>}
       {message.text ? (
         <Markdown
-          source={message.text}
+          blocks={blocks}
           citeable={(id) => !!byId(id)}
           onCite={(id) => {
             const citation = byId(id);

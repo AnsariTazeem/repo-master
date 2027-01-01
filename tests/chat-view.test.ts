@@ -1,7 +1,9 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { RequestFailure } from '../src/client/limits.ts';
-import { inlineSegments, citationImpact, citationLabel, errorMessage, stripCitationMarkers, submitsOnKey } from '../src/client/chat-view.ts';
+import { inlineSegments, citationImpact, citationLabel, citationsForAnswer, errorMessage, stripCitationMarkers, submitsOnKey } from '../src/client/chat-view.ts';
+
+import { parseMarkdown } from '../src/client/markdown.ts';
 
 const base = { path: 'src/a.ts', startLine: 4, endLine: 9, shortRevision: '1a2b3c4' };
 
@@ -44,4 +46,38 @@ test('splits inline code spans from plain text', () => {
   deepStrictEqual(inlineSegments('no code'), [{ text: 'no code', code: false }]);
   deepStrictEqual(inlineSegments('open ` only'), [{ text: 'open ` only', code: false }]);
   deepStrictEqual(inlineSegments(''), []);
+});
+
+test('attributes Sources to rendered citation markers, not literal code indexes', () => {
+  const citations = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }, { id: 6 }, { id: 7 }, { id: 8 }];
+  const blocks = parseMarkdown([
+    '## Heading [4]',
+    '',
+    'See [2] and `values[1]` or **[3]** and *[4]*; [1](https://example.com).',
+    '',
+    '- List [5]',
+    '  - Nested [6]',
+    '',
+    '> Quote [7]',
+    '',
+    '| Header | Evidence |',
+    '|---|---|',
+    '| [8] | [2] |',
+    '',
+    '```ts',
+    'const x = values[1];',
+    '```',
+    '',
+    'Unknown [99].',
+  ].join('\n'));
+  deepStrictEqual(citationsForAnswer(blocks, citations, 'model'), citations.slice(1));
+  deepStrictEqual(citationsForAnswer(parseMarkdown('See [2] and [2].'), citations, 'evidence'), [citations[1]]);
+});
+
+test('preserves the existing fallback only when no available rendered citation is referenced', () => {
+  const citations = Array.from({ length: 8 }, (_, index) => ({ id: index + 1 }));
+  const blocks = parseMarkdown('Literal `values[1]` plus unknown [99].');
+  deepStrictEqual(citationsForAnswer(blocks, citations, 'model'), []);
+  deepStrictEqual(citationsForAnswer(blocks, citations, 'evidence'), citations.slice(0, 6));
+  deepStrictEqual(citationsForAnswer(blocks, [], 'model'), []);
 });

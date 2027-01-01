@@ -128,3 +128,54 @@ export function parseMarkdown(source: string): Block[] {
   }
   return blocks;
 }
+
+
+/** Citation markers represented by the rendered Markdown tree, excluding literal code. */
+export function renderedCitationIds(blocks: readonly Block[]): ReadonlySet<number> {
+  const ids = new Set<number>();
+  const visitInline = (nodes: readonly Inline[]) => {
+    for (const node of nodes) {
+      switch (node.kind) {
+        case 'cite':
+          ids.add(node.id);
+          break;
+        case 'strong':
+        case 'em':
+        case 'link':
+          visitInline(node.children);
+          break;
+        case 'text':
+        case 'code':
+          break;
+      }
+    }
+  };
+  const visitBlocks = (nodes: readonly Block[]) => {
+    for (const block of nodes) {
+      switch (block.kind) {
+        case 'paragraph':
+        case 'heading':
+          visitInline(block.inline);
+          break;
+        case 'list':
+          for (const item of block.items) {
+            visitInline(item.inline);
+            visitBlocks(item.children);
+          }
+          break;
+        case 'quote':
+          visitBlocks(block.blocks);
+          break;
+        case 'table':
+          for (const cell of block.header) visitInline(cell);
+          for (const row of block.rows) for (const cell of row) visitInline(cell);
+          break;
+        case 'code':
+        case 'rule':
+          break;
+      }
+    }
+  };
+  visitBlocks(blocks);
+  return ids;
+}
