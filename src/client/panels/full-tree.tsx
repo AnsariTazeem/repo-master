@@ -31,37 +31,72 @@ export function FullTree({
   onSelectPath: (path: string) => void;
 }) {
   const [levels, setLevels] = useState<ReadonlyMap<string, LoadedLevel>>(new Map());
+  const levelsRef = useRef<ReadonlyMap<string, LoadedLevel>>(new Map());
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [scroll, setScroll] = useState({ top: 0, height: viewportFallback });
   const [rowHeight, setRowHeight] = useState(defaultRowHeight);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const pending = useRef(new Set<string>());
+  const returnFocus = useRef<{ from: HTMLElement; to?: string } | undefined>(undefined);
   const viewport = useRef<HTMLDivElement>(null);
-  const requests = useRef(new AbortController());
-  useEffect(() => () => requests.current.abort(), []);
+  const requests = useRef<AbortController | undefined>(undefined);
 
-  const load = (directory: string, offset = 0) => {
-    const key = `${directory}\0${offset}`;
-    if (pending.current.has(key)) return;
+  const load = (directory: string, offset = 0, from?: HTMLElement) => {
+    const controller = requests.current;
+    const key = pageKey(directory, offset);
+    const before = levelsRef.current.get(directory);
+    if (!controller || controller.signal.aborted || pending.current.has(key) ||
+        (offset === 0 ? before !== undefined : before?.nextOffset !== offset)) return;
     pending.current.add(key);
-    readTreePage(repository, revision, directory, offset, requests.current.signal)
-      .then((level) =>
-        setLevels((current) => {
-          const next = new Map(current);
-          const before = offset ? (current.get(directory)?.entries ?? []) : [];
-          next.set(directory, { entries: [...before, ...level.entries], nextOffset: level.nextOffset });
-          return next;
-        }),
-      )
-      .catch(() => {
-        if (!requests.current.signal.aborted) setFailed((current) => new Set(current).add(directory));
+    setBusy((current) => new Set(current).add(key));
+    // Keep an explicitly clicked retry available while it runs, especially for keyboard users.
+    const active = () => requests.current === controller && !controller.signal.aborted;
+    readTreePage(repository, revision, directory, offset, controller.signal)
+      .then((level) => {
+        if (!active()) return;
+        const previous = levelsRef.current.get(directory);
+        const entries = offset ? previous?.entries : [];
+        if (!entries || (offset > 0 && previous?.nextOffset !== offset)) return;
+        if (from && document.activeElement === from) returnFocus.current = { from, to: level.entries.find((entry) => entry.kind === 'directory' || entry.kind === 'file')?.path };
+        const next = new Map(levelsRef.current);
+        next.set(directory, { entries: [...entries, ...level.entries], nextOffset: level.nextOffset });
+        levelsRef.current = next;
+        setLevels(next);
+        setFailed((current) => { const next = new Set(current); next.delete(key); return next; });
       })
-      .finally(() => pending.current.delete(key));
+      .catch(() => {
+        if (active()) setFailed((current) => new Set(current).add(key));
+      })
+      .finally(() => {
+        if (!active()) return;
+        pending.current.delete(key);
+        setBusy((current) => { const next = new Set(current); next.delete(key); return next; });
+      });
   };
-  useEffect(() => load(''), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    requests.current = controller;
+    pending.current.clear();
+    setBusy(new Set());
+    load('');
+    return () => {
+      controller.abort();
+      if (requests.current === controller) requests.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    const intent = returnFocus.current;
+    returnFocus.current = undefined;
+    if (!intent || (document.activeElement !== document.body && document.activeElement !== intent.from)) return;
+    const target = [...(viewport.current?.querySelectorAll<HTMLElement>('button[data-path], a[data-path]') ?? [])]
+      .find((row) => row.dataset.path === intent.to);
+    (target ?? viewport.current)?.focus();
+  }, [levels]);
 
   const toggle = (path: string) => {
-    if (!open.has(path) && !levels.has(path)) load(path);
+    if (!open.has(path) && !levels.has(path) && !failed.has(pageKey(path, 0))) load(path);
     setOpen((current) => {
       const next = new Set(current);
       if (!next.delete(path)) next.add(path);
@@ -94,11 +129,11 @@ export function FullTree({
     if (top < element.scrollTop || top + rowHeight > element.scrollTop + element.clientHeight) element.scrollTop = Math.max(0, top - rowHeight * 2);
   }, [selectedPath]);
 
-  if (failed.has('')) return <p role="status">This folder could not be read.</p>;
   return (
     <div
       ref={viewport}
       className="explorer-viewport"
+      tabIndex={-1}
       onScroll={(event) => setScroll({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight || viewportFallback })}
     >
       <ul className="explorer-tree" aria-label={label} style={{ height: rows.length * rowHeight }}>
@@ -109,7 +144,8 @@ export function FullTree({
             rowHeight={rowHeight}
             top={(start + index) * rowHeight}
             files={files}
-            failed={row.kind === 'loading' && failed.has(row.directory)}
+            failed={row.kind !== 'entry' && failed.has(pageKey(row.directory, row.kind === 'more' ? row.offset : 0))}
+            busy={row.kind !== 'entry' && busy.has(pageKey(row.directory, row.kind === 'more' ? row.offset : 0))}
             selectedPath={selectedPath}
             onToggle={toggle}
             onMore={load}
@@ -121,7 +157,8 @@ export function FullTree({
   );
 }
 
-const rowKey = (row: TreeRow) => (row.kind === 'entry' ? row.entry.path : `${row.kind}:${row.directory}`);
+const pageKey = (directory: string, offset: number) => JSON.stringify([directory, offset]);
+const rowKey = (row: TreeRow) => row.kind === 'entry' ? JSON.stringify(['entry', row.entry.path]) : pageKey(row.directory, row.kind === 'more' ? row.offset : 0);
 
 function Row({
   row,
@@ -129,6 +166,7 @@ function Row({
   top,
   files,
   failed,
+  busy,
   selectedPath,
   onToggle,
   onMore,
@@ -139,25 +177,27 @@ function Row({
   top: number;
   files: readonly ChangedPath[];
   failed: boolean;
+  busy: boolean;
   selectedPath?: string;
   onToggle: (path: string) => void;
-  onMore: (directory: string, offset: number) => void;
+  onMore: (directory: string, offset: number, from?: HTMLElement) => void;
   onSelectPath: (path: string) => void;
 }) {
   const style = { top, height: rowHeight, paddingLeft: `min(${row.depth * 0.875}rem, 30%)` };
-  if (row.kind === 'loading') {
+  if (row.kind === 'loading' || row.kind === 'more') {
+    const initial = row.kind === 'loading';
+    const offset = initial ? 0 : row.offset;
+    const location = row.directory || 'repository files';
     return (
-      <li className="explorer-row" style={style} role="status">
-        {failed ? 'This folder could not be read.' : 'Reading folder…'}
-      </li>
-    );
-  }
-  if (row.kind === 'more') {
-    return (
-      <li className="explorer-row" style={style}>
-        <button type="button" className="explorer-more" onClick={() => onMore(row.directory, row.offset)}>
-          Show more entries
-        </button>
+      <li className="explorer-row explorer-load-state" style={style}>
+        {initial && !failed ? <span role="status">Reading folder...</span> : <>
+          {failed && <span role="status">{busy ? 'Reading...' : 'Could not read folder'}</span>}
+          <button type="button" className="explorer-more" aria-disabled={busy}
+            aria-label={failed ? (initial ? 'Retry reading ' + location : 'Retry loading more entries in ' + location) : 'Show more entries in ' + location}
+            onClick={(event) => { if (!busy) onMore(row.directory, offset, event.currentTarget); }}>
+            {failed ? 'Retry' : busy ? 'Reading...' : 'Show more entries'}
+          </button>
+        </>}
       </li>
     );
   }

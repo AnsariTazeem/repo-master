@@ -148,3 +148,99 @@ test('a cold PR link waits for the package overlay rather than painting a neutra
     }
   }
 });
+
+test('Explorer retries root and nested pages while retaining loaded entries', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'README.md': 'original',
+    'src/change.ts': 'export const value = 1;',
+    'src/second.ts': 'export const stable = 3;',
+  }, { 'src/change.ts': 'export const value = 2;' });
+  const store = openStore(':memory:', [fixture.repository([[7, 0, 1]])]);
+  const github = createGithubClient({ token: '', fetch: mockGithubFetch({
+    '/repos/acme/app': { name: 'app', private: false, default_branch: 'main', owner: { login: 'acme' } },
+  }).fetch });
+  const imports = createImportService({ store, github, importer: { kick() {} }, gitRoot: fixture.root });
+  const server = createApp({ store, github, imports, gitRoot: fixture.root, clientRoot: client.directory,
+    graph: store.graph, visitors: store, backgroundIndexing: true });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const reads = new Map<string, number>();
+  const firstPaths = new Map<string, string>();
+  const lastPaths = new Map<string, string>();
+  const key = (directory: string, offset: number) => JSON.stringify([directory, offset]);
+  try {
+    const added = await context.request.post(url + '/api/repositories', { data: { url: 'https://github.com/acme/app' } });
+    strictEqual(added.ok(), true);
+    // Keep the independent repository map on its package view. Its small-tree
+    // sampler would otherwise request the same root and folder URLs as Explorer.
+    await page.route('**/api/repositories/acme/app/map?**', (route) => route.fulfill({
+      json: {
+        repository: 'acme/app',
+        revision: new URL(route.request().url()).searchParams.get('revision'),
+        totalFiles: 20_221,
+        totalPackages: 1,
+        edges: [],
+        nodes: [{ id: 'src', label: 'Src', kind: 'package', fileCount: 20_221 }],
+      },
+    }));
+    await page.route('**/api/repositories/acme/app/tree?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const directory = params.get('path') ?? '';
+      const offset = Number(params.get('offset') ?? '0');
+      if ((directory !== '' && directory !== 'src') || (offset !== 0 && offset !== 1)) return route.continue();
+      const pageKey = key(directory, offset);
+      const count = (reads.get(pageKey) ?? 0) + 1;
+      reads.set(pageKey, count);
+      if (count === 1) return route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } });
+      if (offset !== 0) return route.continue();
+      const response = await route.fetch();
+      strictEqual(response.ok(), true);
+      const level = await response.json();
+      strictEqual(level.entries.length, 2, 'two real fixture entries in the folder');
+      firstPaths.set(directory, level.entries[0].path);
+      lastPaths.set(directory, level.entries[1].path);
+      return route.fulfill({ response, json: { ...level, entries: level.entries.slice(0, 1), omitted: 1, nextOffset: 1 } });
+    });
+    await page.goto(url + '/r/acme/app');
+    await page.locator('.package-map').waitFor();
+    const explorer = page.getByRole('complementary', { name: 'Repository navigation' });
+    const tree = explorer.locator('.explorer-viewport');
+    const entry = (path: string) => tree.locator('[data-path=' + JSON.stringify(path) + ']');
+    for (const directory of ['', 'src']) {
+      if (directory) await tree.getByRole('button', { name: 'src', exact: true }).click();
+      const label = directory || 'repository files';
+      const retryFirst = tree.getByRole('button', { name: 'Retry reading ' + label, exact: true });
+      await retryFirst.waitFor();
+      strictEqual(reads.get(key(directory, 0)), 1);
+      if (directory) await entry('README.md').waitFor();
+      await retryFirst.press('Enter');
+      const more = tree.getByRole('button', { name: 'Show more entries in ' + label, exact: true });
+      await more.waitFor();
+      const first = firstPaths.get(directory);
+      const last = lastPaths.get(directory);
+      ok(first && last);
+      await entry(first).waitFor();
+      strictEqual(await entry(last).count(), 0);
+      strictEqual(reads.get(key(directory, 0)), 2, 'one deliberate first-page retry in ' + label);
+      await more.press('Enter');
+      const retryMore = tree.getByRole('button', { name: 'Retry loading more entries in ' + label, exact: true });
+      await retryMore.waitFor();
+      strictEqual(reads.get(key(directory, 1)), 1);
+      await entry(first).waitFor();
+      if (directory) await entry('README.md').waitFor();
+      await retryMore.press('Enter');
+      await entry(last).waitFor();
+      await retryMore.waitFor({ state: 'hidden' });
+      strictEqual(await entry(first).count(), 1);
+      strictEqual(await entry(last).count(), 1, 'no duplicate entries after retry');
+      strictEqual(reads.get(key(directory, 1)), 2, 'one deliberate retry of the same offset in ' + label);
+    }
+    strictEqual(reads.size, 4);
+  } finally {
+    await context.close();
+  }
+});
