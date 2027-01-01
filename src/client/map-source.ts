@@ -1,4 +1,4 @@
-import type { MergeRecord, RepositorySummary } from './api.ts';
+import type { MergeInventory, MergeRecord, RepositorySummary } from './api.ts';
 import { isPinnedRevision } from './impact-proof.ts';
 import type { ChangedPath } from '../server/git/landed-changes.ts';
 import type { NodeStatus } from './graph-3d.ts';
@@ -20,4 +20,28 @@ export function pinnedSourceUrl(repository: Pick<RepositorySummary,'owner'|'name
   if (parts.some((part) => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f\\]/.test(part))) return undefined;
   try { return 'https://github.com/' + [repository.owner, repository.name, 'blob', revision, ...parts].map(encodeURIComponent).join('/'); }
   catch { return undefined; }
+}
+
+/** Counts already recorded for the selected change in the exact current comparison. */
+export function recordedMapLineCounts(
+  inventory: MergeInventory | undefined,
+  repositoryId: string,
+  merge: Pick<MergeRecord, 'number' | 'before' | 'landed' | 'status' | 'basis'> | undefined,
+  file: ChangedPath | undefined,
+) {
+  if (!merge || (merge.status !== undefined && merge.status !== 'ready') || merge.basis === 'submitted-patch' ||
+      !file || (file.status !== 'A' && file.status !== 'M' && file.status !== 'D') ||
+      inventory?.state !== 'available' || inventory.repository !== repositoryId || inventory.merge !== merge.number ||
+      inventory.comparison.before !== merge.before || inventory.comparison.landed !== merge.landed ||
+      !isPinnedRevision(merge.before) || !isPinnedRevision(merge.landed)) return undefined;
+  const counts = inventory.lineCounts;
+  if (!counts || !Object.hasOwn(counts, file.path)) return undefined;
+  const value = counts[file.path];
+  if (!value || !Object.hasOwn(value, 'added') || !Object.hasOwn(value, 'removed') ||
+      !Number.isSafeInteger(value.added) || value.added < 0 ||
+      !Number.isSafeInteger(value.removed) || value.removed < 0) return undefined;
+  const total = value.added + value.removed;
+  // Numstat records binary changes as zero, just like text changes without line edits.
+  // Preserve the patch reader's distinction in those cases rather than guessing.
+  return Number.isSafeInteger(total) && total > 0 ? value : undefined;
 }
