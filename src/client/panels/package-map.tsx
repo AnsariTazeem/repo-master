@@ -8,7 +8,7 @@ import type { ChangedPath } from '../../server/git/landed-changes.ts';
 /**
  * A large repository at package level: one block per package sized by its file count, with the rest folded into one
  * block. Opening a package lists its files a page at a time. A selected merged PR marks its packages and the packages
- * that depend on them, and opens only the packages it changed.
+ * with detected reference paths to them, and opens only the packages it changed.
  */
 export function PackageMapView({
   repository,
@@ -39,10 +39,13 @@ export function PackageMapView({
       <p className="package-map-summary" role="status">
         {plural(map.totalPackages, 'package')}, {plural(map.totalFiles, 'file')}
         {mergeNumber !== undefined && (map.aggregated
-          ? `. Among the individually shown packages, ${changed} changed in PR #${mergeNumber} and ${dependents} reference a changed package`
-          : `. PR #${mergeNumber} changes ${plural(changed, 'package')}; ${plural(dependents, 'package')} depend on them`)}
+          ? `. Among the individually shown packages, ${changed} changed in PR #${mergeNumber}; ${plural(dependents, 'possible dependent')} identified through detected links`
+          : `. PR #${mergeNumber} changes ${plural(changed, 'package')}; ${plural(dependents, 'possible dependent')} identified through detected links`)}
         {map.aggregated && `. The ${plural(map.aggregated.packages, 'remaining package')} are grouped into one block`}
         {map.partial && `. ${map.partial}`}
+      </p>
+      <p className="package-map-summary">Package links are inferred from available manifests, project references and sampled source files; this is not a complete dependency analysis.
+        {mergeNumber !== undefined && ' PR highlighting identifies possible dependents within two detected links.'}
       </p>
       <ul className="tree-blocks" aria-label={`Packages of ${repository.name}`}>
         {map.nodes.map((node) => (
@@ -72,7 +75,7 @@ export function PackageMapView({
 
 function PackageBlock({ node, open, onToggle }: { node: MapNode; open: boolean; onToggle: (id: string) => void }) {
   const tone = node.kind === 'aggregate' ? ' is-aggregate' : node.role === 'changed' ? ' is-changed has-changes' : node.role === 'dependent' ? ' is-dependent' : '';
-  const role = node.role === 'changed' ? `, ${plural(node.changedFiles ?? 0, 'changed file')}` : node.role === 'dependent' ? ', depends on a changed package' : '';
+  const role = node.role === 'changed' ? `, ${plural(node.changedFiles ?? 0, 'changed file')}` : node.role === 'dependent' ? ', possible dependent through detected package links' : '';
   if (node.kind === 'aggregate') {
     return (
       <span className={`tree-block package-block${tone}`} data-package="others">
@@ -94,7 +97,7 @@ function PackageBlock({ node, open, onToggle }: { node: MapNode; open: boolean; 
       <span className="tree-name">{node.label}</span>
       <span className="tree-meta">{plural(node.fileCount, 'file')}</span>
       {node.role === 'changed' && <span className="tree-marker">{plural(node.changedFiles ?? 0, 'changed file')}</span>}
-      {node.role === 'dependent' && <span className="tree-meta">depends on a change</span>}
+      {node.role === 'dependent' && <span className="tree-meta">Possible dependent</span>}
     </button>
   );
 }
@@ -167,8 +170,9 @@ function PackageDetail({
     <section className="package-detail" aria-label={`Files of ${node.label}`} data-package-detail={node.id}>
       <h3 tabIndex={-1} ref={heading}>{node.label}</h3>
       <p>{node.id}</p>
-      {uses.length > 0 && <p>Imports {uses.join(', ')}</p>}
-      {usedBy.length > 0 && <p>Imported by {usedBy.join(', ')}</p>}
+      {uses.length > 0 && <p>Detected references to: {uses.join(', ')}</p>}
+      {usedBy.length > 0 && <p>Detected references from: {usedBy.join(', ')}</p>}
+      {uses.length === 0 && usedBy.length === 0 && <p>No package links detected for this package in this map.</p>}
       {failed && <p role="status">{paths.length ? 'The next files could not be read.' : 'The files of this package could not be read.'} Retry to continue.</p>}
       <ul className="package-files">
         {ordered.map((path) => {
