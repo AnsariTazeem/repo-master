@@ -10,6 +10,7 @@ const describe = (repository: RepositorySummaryRecord) => ({
   owner: repository.owner,
   name: repository.name,
   defaultBranch: repository.defaultBranch,
+  ...(repository.branch ? { branch: repository.branch } : {}),
   status: !repository.status || repository.status === 'active' ? 'ready' : repository.status,
   ...(repository.failureReason ? { failureReason: repository.failureReason } : {}),
   ...(repository.headRevision ? { headRevision: repository.headRevision } : {}),

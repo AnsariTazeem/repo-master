@@ -31,7 +31,7 @@ export function LandedMap({
 }: {
   repository?: RepositorySummary;
   merge?: MergeRecord;
-  /** Default branch head, read from the newest recorded merge. */
+  /** Recorded tracked-branch revision, or the newest merge for older imports. */
   head?: Loadable<string | undefined>;
   inventory?: Loadable<MergeInventory>;
   selectedPath?: string;
@@ -95,7 +95,7 @@ export function LandedMap({
     );
   } else if (headUnavailable || repositoryFiles?.state === 'error') {
     body = (
-      <Notice title="Repository map unavailable">The tree of the default branch could not be read from the local Git data. Reload the page, or add the repository again if this continues.</Notice>
+      <Notice title="Repository map unavailable">The recorded revision could not be read from the local Git data. Reload the page, or add the repository again if this continues.</Notice>
     );
   } else if (!revision || !repositoryFiles || repositoryFiles.state === 'loading') {
     body = <Skeleton label="Reading the repository tree…" rows={5} />;
@@ -104,7 +104,7 @@ export function LandedMap({
     if (sample.unreadDirectories || sample.unvisitedDirectories || sample.omittedEntries || sample.fileLimitReached) {
       body = <Notice title="No files in this map sample">Some folders were not read. Use Explorer to open a folder directly.</Notice>;
     } else {
-      body = <p role="status">The default branch has no files to map.</p>;
+      body = <p role="status">The recorded revision has no files to map.</p>;
     }
   } else {
     const open = merge ? onOpenDiff : onSelectPath;

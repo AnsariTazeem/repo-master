@@ -34,6 +34,8 @@ export interface RepositorySummary {
   owner: string;
   name: string;
   defaultBranch: string;
+  /** Explicitly recorded tracked branch, separate from the upstream default. */
+  branch?: string;
   /** Opaque cache-only scope; never displayed or accepted as authorization. */
   accessScope?: string;
   accessRemainingMs?: number;

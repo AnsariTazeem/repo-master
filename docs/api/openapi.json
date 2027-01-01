@@ -4132,7 +4132,8 @@
             ]
           },
           "branch": {
-            "type": "string"
+            "type": "string",
+            "description": "Recorded tracked branch, when available; distinct from the upstream defaultBranch."
           },
           "failureReason": {
             "type": "string"

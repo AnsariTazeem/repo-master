@@ -6,7 +6,8 @@ import { scrollRowIntoView } from '../file-graph.ts';
 import { buildExplorerRows, filterExplorerRows } from '../workspace-panels.ts';
 import { type Loadable } from '../hooks.ts';
 import { statusLabels } from '../format.ts';
-import { explorerHeading } from '../explorer-source.ts';
+import { explorerHeading, shortHead } from '../explorer-source.ts';
+import { repositoryBranchDisplay } from '../repository-branch.ts';
 import { FullTree } from './full-tree.tsx';
 import { Skeleton } from './states.tsx';
 import { useWorkspace, workspaceStore } from '../store.ts';
@@ -32,7 +33,7 @@ export function Explorer({
   repository?: RepositorySummary;
   merge?: MergeRecord;
   inventory?: Loadable<MergeInventory>;
-  /** Default branch head, read while no PR is selected. */
+  /** Recorded revision, read while no PR is selected. */
   head?: Loadable<string | undefined>;
   /** Reloads the repository tree after a failed read. */
   onRetry?: () => void;
@@ -73,10 +74,15 @@ export function Explorer({
         </p>
       );
     }
-    const heading = explorerHeading({ branch: repository.defaultBranch, head: head.value });
+    const branch = repositoryBranchDisplay(repository);
+    const heading = explorerHeading({ branch: branch.label, head: head.value });
+    const description = branch.description + '; recorded revision ' + head.value;
     return (
       <div className="explorer">
-        <h3 className="explorer-heading" aria-label={heading} title={heading}><GitBranch size={14} aria-hidden="true" /><span className="branch-name">{repository.defaultBranch}</span></h3>
+        <h3 className="explorer-heading explorer-branch-heading" aria-label={description} title={description}>
+          <GitBranch size={14} aria-hidden="true" /><span className="branch-name">{branch.label}</span>
+          <code className="explorer-revision" title={head.value}>Recorded {shortHead(head.value)}</code>
+        </h3>
         <FullTree key={head.value} repository={repository} revision={head.value} label={`Files at ${heading}`} files={[]} onSelectPath={onSelectPath} />
         <p className="explorer-hint">Open a merged PR to see its changed files.</p>
       </div>
@@ -84,7 +90,7 @@ export function Explorer({
   }
   if (!inventory || inventory.state === 'loading') return <Skeleton label="Reading the changed paths…" rows={6} />;
   if (!files) return <p role="status">The file tree is unavailable because the comparison for this merge is unavailable.</p>;
-  const heading = explorerHeading({ merge: merge.number, branch: repository.defaultBranch, landed: merge.landed, submitted: merge.basis === 'submitted-patch' });
+  const heading = explorerHeading({ merge: merge.number, branch: repositoryBranchDisplay(repository).label, landed: merge.landed, submitted: merge.basis === 'submitted-patch' });
   const modes = (
     <>
     <div className="explorer-head">

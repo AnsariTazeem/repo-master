@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { repositoryBranchDisplay } from '../repository-branch.ts';
 import { ArrowRight, ChevronRight, GitBranch, LoaderCircle, Trash2 } from 'lucide-react';
 import { addRepository, removeRepository, verifySavedRepository, type RepositorySummary, type SavedRepositoryAddress } from '../api.ts';
 import { repositoryAccessCurrent } from '../repository-access.ts';
@@ -266,9 +267,9 @@ export function StartPage({
                   <summary>
                     <ChevronRight size={14} aria-hidden="true" /> Specify branch
                   </summary>
-                  <label htmlFor={branchId}>Branch</label>
+                  <label htmlFor={branchId}>{known?.branch ? 'Recorded branch' : known ? 'Branch metadata' : 'Branch'}</label>
                   {known ? (
-                    <input id={branchId} className="start-input" type="text" readOnly value={known.defaultBranch} />
+                    <input id={branchId} className="start-input" type="text" readOnly value={repositoryBranchDisplay(known).label} title={repositoryBranchDisplay(known).description} />
                   ) : (
                     <input
                       id={branchId}
@@ -342,8 +343,8 @@ export function StartPage({
                     aria-label={row.kind==='saved'?`${row.saved.state==='needs-reimport'?'Reimport':'Verify'} ${row.id}`:undefined}
                     onClick={() => row.kind==='current'?open(row.id):void openSaved(row.saved)}>
                     <span className="repository-card-name" title={row.id}>{row.id}</span>
-                    <span className="repository-card-meta">
-                      <GitBranch size={12} aria-hidden="true" /> {row.kind==='current'?row.repository.defaultBranch:row.saved.branch??'Saved'}
+                    <span className="repository-card-meta" title={row.kind === 'current' ? repositoryBranchDisplay(row.repository).description : undefined}>
+                      <GitBranch size={12} aria-hidden="true" /> {row.kind==='current'?repositoryBranchDisplay(row.repository).label:row.saved.branch??'Saved'}
                     </span>
                     <span className={`repository-card-status status-${row.kind==='current'?row.repository.status:'queued'}`}>{row.kind==='current'?repositoryStatusLabel(row.repository):row.saved.state==='needs-reimport'?'Reimport required':'Verify again'}</span>
                   </button>
