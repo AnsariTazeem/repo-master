@@ -176,6 +176,7 @@ export function ImpactPanel({
       </h3>
       <ul>
         {group.items.map((item) => {
+          const label = item.name + ' in ' + item.path;
           const endpointSelected = selection?.endpoint === item.endpoint;
           const pressed = endpointSelected && (item.dependent ? selection?.dependent === item.dependent : !selection?.dependent);
           return (
@@ -185,14 +186,15 @@ export function ImpactPanel({
                 className={item.dependent ? 'impact-dependent-button' : 'impact-endpoint'}
                 data-finding={item.name}
                 aria-expanded={pressed}
-                aria-label={`${pressed ? 'Hide' : 'Show'} evidence for ${item.name}`}
+                aria-label={`${pressed ? 'Hide' : 'Show'} evidence for ${label}`}
                 title={item.path}
                 onClick={() => onSelect(pressed ? undefined : item.dependent ? { endpoint: item.endpoint, dependent: item.dependent, edge: 0 } : { endpoint: item.endpoint })}
               >
                 <span className="finding-name">{item.name}</span> <span className="impact-tag">{item.reason}</span>
                 <span className="impact-disclosure">{pressed ? 'Hide evidence' : 'Show evidence'}</span>
+                <code className="impact-item-path">{item.path}</code>
               </button>
-              <button type="button" className="impact-focus" aria-label={`Show ${item.name} on the map`} onClick={() => {
+              <button type="button" className="impact-focus" aria-label={`Show on map: ${label}`} onClick={() => {
                 onSelect({ endpoint: item.endpoint, dependent: item.dependent, edge: item.dependent ? 0 : undefined });
                 onFocus(item.path);
               }}>

@@ -118,7 +118,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     await row('changed').getByRole('button', { name: 'View changed files' }).click();
     await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
     await dock.getByRole('tab', { name: 'Impact' }).click();
-    await dock.getByRole('button', { name: 'Show evidence for Checkout', exact: true }).click();
+    await dock.getByRole('button', { name: 'Show evidence for Checkout in checkout.ts', exact: true }).click();
     const evidence = dock.getByRole('region', { name: 'Impact evidence for Checkout' });
     await evidence.getByText("return validName('order');", { exact: false }).waitFor();
     await evidence.getByText('Call in source', { exact: true }).first().waitFor();
@@ -131,12 +131,12 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     ok(links.includes(`${ownerUrl}/blob/${landed}/checkout.ts#L3`), 'call site link is pinned to the selected PR, not HEAD');
     ok(links.some(href => href.startsWith(`${ownerUrl}/blob/${before}/validate.ts#L`)), 'the changed lines include the before side');
     ok(links.some(href => href.startsWith(`${ownerUrl}/blob/${landed}/validate.ts#L`)), 'the changed lines include the landed side');
-    const showIndirect = dock.getByRole('button', { name: 'Show evidence for submitCart', exact: true });
+    const showIndirect = dock.getByRole('button', { name: 'Show evidence for submitCart in shell.ts', exact: true });
     await showIndirect.focus();
     await page.keyboard.press('Enter');
     const indirect = dock.getByRole('region', { name: 'Impact evidence for submitCart' });
     await indirect.getByText('return Checkout();', { exact: false }).first().waitFor();
-    await dock.getByRole('button', { name: 'Show evidence for checkOrder', exact: true }).click();
+    await dock.getByRole('button', { name: 'Show evidence for checkOrder in tests/order.test.ts', exact: true }).click();
     const testFile = dock.getByRole('region', { name: 'Impact evidence for checkOrder' });
     await testFile.getByRole('heading', { name: 'Suggested checks' }).waitFor();
     const suggestion = testFile.getByRole('region', { name: 'Suggested checks' });
@@ -145,7 +145,7 @@ test('a pasted GitHub PR opens its own evidence, without replacing the repositor
     doesNotMatch(await testFile.innerText(), /tests? (?:passed|failed)|verified by CI/i);
 
     await page.setViewportSize({ width: 375, height: 812 });
-    await dock.getByRole('button', { name: 'Show evidence for preview.ts', exact: true }).click();
+    await dock.getByRole('button', { name: 'Show evidence for preview.ts in preview.ts', exact: true }).click();
     const file = dock.getByRole('region', { name: 'Impact evidence for preview.ts' });
     await file.getByText('File reference only', { exact: true }).first().waitFor();
     await file.getByText("import './theme.css';", { exact: false }).first().waitFor();
