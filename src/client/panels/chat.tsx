@@ -46,8 +46,6 @@ function highlightPath(path: string | undefined) {
   });
 }
 
-const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-
 function CitationChips({ citations, onOpenDiff, onSource, hasDiff }: { citations: Citation[]; onOpenDiff?: (citation: Citation) => void; onSource: (citation: Citation) => void; hasDiff: (path: string) => boolean }) {
   if (!citations.length) return null;
   return (
@@ -72,7 +70,7 @@ function CitationChips({ citations, onOpenDiff, onSource, hasDiff }: { citations
                 onBlur={() => highlightPath(undefined)}
               >
                 <span className="citation-id">[{citation.id}]</span>
-                <span className="citation-name">{baseName(citation.path)}:{citation.startLine}</span>
+                <span className="citation-name">{label}</span>
                 <span className="citation-target">{destination}{!openDiff && ' ↗'}</span>
               </button>
             </li>

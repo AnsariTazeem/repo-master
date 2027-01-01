@@ -273,6 +273,10 @@
 .notebook-chat .citation-name {
   min-width: 0;
   max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .notebook-chat .citation-target {
   margin-left: auto;
