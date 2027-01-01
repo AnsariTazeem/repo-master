@@ -773,3 +773,69 @@ test('package file pages retain evidence and retry the same offset after failure
     await context.close();
   }
 });
+
+
+test('Explorer keeps the exact landed tree reachable for an available zero-change PR', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'README.md': 'original',
+    'src/stable.ts': 'export const stable = 1;',
+  }, { 'README.md': 'temporary' }, { 'README.md': 'original' }, { 'README.md': 'later' });
+  const repository = { ...fixture.repository([[7, 0, 2], [8, 2, 3]]), status: 'ready', branch: 'main', headRevision: fixture.commits[3] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  await context.addInitScript(() => {
+    const opened: { url: string; target?: string; features?: string }[] = [];
+    Object.defineProperty(window, '__sourceOpenCalls', { value: opened });
+    Object.defineProperty(window, 'open', { configurable: true, value: (source?: string | URL, target?: string, features?: string) => {
+      opened.push({ url: String(source), target, features });
+      return null;
+    } });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  try {
+    ok(fixture.commits[0] !== fixture.commits[2] && fixture.commits[2] !== fixture.commits[3]);
+    const response = await context.request.get(url + '/api/repositories/acme/app/merges/7/inventory');
+    strictEqual(response.ok(), true);
+    const inventory = await response.json() as { state: string; comparison: { before: string; landed: string }; files: unknown[] };
+    strictEqual(inventory.state, 'available');
+    deepStrictEqual(inventory.comparison, { before: fixture.commits[0], landed: fixture.commits[2] });
+    deepStrictEqual(inventory.files, []);
+    await page.goto(url + '/r/acme/app/pull/7/diff');
+    const report = page.getByRole('region', { name: 'Report dock' });
+    await report.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await report.getByText('The pinned revisions have identical trees.', { exact: true }).waitFor();
+    const explorer = page.getByRole('complementary', { name: 'Repository navigation' });
+    await explorer.getByRole('tab', { name: 'Explorer', exact: true }).click();
+    const identical = explorer.getByText('The pinned revisions have identical trees.', { exact: true });
+    await identical.waitFor();
+    const changedMode = explorer.getByRole('button', { name: 'Changed files', exact: true });
+    const allMode = explorer.getByRole('button', { name: 'All files', exact: true });
+    strictEqual(await changedMode.getAttribute('aria-pressed'), 'true');
+    await explorer.getByRole('button', { name: 'Back to repository', exact: true }).waitFor();
+    await allMode.press('Enter');
+    await identical.waitFor({ state: 'hidden' });
+    const tree = explorer.locator('.explorer-viewport');
+    await tree.getByRole('button', { name: 'src', exact: true }).click();
+    const source = tree.getByRole('button', { name: 'Open source for src/stable.ts on GitHub (new tab)', exact: true });
+    await source.press('Enter');
+    const opened = await page.evaluate(() => Reflect.get(window, '__sourceOpenCalls') as
+      { url: string; target?: string; features?: string }[]);
+    deepStrictEqual(opened, [{ url: 'https://github.com/acme/app/blob/' + fixture.commits[2] + '/src/stable.ts', target: '_blank', features: 'noopener,noreferrer' }]);
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/diff');
+    await report.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await changedMode.click();
+    await identical.waitFor();
+    strictEqual(await tree.count(), 0);
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7/diff');
+  } finally {
+    await context.close();
+  }
+});
