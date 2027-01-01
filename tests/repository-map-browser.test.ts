@@ -908,6 +908,117 @@ test('a recorded non-default branch stays literal from history to its pinned Exp
 });
 
 
+test('a transient patch failure can be retried without leaving the selected PR file', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'src/a.ts': 'export function alpha() {\n  return 1;\n}\n',
+    'src/b.ts': 'export function beta() {\n  return 10;\n}\n',
+  }, {
+    'src/a.ts': 'export function alpha() {\n  return 2;\n}\n',
+    'src/b.ts': 'export function beta() {\n  return 20;\n}\n',
+  });
+  const store = openStore(':memory:', [fixture.repository([[7, 0, 1]])]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory, graph: store.graph });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  // The spatial map independently reads a selected patch for its line counts.
+  // Use the real 2D fallback so these requests measure the Diff panel alone.
+  await context.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+        return type === 'webgl' || type === 'webgl2' ? null : Reflect.apply(getContext, this, [type, ...args]);
+      },
+    });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const reads: string[] = [];
+  let releaseRetry!: () => void;
+  const retryGate = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  const diffAddress = (path: string) => '/r/acme/app/pull/7/diff?file=' + encodeURIComponent(path);
+  const isDiff = (target: URL, path: string) => target.pathname === '/r/acme/app/pull/7/diff' && target.searchParams.get('file') === path;
+  try {
+    const inventoryResponse = await context.request.get(url + '/api/repositories/acme/app/merges/7/inventory');
+    strictEqual(inventoryResponse.ok(), true);
+    const inventory = await inventoryResponse.json();
+    strictEqual(inventory.state, 'available');
+    deepStrictEqual(inventory.comparison, { before: fixture.commits[0], landed: fixture.commits[1] });
+    deepStrictEqual(inventory.files, [{ status: 'M', path: 'src/a.ts' }, { status: 'M', path: 'src/b.ts' }]);
+
+    await page.route('**/api/repositories/acme/app/merges/7/files?**', async (route) => {
+      strictEqual(route.request().method(), 'GET');
+      const path = new URL(route.request().url()).searchParams.get('path');
+      ok(path === 'src/a.ts' || path === 'src/b.ts');
+      reads.push(path);
+      const attempt = reads.filter((read) => read === path).length;
+      if (path === 'src/a.ts' && attempt === 1) return route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } });
+      if (path === 'src/a.ts' && attempt === 2) await retryGate;
+      return route.continue();
+    });
+
+    await page.goto(url + diffAddress('src/a.ts'));
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    const diff = dock.getByRole('tab', { name: 'Diff', selected: true });
+    await diff.waitFor();
+    await page.locator('.map3d-list .repository-map').waitFor();
+    const patch = dock.locator('section.hunks');
+    const a = dock.getByRole('button', { name: 'src/a.ts', exact: true });
+    const b = dock.getByRole('button', { name: 'src/b.ts', exact: true });
+    const retry = patch.getByRole('button', { name: 'Retry patch', exact: true });
+    await patch.getByText('The patch service could not be reached.', { exact: true }).waitFor();
+    await retry.waitFor();
+    strictEqual(await patch.locator('h2 code').textContent(), 'src/a.ts');
+    strictEqual(await a.getAttribute('aria-pressed'), 'true');
+    strictEqual(await retry.getAttribute('aria-disabled'), 'false');
+    deepStrictEqual(reads, ['src/a.ts']);
+
+    const retryRequest = page.waitForRequest(request => {
+      const target = new URL(request.url());
+      return target.origin === url && target.pathname === '/api/repositories/acme/app/merges/7/files'
+        && target.searchParams.get('path') === 'src/a.ts';
+    });
+    await retry.press('Enter');
+    await retryRequest;
+    strictEqual(await retry.getAttribute('aria-disabled'), 'true');
+    strictEqual(await retry.evaluate(button => button === document.activeElement), true);
+    await retry.press('Enter');
+    strictEqual(await a.getAttribute('aria-pressed'), 'true');
+    ok(isDiff(new URL(page.url()), 'src/a.ts'));
+    releaseRetry();
+
+    const added = patch.locator('.line-add .line-text code');
+    const removed = patch.locator('.line-remove .line-text code');
+    await added.filter({ hasText: 'return 2;' }).waitFor();
+    deepStrictEqual((await added.allTextContents()).map(line => line.trim()), ['return 2;']);
+    deepStrictEqual((await removed.allTextContents()).map(line => line.trim()), ['return 1;']);
+    await retry.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.matches('section.hunks[tabindex="-1"]'));
+    deepStrictEqual(reads, ['src/a.ts', 'src/a.ts'], 'one initial read and one deliberate retry');
+    strictEqual(await a.getAttribute('aria-pressed'), 'true');
+    await diff.waitFor();
+    ok(isDiff(new URL(page.url()), 'src/a.ts'));
+
+    await b.click();
+    await page.waitForURL(target => isDiff(target, 'src/b.ts'));
+    await added.filter({ hasText: 'return 20;' }).waitFor();
+    deepStrictEqual((await added.allTextContents()).map(line => line.trim()), ['return 20;']);
+    deepStrictEqual((await removed.allTextContents()).map(line => line.trim()), ['return 10;']);
+    strictEqual(await b.getAttribute('aria-pressed'), 'true');
+    strictEqual(await retry.count(), 0);
+    deepStrictEqual(reads, ['src/a.ts', 'src/a.ts', 'src/b.ts']);
+  } finally {
+    releaseRetry();
+    await context.close();
+  }
+});
+
+
 test('the 2D map retries the displayed folder and opens exact source and PR Diff', async (t) => {
   const fixture = createMergeRepo(t, {
     'README.md': 'original',

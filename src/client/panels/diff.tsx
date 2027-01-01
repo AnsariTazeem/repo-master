@@ -117,31 +117,51 @@ export function DiffInventory({
 const markers = { context: ' ', add: '+', remove: '-' } as const;
 const kindLabels = { context: 'Unchanged', add: 'Added', remove: 'Removed' } as const;
 
-export function FileHunks({
-  repository,
-  merge,
-  path,
-  status,
-}: {
+interface FileHunksProps {
   repository: RepositorySummary;
   merge: MergeRecord;
   path: string;
   status?: ChangedPath['status'];
-}) {
-  const patch = useLoad(
-    (signal) => readFilePatch(repository, merge.number, path, signal),
-    `patch:${repository.id}:${merge.number}:${path}`,
-  );
+}
+
+export function FileHunks(props: FileHunksProps) {
+  const { repository, merge, path } = props;
+  const scope = JSON.stringify([repository.id, merge.number, merge.before, merge.landed, path]);
+  return <FileHunksSelection key={scope} scope={scope} {...props} />;
+}
+
+function FileHunksSelection({ repository, merge, path, status, scope }: FileHunksProps & { scope: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const retried = useRef<number | undefined>(undefined);
+  const section = useRef<HTMLElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const patch = useLoad(async (signal) => {
+    const result = await readFilePatch(repository, merge.number, path, signal);
+    // Move focus before the retry control disappears, but only if the reader still owns it.
+    if (attempt > 0 && !signal.aborted && retryButton.current && document.activeElement === retryButton.current) {
+      section.current?.focus();
+    }
+    return result;
+  }, scope + ':' + attempt);
+  const retrying = attempt > 0 && (!patch || patch.state === 'loading');
+  const retry = () => {
+    if (patch?.state !== 'error' || retried.current === attempt) return;
+    retried.current = attempt;
+    setAttempt(attempt + 1);
+  };
   let body;
-  if (!patch || patch.state === 'loading') body = <Skeleton label="Reading the patch…" rows={6} />;
-  else if (patch.state === 'error') {
+  if (retrying || patch?.state === 'error') {
     body = (
       <div className="unavailable" role="status">
-        <strong>Patch unavailable</strong>
-        <p>The patch service could not be reached.</p>
+        <strong>{retrying ? 'Reading the patch…' : 'Patch unavailable'}</strong>
+        <p>{retrying ? 'Retrying the selected file.' : 'The patch service could not be reached.'}</p>
+        <button ref={retryButton} type="button" aria-label="Retry patch" aria-disabled={retrying} onClick={retry}>
+          {retrying ? 'Retrying…' : 'Retry patch'}
+        </button>
       </div>
     );
-  } else if (patch.value.state === 'binary') {
+  } else if (!patch || patch.state === 'loading') body = <Skeleton label="Reading the patch…" rows={6} />;
+  else if (patch.value.state === 'binary') {
     body = (
       <p role="status" className="binary-row" data-binary="true">
         Binary file, {sizeLabel(patch.value.sizes.before)} → {sizeLabel(patch.value.sizes.after)}
@@ -161,7 +181,7 @@ export function FileHunks({
   }
 
   return (
-    <section className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
+    <section ref={section} className="hunks" aria-labelledby="hunks-heading" tabIndex={-1}>
       <h2 id="hunks-heading">
         Patch{status && <span className={`status status-${status}`}> {statusLabels[status]}</span>}{' '}
         <code>{path}</code>
