@@ -84,9 +84,6 @@ export function Explorer({
   }
   if (!inventory || inventory.state === 'loading') return <Skeleton label="Reading the changed paths…" rows={6} />;
   if (!files) return <p role="status">The file tree is unavailable because the comparison for this merge is unavailable.</p>;
-  if (!files.length) return <p role="status">The pinned revisions have identical trees.</p>;
-
-  const rows = filterExplorerRows(buildExplorerRows(repository.name, files), query);
   const heading = explorerHeading({ merge: merge.number, branch: repository.defaultBranch, landed: merge.landed, submitted: merge.basis === 'submitted-patch' });
   const modes = (
     <>
@@ -108,6 +105,15 @@ export function Explorer({
       </div>
     );
   }
+  if (!files.length) {
+    return (
+      <div className="explorer">
+        {modes}
+        <p role="status">The pinned revisions have identical trees.</p>
+      </div>
+    );
+  }
+  const rows = filterExplorerRows(buildExplorerRows(repository.name, files), query);
   return (
     <div className="explorer">
       {modes}
