@@ -677,3 +677,99 @@ test('Overview opens only the exact direct Impact evidence for the chosen symbol
     await context.close();
   }
 });
+
+
+test('package file pages retain evidence and retry the same offset after failures', async (t) => {
+  const fixture = createMergeRepo(t, {
+    'packages/core/a.ts': 'export const a = 1;',
+    'packages/core/b.ts': 'export const b = 1;',
+    'packages/core/c.ts': 'export const c = 1;',
+  }, { 'packages/core/a.ts': 'export const a = 2;' });
+  const repository = { ...fixture.repository([[7, 0, 1]]), status: 'ready', branch: 'main', headRevision: fixture.commits[1] };
+  const store = openStore(':memory:', [repository]);
+  const visitor = newVisitorId();
+  store.add(visitor, 'acme', 'app');
+  // Small real file pages; the synthetic large-map response selects the package presentation.
+  const server = createApp({ store, visitors: store, gitRoot: fixture.root, clientRoot: client.directory,
+    graph: store.graph, mapNodeCap: 2 });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await server.close(); store.close(); });
+  const url = 'http://127.0.0.1:' + (server.server.address() as AddressInfo).port;
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
+  await context.addCookies([{ name: visitorCookieName, value: visitor, url }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const offsets: number[] = [];
+  const attempts = new Map<number, number>();
+  let releaseRetry!: () => void;
+  const retryGate = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  try {
+    await page.route('**/map?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      strictEqual(query.get('revision'), fixture.commits[1]);
+      const pkg = { id: 'packages/core', label: 'Core', kind: 'package', fileCount: 20_221 };
+      await route.fulfill({ json: { repository: 'acme/app', revision: fixture.commits[1], totalFiles: 20_221, totalPackages: 1, edges: [],
+        nodes: [query.has('merge') ? { ...pkg, role: 'changed', highlighted: true, changedFiles: 1 } : pkg] } });
+    });
+    await page.route('**/map/files?**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      strictEqual(route.request().method(), 'GET');
+      strictEqual(query.get('revision'), fixture.commits[1]);
+      strictEqual(query.get('package'), 'packages/core');
+      const offset = Number(query.get('offset'));
+      ok(offset === 0 || offset === 2);
+      offsets.push(offset);
+      const attempt = (attempts.get(offset) ?? 0) + 1;
+      attempts.set(offset, attempt);
+      if (attempt === 1) {
+        await route.fulfill({ status: 503, json: { error: 'The package file listing did not finish. Try again.' } });
+        return;
+      }
+      if (offset === 2) await retryGate;
+      // Successful responses come from the real local Git read and page size.
+      await route.continue();
+    });
+    await page.goto(url + '/r/acme/app/pull/7');
+    const detail = page.getByRole('region', { name: 'Files of Core', exact: true });
+    const changed = detail.getByRole('button', { name: 'a.ts, modified file', exact: true });
+    const rows = detail.locator('.package-files > li');
+    const retry = detail.getByRole('button', { name: 'Retry files', exact: true });
+    const more = detail.getByRole('button', { name: 'Show more files', exact: true });
+    await retry.waitFor();
+    await changed.waitFor();
+    deepStrictEqual(await rows.allTextContents(), ['a.ts']);
+    await retry.press('Enter');
+    await more.waitFor();
+    deepStrictEqual(await rows.allTextContents(), ['a.ts', 'b.ts']);
+    strictEqual(await more.evaluate((button) => button === document.activeElement), true);
+    await more.press('Enter');
+    await retry.waitFor();
+    deepStrictEqual(await rows.allTextContents(), ['a.ts', 'b.ts']);
+    await changed.waitFor();
+    const retryRequest = page.waitForRequest((request) => {
+      const target = new URL(request.url());
+      return target.origin === url && target.pathname.endsWith('/map/files') && target.searchParams.get('offset') === '2';
+    });
+    await retry.press('Enter');
+    await retryRequest;
+    await detail.locator('button.explorer-more[aria-disabled="true"]').waitFor();
+    strictEqual(await retry.getAttribute('aria-disabled'), 'true');
+    await retry.press('Enter');
+    deepStrictEqual(await rows.allTextContents(), ['a.ts', 'b.ts']);
+    releaseRetry();
+    await rows.filter({ hasText: 'c.ts' }).waitFor();
+    deepStrictEqual(await rows.allTextContents(), ['a.ts', 'b.ts', 'c.ts']);
+    await retry.waitFor({ state: 'hidden' });
+    strictEqual(await more.count(), 0);
+    deepStrictEqual(offsets, [0, 0, 2, 2]);
+    await page.waitForFunction(() => document.activeElement?.matches('.package-detail[data-package-detail="packages/core"] h3'));
+    strictEqual(new URL(page.url()).pathname, '/r/acme/app/pull/7');
+    await changed.click();
+    const dock = page.getByRole('region', { name: 'Report dock' });
+    await dock.getByRole('tab', { name: 'Diff', selected: true }).waitFor();
+    await page.waitForURL((target) => target.pathname === '/r/acme/app/pull/7/diff' && target.searchParams.get('file') === 'packages/core/a.ts');
+  } finally {
+    releaseRetry();
+    await context.close();
+  }
+});
