@@ -252,7 +252,7 @@ function parseSeal(raw: string, m: Meta, cp: Checkpoint): SealedStructuralCandid
 }
 function dataVersion(db: DatabaseSync): number { return counter(db.prepare('PRAGMA data_version').get()?.data_version); }
 type ActiveMetadataRequest = {
-  request: MetadataRequest; signal?: AbortSignal; permit?: StructuralMetadataReadPermit; denied?: boolean; checking?: boolean;
+  request: MetadataRequest; signal?: AbortSignal; permit?: StructuralMetadataReadPermit; denied?: boolean; checking?: boolean; authorityChecking?: boolean;
 };
 
 /** Dedicated disposable candidate only, not production Store or a default runtime.
@@ -367,14 +367,24 @@ export class StructuralShadow {
     } catch (error) { this.nativeCustodyLost = true; throw error; }
   }
   private check(): Meta {
-    requireStructural(!this.closed, 'staging scope/fence invalid');
-    this.checkNativeCustody();
-    requireStructural(this.authority(this.scope, this.attempt) === true, 'staging scope/fence invalid');
-    this.checkNativeCustody();
-    requireStructural(sameMarker(markerOf(this.directory), this.marker), 'staging marker physical identity changed');
-    const m = readMeta(this.db); stateShape(m, this.marker, this.scope);
-    requireStructural(m.attempt === this.attempt, 'staging attempt superseded');
-    this.checkNativeCustody(); return m;
+    const active = this.scope.fence !== undefined ? this.activeMetadata : undefined;
+    if (active?.authorityChecking) { active.denied = true; requireStructural(false, 'metadata permit authority reentry'); }
+    if (active) active.authorityChecking = true;
+    try {
+      requireStructural(!this.closed, 'staging scope/fence invalid');
+      this.checkNativeCustody();
+      requireStructural(!active?.denied, 'metadata read permit no longer current');
+      requireStructural(this.authority(this.scope, this.attempt) === true, 'staging scope/fence invalid');
+      this.checkNativeCustody();
+      requireStructural(!active?.denied, 'metadata read permit no longer current');
+      requireStructural(sameMarker(markerOf(this.directory), this.marker), 'staging marker physical identity changed');
+      const m = readMeta(this.db); stateShape(m, this.marker, this.scope);
+      requireStructural(m.attempt === this.attempt, 'staging attempt superseded');
+      this.checkNativeCustody(); return m;
+    } catch (error) {
+      if (active) active.denied = true;
+      throw error;
+    } finally { if (active) active.authorityChecking = false; }
   }
   private tx<T>(write: (m: Meta) => T, signal?: AbortSignal): T {
     this.check(); signal?.throwIfAborted(); this.db.exec('BEGIN IMMEDIATE');
@@ -399,7 +409,7 @@ export class StructuralShadow {
     const active = this.activeMetadata;
     requireStructural(this.busy && !this.closed && active && !active.denied, 'metadata request not selected by this owned traversal');
     requireStructural(this.scope.fence !== undefined, 'native metadata requires an active workspace fence');
-    if (active.checking) { active.denied = true; requireStructural(false, 'metadata permit authority reentry'); }
+    if (active.checking || active.authorityChecking) { active.denied = true; requireStructural(false, 'metadata permit authority reentry'); }
     active.checking = true;
     try {
       requireStructural(scopeKey(scope) === this.marker.scopeKey && attemptToken(attempt) === this.attempt &&
@@ -412,7 +422,7 @@ export class StructuralShadow {
           requireStructural(!active.denied, 'metadata read permit no longer current');
         } catch (error) { active.denied = true; throw error; }
         const assertCurrent = () => {
-          if (active.checking) { active.denied = true; requireStructural(false, 'metadata permit authority reentry'); }
+          if (active.checking || active.authorityChecking) { active.denied = true; requireStructural(false, 'metadata permit authority reentry'); }
           active.checking = true;
           try {
             requireStructural(this.activeMetadata === active && this.busy && !this.closed && !active.denied,

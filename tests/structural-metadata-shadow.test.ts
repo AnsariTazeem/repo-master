@@ -557,3 +557,34 @@ for(const phase of ['initialization','validation'] as const)test('native permit 
     await finish(s,good.read);equal(s.receipt().rows,14);
   }finally{s.close();}
 });
+
+
+for(const reentry of ['permit','progress'] as const)test('shared authority evaluation fails closed before the native header when a callback reenters '+reentry,async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'1'};
+  let s!:StructuralShadow,armed=false,seen=0;
+  const currentAuthority=()=>{if(armed){armed=false;seen++;
+    if(reentry==='permit')throws(()=>s.metadataPermit(scope,'one',{oid:x.revision,type:'commit'}),/authority reentry/);
+    else throws(()=>s.progress(),/authority reentry/);
+  }return true;};
+  s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority});
+  const before=s.progress(),r=reader(x.f);armed=true;
+  try{await rejects(s.step(r.read),/permit no longer current/);equal(seen,1);equal(r.headers.length,0);equal(r.bodies.length,0);
+    deepEqual(s.progress(),before);throws(()=>s.receipt());
+    const good=reader(x.f,{header(req,h){s.metadataPermit(scope,'one',req).assertCurrent();return h;}});
+    await finish(s,good.read);equal(s.receipt().rows,14);
+  }finally{s.close();}
+});
+test('a caught shared authority denial permanently invalidates the active permit even after the authority recovers',async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'1'};let valid=true;
+  const s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority:()=>valid});
+  const before=s.progress();let held:StructuralMetadataReadPermit|undefined;
+  const r=reader(x.f,{header(req,h){held=s.metadataPermit(scope,'one',req);valid=false;
+    throws(()=>s.progress(),/staging scope\/fence invalid/);valid=true;
+    throws(()=>held!.assertCurrent(),/permit no longer current/);return h;
+  }});
+  try{await rejects(s.step(r.read),/permit no longer current/);ok(held);deepEqual(s.progress(),before);throws(()=>s.receipt());
+    throws(()=>held!.assertCurrent(),/permit no longer current/);
+    const good=reader(x.f,{header(req,h){s.metadataPermit(scope,'one',req).assertCurrent();return h;}});
+    await finish(s,good.read);equal(s.receipt().rows,14);
+  }finally{s.close();}
+});
