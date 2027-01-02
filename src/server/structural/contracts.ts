@@ -5,10 +5,19 @@ export type StructuralRole = Readonly<{ kind: 'head' } | { kind: 'before' | 'lan
 export type StructuralScope = Readonly<{
   repository: string; upstream: string; artifact: string; workspace: string; branch: string;
   epoch: string; generation: string; role: StructuralRole; revision: string; tree: string;
+  /** Active authorities bind the exact workspace fence; omitted only for historical sealed fixtures. */
+  fence?: string;
 }>;
 export type MetadataType = 'commit' | 'tree';
 export type MetadataRequest = Readonly<{ oid: string; type: MetadataType }>;
 export type MetadataHeader = Readonly<MetadataRequest & { bytes: number }>;
+/** Ephemeral internal authorization for exactly the metadata request selected
+ * by the owning StructuralShadow. It is not a durable receipt, Git residency
+ * proof, or a user/repository grant. assertCurrent must run before native
+ * dispatch and after every asynchronous boundary. */
+export type StructuralMetadataReadPermit = Readonly<{
+  scopeKey: string; request: MetadataRequest; assertCurrent: () => void;
+}>;
 export type MetadataTerminal = Readonly<MetadataHeader & { exactFrame: true; drained: true }>;
 /** The admitted transport owns native framing, bounded reads, cancellation and final drain.
  * This layer cannot itself authorize a repository, start Git, fetch or prove that an injected
@@ -87,7 +96,12 @@ export function captureScope(value: StructuralScope): StructuralScope {
     const pull = counter(roleInput.pull); requireStructural(pull > 0, 'invalid pull');
     role = Object.freeze({ kind: roleInput.kind, pull });
   }
-  return Object.freeze({ repository, upstream, artifact, workspace, branch, epoch, generation, role, revision: value.revision, tree: value.tree });
+  const fence = value.fence;
+  requireStructural(fence === undefined || (typeof fence === 'string' && /^[1-9][0-9]{0,15}$/.test(fence) &&
+    Number.isSafeInteger(Number(fence))), 'invalid exact workspace fence');
+  // Preserve the canonical shape and digest of historical scopes without a fence.
+  return Object.freeze({ repository, upstream, artifact, workspace, branch, epoch, generation, role, revision: value.revision, tree: value.tree,
+    ...(fence === undefined ? {} : { fence }) });
 }
 export function scopeKey(value: StructuralScope): string {
   return structuralHash(JSON.stringify(['raw-structural-shadow-v1', captureScope(value)]));

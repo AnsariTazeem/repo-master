@@ -9,7 +9,7 @@ import {
   type StructuralMode, type StructuralScope, type StructuralStageProgress,
 } from './contracts.ts';
 import { RawTreeFrames, rawTreeEntry, streamMetadata, treeMemberBytes, verifyStructuralCommit, type TreeMember } from './metadata-reader.ts';
-import type { MetadataHeader, StructuralMetadataReader } from './contracts.ts';
+import type { MetadataHeader, MetadataRequest, StructuralMetadataReader, StructuralMetadataReadPermit } from './contracts.ts';
 
 const databaseName = 'structural-shadow.sqlite', markerName = 'structural-shadow.identity.json', appId = 0x52534d31;
 const checkpointBytes = 384 * 1024, sealBytes = 4096;
@@ -251,12 +251,24 @@ function parseSeal(raw: string, m: Meta, cp: Checkpoint): SealedStructuralCandid
   return Object.freeze(exact);
 }
 function dataVersion(db: DatabaseSync): number { return counter(db.prepare('PRAGMA data_version').get()?.data_version); }
+type ActiveMetadataRequest = {
+  request: MetadataRequest; signal?: AbortSignal; permit?: StructuralMetadataReadPermit; denied?: boolean; checking?: boolean;
+};
 
 /** Dedicated disposable candidate only, not production Store or a default runtime.
  * Caller must exclusively own its POSIX directory. Application authority callback
  * is an injected fence; it is not a transaction with the live membership store. */
 export class StructuralShadow {
   private busy = false; private closed = false; private commitVerified = false;
+  // Only one owned reader request at a time. No repository-wide in-memory
+  // discovery set or durable, replayable request authorization.
+  private activeMetadata?: ActiveMetadataRequest;
+  // data_version is meaningful only on the same SQLite connection. Anchor
+  // it under secure create/resume validation, then deny native discovery
+  // after any peer commit (including restore/ABA), not just changed rows.
+  private readonly ownerDataVersion: number;
+  private nativePermitUsed = false;
+  private nativeCustodyLost = false;
   private sealedVersion: number | undefined; private sealedStamp: string | undefined;
   private readonly db: DatabaseSync;
   private readonly directory: string;
@@ -264,9 +276,9 @@ export class StructuralShadow {
   private readonly scope: StructuralScope;
   private readonly attempt: string;
   private readonly authority: StructuralAuthority;
-  private constructor(db: DatabaseSync, directory: string, marker: Marker, scope: StructuralScope, attempt: string, authority: StructuralAuthority) {
+  private constructor(db: DatabaseSync, directory: string, marker: Marker, scope: StructuralScope, attempt: string, authority: StructuralAuthority, ownerDataVersion: number) {
     this.db = db; this.directory = directory; this.marker = marker;
-    this.scope = scope; this.attempt = attempt; this.authority = authority;
+    this.scope = scope; this.attempt = attempt; this.authority = authority; this.ownerDataVersion = ownerDataVersion;
   }
   static create(options: Options): StructuralShadow {
     const directory = ownedDirectory(options.directory), scope = captureScope(options.scope), token = attemptToken(options.attempt);
@@ -275,17 +287,20 @@ export class StructuralShadow {
     const fd = openSync(path, 'wx', 0o600); closeSync(fd);
     const file = fileStamp(path), marker: Marker = { format: 'structural-shadow-v1', artifactId: randomUUID(), scopeKey: scopeKey(scope), device: file.device, inode: file.inode };
     const db = new DatabaseSync(path, { timeout: 500 });
+    let ownerVersion: number | undefined;
     try {
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA temp_store=FILE; PRAGMA cache_size=-2048; BEGIN IMMEDIATE;');
       try {
         db.exec(schema); db.exec('PRAGMA application_id=' + appId + '; PRAGMA user_version=1;');
         db.prepare('INSERT INTO shadow_meta VALUES(1,?,?,?,?,?,?,?,NULL)').run(marker.artifactId, JSON.stringify(scope), marker.scopeKey, token, checkpointText(initial()), 0, startChain(marker.scopeKey));
-        requireStructural(options.currentAuthority(scope, token) === true, 'staging authority revoked'); db.exec('COMMIT');
+        requireStructural(options.currentAuthority(scope, token) === true, 'staging authority revoked');
+        ownerVersion = dataVersion(db); db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       requireStructural(fileStamp(path).inode === marker.inode && fileStamp(path).device === marker.device, 'staging file replaced');
       writeFileSync(join(directory, markerName), JSON.stringify(marker) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       requireStructural(sameMarker(markerOf(directory), marker), 'staging marker mismatch');
-      return new StructuralShadow(db, directory, marker, scope, token, options.currentAuthority);
+      requireStructural(ownerVersion !== undefined, 'missing owned SQLite custody anchor');
+      return new StructuralShadow(db, directory, marker, scope, token, options.currentAuthority, ownerVersion);
     } catch (e) { db.close(); throw e; }
   }
   static resume(options: ResumeOptions): StructuralShadow {
@@ -321,7 +336,7 @@ export class StructuralShadow {
     current();
     requireStructural(sameMarker(markerOf(directory), marker) && JSON.stringify(fileStamp(path)) === sourceStamp, 'resume custody changed');
     const db = new DatabaseSync(path, { timeout: 500 });
-    let version: number | undefined;
+    let version: number | undefined, ownerVersion: number | undefined;
     try {
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA temp_store=FILE; PRAGMA cache_size=-2048; BEGIN IMMEDIATE;');
       try {
@@ -336,17 +351,30 @@ export class StructuralShadow {
           version = dataVersion(db);
         }
         requireStructural(db.prepare('UPDATE shadow_meta SET attempt=? WHERE id=1 AND attempt=?').run(token, previous).changes === 1, 'resume CAS lost');
-        current(); db.exec('COMMIT');
+        current(); ownerVersion = dataVersion(db); db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
-      const shadow = new StructuralShadow(db, directory, marker, scope, token, options.currentAuthority);
+      requireStructural(ownerVersion !== undefined, 'missing owned SQLite custody anchor');
+      const shadow = new StructuralShadow(db, directory, marker, scope, token, options.currentAuthority, ownerVersion);
       if (version !== undefined) shadow.bindSealed(version);
       return shadow;
     } catch (e) { db.close(); throw e; }
   }
+  private checkNativeCustody(): void {
+    if (!this.nativePermitUsed) return; // existing readers do not incur a per-check PRAGMA
+    requireStructural(!this.nativeCustodyLost, 'native metadata SQLite custody changed; validated resume required');
+    try {
+      requireStructural(dataVersion(this.db) === this.ownerDataVersion, 'native metadata SQLite custody changed; validated resume required');
+    } catch (error) { this.nativeCustodyLost = true; throw error; }
+  }
   private check(): Meta {
-    requireStructural(!this.closed && this.authority(this.scope, this.attempt) === true, 'staging scope/fence invalid');
+    requireStructural(!this.closed, 'staging scope/fence invalid');
+    this.checkNativeCustody();
+    requireStructural(this.authority(this.scope, this.attempt) === true, 'staging scope/fence invalid');
+    this.checkNativeCustody();
     requireStructural(sameMarker(markerOf(this.directory), this.marker), 'staging marker physical identity changed');
-    const m = readMeta(this.db); stateShape(m, this.marker, this.scope); requireStructural(m.attempt === this.attempt, 'staging attempt superseded'); return m;
+    const m = readMeta(this.db); stateShape(m, this.marker, this.scope);
+    requireStructural(m.attempt === this.attempt, 'staging attempt superseded');
+    this.checkNativeCustody(); return m;
   }
   private tx<T>(write: (m: Meta) => T, signal?: AbortSignal): T {
     this.check(); signal?.throwIfAborted(); this.db.exec('BEGIN IMMEDIATE');
@@ -361,12 +389,81 @@ export class StructuralShadow {
     return Object.freeze({ artifactId: m.artifact, scopeKey: m.scope_key, markerSHA256: markerSHA(this.marker), phase: cp.phase, nextOrdinal: cp.next, leaves: cp.leaves,
       directories: cp.directories, waves: m.waves, chain: m.chain, checkpointSHA256: structuralHash(m.checkpoint) });
   }
+  /** Native session composition may obtain a witness only from this actual
+   * shadow's currently executing private walker, never an arbitrary full OID.
+   * A resumed candidate re-verifies the commit and can then request whichever
+   * authenticated tree its persisted checkpoint requires (not always root).
+   * The factory must hold this exact shadow; raw caller-provided witness
+   * shapes do not establish authorization or native process residency. */
+  metadataPermit(scope: StructuralScope, attempt: string, request: MetadataRequest): StructuralMetadataReadPermit {
+    const active = this.activeMetadata;
+    requireStructural(this.busy && !this.closed && active && !active.denied, 'metadata request not selected by this owned traversal');
+    requireStructural(this.scope.fence !== undefined, 'native metadata requires an active workspace fence');
+    if (active.checking) { active.denied = true; requireStructural(false, 'metadata permit authority reentry'); }
+    active.checking = true;
+    try {
+      requireStructural(scopeKey(scope) === this.marker.scopeKey && attemptToken(attempt) === this.attempt &&
+        request.oid === active.request.oid && request.type === active.request.type, 'metadata request not selected by this owned traversal');
+      this.nativePermitUsed = true;
+      if (!active.permit) {
+        let held: Meta;
+        try {
+          active.signal?.throwIfAborted(); held = this.check();
+          requireStructural(!active.denied, 'metadata read permit no longer current');
+        } catch (error) { active.denied = true; throw error; }
+        const assertCurrent = () => {
+          if (active.checking) { active.denied = true; requireStructural(false, 'metadata permit authority reentry'); }
+          active.checking = true;
+          try {
+            requireStructural(this.activeMetadata === active && this.busy && !this.closed && !active.denied,
+              'metadata read permit no longer current');
+            active.signal?.throwIfAborted();
+            const m = this.check();
+            requireStructural(m.checkpoint === held.checkpoint && m.chain === held.chain && m.waves === held.waves,
+              'metadata request checkpoint changed');
+            if (active.request.type === 'commit') {
+              requireStructural(!this.commitVerified && active.request.oid === this.scope.revision, 'metadata commit not selected');
+            } else {
+              const need = action(this.db, parseCheckpoint(m.checkpoint, this.scope), this.scope.tree.length);
+              requireStructural(this.commitVerified && need.kind === 'need' && need.oid === active.request.oid,
+                'metadata tree not selected by checkpoint');
+            }
+            this.checkNativeCustody();
+            active.signal?.throwIfAborted();
+            requireStructural(this.activeMetadata === active && !active.denied, 'metadata read permit no longer current');
+          } catch (error) {
+            active.denied = true; throw error;
+          } finally { active.checking = false; }
+        };
+        active.permit = Object.freeze({ scopeKey: this.marker.scopeKey, request: active.request, assertCurrent });
+      }
+    } finally { active.checking = false; }
+    active.permit.assertCurrent();
+    return active.permit;
+  }
+  private async withMetadataRead<T>(request: MetadataRequest, signal: AbortSignal | undefined, read: () => Promise<T>): Promise<T> {
+    requireStructural(this.busy && !this.closed && !this.activeMetadata, 'metadata reader reentry/closed');
+    const active: ActiveMetadataRequest = { request: Object.freeze({...request}), signal };
+    this.activeMetadata = active;
+    try {
+      signal?.throwIfAborted(); this.checkNativeCustody();
+      const value = await read();
+      signal?.throwIfAborted(); this.checkNativeCustody();
+      // Existing structural readers use the shadow's original checks. A native
+      // reader which requested a permit also has to finish under that witness.
+      requireStructural(!active.denied, 'metadata read permit no longer current');
+      active.permit?.assertCurrent();
+      signal?.throwIfAborted(); this.checkNativeCustody();
+      return value;
+    } finally { this.activeMetadata = undefined; }
+  }
   private async stageTree(reader: StructuralMetadataReader, oid: string, signal?: AbortSignal): Promise<void> {
     const width = this.scope.tree.length as 40 | 64, parser = new RawTreeFrames(width);
     let batch: TreeMember[] = [], bytes = 0;
     const flush = () => {
       if (!batch.length) return;
       this.tx(() => {
+        signal?.throwIfAborted();
         requireStructural(this.db.prepare('SELECT sealed FROM metadata_objects WHERE oid=?').get(oid)?.sealed === 0, 'metadata tree not provisional');
         const insert = this.db.prepare('INSERT INTO tree_members VALUES(?,?,?,?,?,?)');
         for (const e of batch) insert.run(oid, e.name, nativeKey(e.name, e.type), e.mode, e.type, e.oid);
@@ -378,6 +475,7 @@ export class StructuralShadow {
     };
     const begin = (header: MetadataHeader) => {
       this.tx(() => {
+        signal?.throwIfAborted();
         const old = this.db.prepare('SELECT sealed FROM metadata_objects WHERE oid=?').get(oid);
         requireStructural(!old || old.sealed === 0, 'attempt to rewrite verified object');
         this.db.prepare('INSERT INTO metadata_objects VALUES(?,?,0) ON CONFLICT(oid) DO UPDATE SET bytes=excluded.bytes').run(oid, header.bytes);
@@ -387,11 +485,13 @@ export class StructuralShadow {
         signal?.throwIfAborted();
       }
     };
-    const header = await streamMetadata(reader, { oid, type: 'tree' }, width, () => { this.check(); }, (_h, chunk) => parser.accept(chunk, emit), signal, begin);
-    signal?.throwIfAborted();
+    const request = { oid, type: 'tree' } as const;
+    const header = await this.withMetadataRead(request, signal, () =>
+      streamMetadata(reader, request, width, () => { this.check(); }, (_h, chunk) => parser.accept(chunk, emit), signal, begin));
+    signal?.throwIfAborted(); this.checkNativeCustody();
     parser.finish(); flush(); this.check(); verifyTree(this.db, oid, header.bytes, width, () => { signal?.throwIfAborted(); this.check(); });
     signal?.throwIfAborted();
-    this.tx(() => { requireStructural(this.db.prepare('UPDATE metadata_objects SET sealed=1 WHERE oid=? AND sealed=0 AND bytes=?').run(oid, header.bytes).changes === 1, 'tree seal CAS lost'); }, signal);
+    this.tx(() => { signal?.throwIfAborted(); requireStructural(this.db.prepare('UPDATE metadata_objects SET sealed=1 WHERE oid=? AND sealed=0 AND bytes=?').run(oid, header.bytes).changes === 1, 'tree seal CAS lost'); }, signal);
   }
   private walkBatch(signal?: AbortSignal): string | null {
     return this.tx(m => {
@@ -424,11 +524,12 @@ export class StructuralShadow {
   async step(reader: StructuralMetadataReader, signal?: AbortSignal): Promise<StructuralStageProgress> {
     requireStructural(!this.busy && !this.closed, 'structural writer reentry/closed'); this.busy = true;
     try {
-      signal?.throwIfAborted();
+      signal?.throwIfAborted(); this.checkNativeCustody();
       if (!this.commitVerified) {
-        await verifyStructuralCommit(reader, this.scope.revision, this.scope.tree, this.scope.tree.length as 40 | 64, () => { this.check(); }, signal);
-        signal?.throwIfAborted();
-        this.tx(m => { if (parseCheckpoint(m.checkpoint, this.scope).phase === 'need-commit')
+        await this.withMetadataRead({ oid: this.scope.revision, type: 'commit' }, signal, () =>
+          verifyStructuralCommit(reader, this.scope.revision, this.scope.tree, this.scope.tree.length as 40 | 64, () => { this.check(); }, signal));
+        signal?.throwIfAborted(); this.checkNativeCustody();
+        this.tx(m => { signal?.throwIfAborted(); if (parseCheckpoint(m.checkpoint, this.scope).phase === 'need-commit')
           this.db.prepare('UPDATE shadow_meta SET checkpoint=? WHERE id=1').run(checkpointText(initial(this.scope.tree))); }, signal);
         this.commitVerified = true;
         const p = this.progress(); signal?.throwIfAborted(); return p;
@@ -438,7 +539,7 @@ export class StructuralShadow {
         this.checkSealed(); const p = this.progress(); signal?.throwIfAborted(); return p;
       }
       const needed = this.walkBatch(signal); if (needed !== null) await this.stageTree(reader, needed, signal);
-      signal?.throwIfAborted();
+      signal?.throwIfAborted(); this.checkNativeCustody();
       const p = this.progress(); signal?.throwIfAborted();
       if (p.phase === 'complete') {
         // Complete immutable-candidate verification AND seal use the same locked
