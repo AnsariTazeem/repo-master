@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { StructuralShadow, structuralBatchLimits, type StructuralMetadataReader, type MetadataHeader, type MetadataRequest, type StructuralScope, type StructuralStageProgress, type RawStructuralRow } from '../src/server/structural/index.ts';
+import { StructuralShadow, structuralBatchLimits, type StructuralMetadataReader, type StructuralMetadataReadPermit, type MetadataHeader, type MetadataRequest, type StructuralScope, type StructuralStageProgress, type RawStructuralRow } from '../src/server/structural/index.ts';
 
 type Kind = 'commit' | 'tree';
 type RawEntry = { name: Buffer; mode: '40000' | '100644' | '100755' | '120000' | '160000'; oid: string };
@@ -364,4 +364,227 @@ for (const kind of ['commit','tree'] as const) test('abort after complete '+kind
     await rejects(s.step(clean.read,abort.signal),/sealed progress cancelled/);
     equal(clean.headers.length,requests);deepEqual(s.receipt(),sealed);
   }finally{peer.close();s.close();}
+});
+
+test('native request witness can admit only the actual active commit or checkpoint-discovered tree, never a resident unrelated OID', async t => {
+  const x=mixed(40), scope={...scopeFor(x.root,x.revision),fence:'7'}, unrelated=x.f.tree([x.f.entry('other','100644',x.f.leaf('other'))]);
+  const s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority:()=>true});
+  let prior:StructuralMetadataReadPermit|undefined, current:StructuralMetadataReadPermit|undefined;
+  const seen:MetadataRequest[]=[];
+  const r=reader(x.f,{
+    header(req,h){
+      if(prior) throws(()=>prior!.assertCurrent());
+      current=s.metadataPermit(scope,'one',req);seen.push(req);
+      equal(Object.isFrozen(current),true);equal(Object.isFrozen(current.request),true);deepEqual(current.request,req);
+      equal(current,s.metadataPermit(scope,'one',req));current.assertCurrent();
+      throws(()=>s.metadataPermit({...scope,fence:'8'},'one',req));
+      throws(()=>s.metadataPermit({...scope,role:{kind:'before',pull:42}},'one',req));
+      throws(()=>s.metadataPermit(scope,'other',req));
+      throws(()=>s.metadataPermit(scope,'one',{type:'tree',oid:unrelated}));
+      throws(()=>s.metadataPermit(scope,'one',{type:'tree',oid:x.leafIds[0]!}));
+      if(req.oid!==x.shared) throws(()=>s.metadataPermit(scope,'one',{type:'tree',oid:x.shared}));
+      if(req.type==='commit') throws(()=>s.metadataPermit(scope,'one',{type:'tree',oid:x.root}));
+      return h;
+    },
+    body(h,b){
+      equal(current,s.metadataPermit(scope,'one',h));current!.assertCurrent();prior=current;return b;
+    }
+  });
+  try{
+    throws(()=>s.metadataPermit(scope,'one',{type:'commit',oid:x.revision}));
+    await finish(s,r.read);equal(s.receipt().rows,14);
+    deepEqual(seen,[{type:'commit',oid:x.revision},{type:'tree',oid:x.root},{type:'tree',oid:x.shared},{type:'tree',oid:x.empty}]);
+    throws(()=>prior!.assertCurrent());
+    throws(()=>s.metadataPermit(scope,'one',prior!.request));
+  }finally{s.close();}
+});
+test('resumed exact attempt can reverify commit then admit its discovered next tree without rereading a sealed root',async t=>{
+  const x=mixed(64),scope={...scopeFor(x.root,x.revision),fence:'2'},dir=directory(t);let attempt='old';
+  const auth=(_s:StructuralScope,a:string)=>a===attempt;
+  const old=StructuralShadow.create({directory:dir,scope,attempt,currentAuthority:auth});
+  let obsolete:StructuralMetadataReadPermit|undefined;
+  const initial=reader(x.f,{header(req,h){obsolete=old.metadataPermit(scope,'old',req);obsolete.assertCurrent();return h;}});
+  await old.step(initial.read);await old.step(initial.read);
+  const previous=old.progress();equal(previous.phase,'walking');
+  equal(obsolete!.request.oid,x.root);throws(()=>obsolete!.assertCurrent());old.close();attempt='new';
+  const resumed=StructuralShadow.resume({directory:dir,scope,attempt:'new',previousAttempt:'old',previous,currentAuthority:auth});
+  const seen:string[]=[];let live:StructuralMetadataReadPermit|undefined;
+  const next=reader(x.f,{header(req,h){
+    if(live)throws(()=>live!.assertCurrent());throws(()=>obsolete!.assertCurrent());
+    throws(()=>resumed.metadataPermit(scope,'old',req));live=resumed.metadataPermit(scope,'new',req);live.assertCurrent();seen.push(req.oid);return h;
+  }});
+  try{
+    await finish(resumed,next.read);
+    deepEqual(seen,[x.revision,x.shared,x.empty]);ok(!seen.includes(x.root));equal(resumed.receipt().rows,14);
+    throws(()=>live!.assertCurrent());
+  }finally{resumed.close();}
+});
+test('cancelled metadata request drains body and a same-OID retry cannot revive old permit',async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'1'},controller=new AbortController();
+  const s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority:()=>true});
+  let held:StructuralMetadataReadPermit|undefined,old:StructuralMetadataReadPermit|undefined,cancel=true;
+  const r=reader(x.f,{chunk:3,header(req,h){
+    held=s.metadataPermit(scope,'one',req);held.assertCurrent();
+    if(old){ok(held!==old);throws(()=>old!.assertCurrent());}return h;
+  },afterChunk(h){
+    if(cancel&&h.type==='tree'){cancel=false;old=held;controller.abort();throws(()=>old!.assertCurrent());}
+  }});
+  try{
+    await s.step(r.read,controller.signal);await rejects(s.step(r.read,controller.signal));
+    equal(r.counts().drained,1);equal(old!.request.oid,x.root);throws(()=>old!.assertCurrent());throws(()=>s.receipt());
+    await finish(s,r.read);equal(s.receipt().rows,14);
+    throws(()=>old!.assertCurrent());
+  }finally{s.close();}
+});
+test('same-scope peer checkpoint mutation and restore permanently deny the native owner until validated resume',async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'3'},dir=directory(t);let attempt='one',closed=false;
+  const auth=(_scope:StructuralScope,token:string)=>token===attempt;
+  const s=StructuralShadow.create({directory:dir,scope,attempt,currentAuthority:auth});
+  const previous=s.progress();
+  const peer=new DatabaseSync(join(dir,'structural-shadow.sqlite'));let held:StructuralMetadataReadPermit|undefined;
+  const r=reader(x.f,{header(req,h){
+    held=s.metadataPermit(scope,'one',req);const prior=peer.prepare('SELECT checkpoint,chain FROM shadow_meta WHERE id=1').get()!;
+    const chain=String(prior.chain), checkpoint=String(prior.checkpoint), replacement=(chain[0]==='a'?'b':'a').repeat(64);
+    peer.prepare('UPDATE shadow_meta SET checkpoint=?,chain=? WHERE id=1').run(' '+checkpoint,replacement);
+    throws(()=>held!.assertCurrent(),/custody changed/);
+    peer.prepare('UPDATE shadow_meta SET checkpoint=?,chain=? WHERE id=1').run(checkpoint,chain);
+    throws(()=>held!.assertCurrent(),/no longer current/);return h;
+  }});
+  try{
+    await rejects(s.step(r.read),/custody changed/);
+    throws(()=>s.progress(),/validated resume required/);
+    throws(()=>held!.assertCurrent());throws(()=>s.receipt());
+    await rejects(s.step(reader(x.f).read),/validated resume required/);
+    s.close();closed=true;attempt='two';
+    const next=StructuralShadow.resume({directory:dir,scope,attempt,previousAttempt:'one',previous,currentAuthority:auth});
+    try{
+      const clean=reader(x.f,{header(req,h){next.metadataPermit(scope,attempt,req).assertCurrent();return h;}});
+      await finish(next,clean.read);equal(next.receipt().rows,14);
+    }finally{next.close();}
+  }finally{peer.close();if(!closed)s.close();}
+});
+test('peer sealed ancestor substitution and ABA before child selection cannot authorize a foreign native OID',async t=>{
+  for(const restoreBeforeRequest of [false,true]){
+    const x=mixed(40), scope={...scopeFor(x.root,x.revision),fence:'4'},dir=directory(t);let attempt='one',closed=false;
+    const foreign=x.f.tree([x.f.entry('unrelated','100644',x.f.leaf('unrelated'))]);
+    const auth=(_scope:StructuralScope,token:string)=>token===attempt;
+    const s=StructuralShadow.create({directory:dir,scope,attempt,currentAuthority:auth});
+    const peer=new DatabaseSync(join(dir,'structural-shadow.sqlite'));
+    const seen:string[]=[];const r=reader(x.f,{header(req,h){s.metadataPermit(scope,attempt,req).assertCurrent();seen.push(req.oid);return h;}});
+    let prior:StructuralStageProgress|undefined;
+    try{
+      await s.step(r.read);await s.step(r.read);deepEqual(seen,[x.revision,x.root]);
+      prior=s.progress();
+      const set=peer.prepare('UPDATE tree_members SET oid=? WHERE tree=? AND name=?');
+      equal(set.run(foreign,x.root,Buffer.from('a')).changes,1);
+      if(restoreBeforeRequest)equal(set.run(x.shared,x.root,Buffer.from('a')).changes,1);
+      await rejects(s.step(r.read),/custody changed/);
+      deepEqual(seen,[x.revision,x.root]);ok(!seen.includes(foreign));
+      const raw=peer.prepare('SELECT checkpoint,waves,chain FROM shadow_meta WHERE id=1').get()!;
+      equal(createHash('sha256').update(String(raw.checkpoint)).digest('hex'),prior.checkpointSHA256);
+      equal(raw.waves,prior.waves);equal(raw.chain,prior.chain);
+      if(!restoreBeforeRequest)equal(set.run(x.shared,x.root,Buffer.from('a')).changes,1);
+      await rejects(s.step(r.read),/validated resume required/);
+      s.close();closed=true;attempt='next';
+      const resumed=StructuralShadow.resume({directory:dir,scope,attempt,previousAttempt:'one',previous:prior,currentAuthority:auth});
+      const later:string[]=[];
+      const good=reader(x.f,{header(req,h){resumed.metadataPermit(scope,attempt,req).assertCurrent();later.push(req.oid);return h;}});
+      try{
+        await finish(resumed,good.read);equal(resumed.receipt().rows,14);
+        deepEqual(later,[x.revision,x.shared,x.empty]);ok(!later.includes(foreign));
+      }finally{resumed.close();}
+    }finally{peer.close();if(!closed)s.close();}
+  }
+});
+for(const kind of ['commit','tree'] as const)test('abort after complete '+kind+' read and witness check, before outer write continuation, cannot advance checkpoint or seal',async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'5'},dir=directory(t),controller=new AbortController();
+  let terminal=false,afterTerminalChecks=0;
+  const s=StructuralShadow.create({directory:dir,scope,attempt:'one',currentAuthority:()=>{
+    // First check after the reader's actual terminal is streamMetadata's
+    // final current() guard. The second is withMetadataRead's final permit
+    // check: queue an abort which runs before its outer await continuation.
+    if(terminal&&++afterTerminalChecks===2)queueMicrotask(()=>controller.abort(new Error('post-terminal boundary abort')));
+    return true;
+  }});
+  const raw=reader(x.f);let permit:StructuralMetadataReadPermit|undefined;
+  const guarded:StructuralMetadataReader={
+    async header(req){permit=s.metadataPermit(scope,'one',req);permit.assertCurrent();return raw.read.header(req);},
+    async body(h){
+      const inner=await raw.read.body(h);
+      return {...inner,async finish(){const result=await inner.finish();if(h.type===kind)terminal=true;return result;}};
+    }
+  };
+  const peer=new DatabaseSync(join(dir,'structural-shadow.sqlite'),{readOnly:true});
+  try{
+    if(kind==='tree')await s.step(guarded,controller.signal);
+    const previous=s.progress();
+    await rejects(s.step(guarded,controller.signal),/post-terminal boundary abort/);
+    ok(controller.signal.aborted);ok(afterTerminalChecks>=2);throws(()=>permit!.assertCurrent());
+    const after=s.progress();equal(after.phase,previous.phase);equal(after.checkpointSHA256,previous.checkpointSHA256);
+    if(kind==='tree')equal(peer.prepare('SELECT sealed FROM metadata_objects WHERE oid=?').get(x.root)?.sealed,0);
+    else equal(after.phase,'need-commit');
+    throws(()=>s.receipt());terminal=false;
+    const clean=reader(x.f,{header(req,h){s.metadataPermit(scope,'one',req).assertCurrent();return h;}});
+    await finish(s,clean.read);equal(s.receipt().rows,14);
+  }finally{peer.close();s.close();}
+});
+
+test('fence-less historical scope retains ordinary reader support but cannot admit a native permit',async t=>{
+  const x=mixed(40),scope=scopeFor(x.root,x.revision),s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority:()=>true});
+  let denied=0;const r=reader(x.f,{header(req,h){throws(()=>s.metadataPermit(scope,'one',req),/active workspace fence/);denied++;return h;}});
+  try{await finish(s,r.read);equal(s.receipt().rows,14);equal(denied,r.headers.length);ok(denied>0);}finally{s.close();}
+});
+for(const phase of ['initialization','validation'] as const)test('native permit authority reentry is denied permanently during '+phase,async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'1'};
+  let s!:StructuralShadow,armed=false,seen=0,held:StructuralMetadataReadPermit|undefined,request:MetadataRequest|undefined;
+  const currentAuthority=()=>{if(armed){armed=false;seen++;
+    if(phase==='initialization')throws(()=>s.metadataPermit(scope,'one',request!),/authority reentry/);
+    else throws(()=>held!.assertCurrent(),/authority reentry/);
+  }return true;};
+  s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority});
+  const before=s.progress();
+  const r=reader(x.f,{header(req,h){request=req;if(phase==='initialization')armed=true;
+    held=s.metadataPermit(scope,'one',req);
+    if(phase==='validation'){armed=true;held.assertCurrent();}
+    return h;
+  }});
+  try{
+    await rejects(s.step(r.read),/permit no longer current/);equal(seen,1);
+    deepEqual(s.progress(),before);throws(()=>s.receipt());
+    if(held)throws(()=>held!.assertCurrent(),/permit no longer current/);
+    // A new actual read has its own permit identity; no denied in-flight witness revives.
+    const good=reader(x.f,{header(req,h){s.metadataPermit(scope,'one',req).assertCurrent();return h;}});
+    await finish(s,good.read);equal(s.receipt().rows,14);
+  }finally{s.close();}
+});
+
+
+for(const reentry of ['permit','progress'] as const)test('shared authority evaluation fails closed before the native header when a callback reenters '+reentry,async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'1'};
+  let s!:StructuralShadow,armed=false,seen=0;
+  const currentAuthority=()=>{if(armed){armed=false;seen++;
+    if(reentry==='permit')throws(()=>s.metadataPermit(scope,'one',{oid:x.revision,type:'commit'}),/authority reentry/);
+    else throws(()=>s.progress(),/authority reentry/);
+  }return true;};
+  s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority});
+  const before=s.progress(),r=reader(x.f);armed=true;
+  try{await rejects(s.step(r.read),/permit no longer current/);equal(seen,1);equal(r.headers.length,0);equal(r.bodies.length,0);
+    deepEqual(s.progress(),before);throws(()=>s.receipt());
+    const good=reader(x.f,{header(req,h){s.metadataPermit(scope,'one',req).assertCurrent();return h;}});
+    await finish(s,good.read);equal(s.receipt().rows,14);
+  }finally{s.close();}
+});
+test('a caught shared authority denial permanently invalidates the active permit even after the authority recovers',async t=>{
+  const x=mixed(40),scope={...scopeFor(x.root,x.revision),fence:'1'};let valid=true;
+  const s=StructuralShadow.create({directory:directory(t),scope,attempt:'one',currentAuthority:()=>valid});
+  const before=s.progress();let held:StructuralMetadataReadPermit|undefined;
+  const r=reader(x.f,{header(req,h){held=s.metadataPermit(scope,'one',req);valid=false;
+    throws(()=>s.progress(),/staging scope\/fence invalid/);valid=true;
+    throws(()=>held!.assertCurrent(),/permit no longer current/);return h;
+  }});
+  try{await rejects(s.step(r.read),/permit no longer current/);ok(held);deepEqual(s.progress(),before);throws(()=>s.receipt());
+    throws(()=>held!.assertCurrent(),/permit no longer current/);
+    const good=reader(x.f,{header(req,h){s.metadataPermit(scope,'one',req).assertCurrent();return h;}});
+    await finish(s,good.read);equal(s.receipt().rows,14);
+  }finally{s.close();}
 });
