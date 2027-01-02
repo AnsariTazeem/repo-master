@@ -43,7 +43,14 @@ export function registerPackageRoutes(app: FastifyInstance, { find, findRevision
     if (request.query.merge !== undefined) {
       const merge = repository.merges.find((candidate) => String(candidate.number) === request.query.merge);
       if (!merge || !isUsable(merge)) throw new AppError('not-found', 'Unknown merged pull request');
-      changedPaths = (await inspectLandedChanges(path, merge.before, merge.landed).catch(() => ({ files: [] }))).files.map((file) => file.path);
+      // An older PR may legitimately be shown on the current branch map.
+      // Its exact comparison must still succeed: an unreadable comparison
+      // is not proof of zero changed files.
+      try {
+        changedPaths = (await inspectLandedChanges(path, merge.before, merge.landed)).files.map((file) => file.path);
+      } catch {
+        throw new AppError('unavailable', 'The pinned revisions could not be read from the local Git data.');
+      }
     }
     const workspace = await loadWorkspace(path, revision, workspaceBudget).catch(() => {
       throw new AppError('not-found', 'The revision could not be read from the local Git data');

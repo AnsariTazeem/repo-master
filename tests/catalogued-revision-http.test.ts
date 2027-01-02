@@ -125,6 +125,11 @@ test('strict local revision reads require a current catalogue pin before Git or 
   writeFileSync(join(gitDirectory, 'git'), [
     '#!/bin/sh',
     'printf "git\\n" >> "$REPO_MASTER_TEST_PIN_GIT_COUNTER"',
+    'if [ -f "$REPO_MASTER_TEST_PIN_GIT_COUNTER.fail-diff" ]; then',
+    '  for arg do',
+    '    if [ "$arg" = diff ]; then exit 1; fi',
+    '  done',
+    'fi',
     'exec /usr/bin/git "$@"',
     '',
   ].join('\n'), { mode: 0o700 });
@@ -186,6 +191,57 @@ test('strict local revision reads require a current catalogue pin before Git or 
     assert.equal(headersOnly.statusCode, 404);
     assert.equal(headersOnly.body, '');
     assert.equal(gitCalls(), stoppedAt);
+  });
+
+  await t.test('a selected comparison failure cannot become a successful zero-change package overlay', async () => {
+    const added = (number: number, base: string, tip: string) => store.saveMerge(imported.repositoryId, {
+      number, url: 'https://github.com/acme/widgets/pull/' + number, before: base, landed: tip, status: 'ready',
+    });
+    const error = { error: 'The pinned revisions could not be read from the local Git data.' };
+    added(11, landed, landed); // a genuinely empty, readable comparison
+    added(12, 'HEAD', landed); // malformed pin must never be resolved by Git
+    const missing = 'e'.repeat(40);
+    assert.throws(() => gitIn(source.dir, 'cat-file', '-t', missing));
+    added(13, missing, landed);
+    const empty = await get('map', head, member, 11);
+    assert.equal(empty.statusCode, 200, empty.body);
+    assert.equal(empty.json().revision, head);
+    assert.ok(empty.json().nodes.some((node: { id: string }) => node.id === 'pkg'));
+    assert.ok(empty.json().nodes.every((node: { role?: string; changedFiles?: number }) =>
+      node.role === undefined && node.changedFiles === undefined));
+
+    const assertUnavailable = async (number: number) => {
+      const response = await get('map', head, member, number);
+      assert.equal(response.statusCode, 503, response.body);
+      assert.deepEqual(response.json(), error);
+      assert.equal(response.headers.etag, undefined);
+      assert.equal(response.headers['cache-control'], 'private, no-store');
+    };
+    const count = gitCalls();
+    await assertUnavailable(12);
+    assert.equal(gitCalls(), count, 'a symbolic comparison pin must not start Git');
+    await assertUnavailable(13);
+    assert.ok(gitCalls() > count, 'a valid but missing pin must exercise Git');
+    // A transient diff error for the same (valid and immutable) selected
+    // comparison must not poison a later retry or use the warm base map.
+    const failureFlag = counter + '.fail-diff';
+    writeFileSync(failureFlag, '');
+    try {
+      await assertUnavailable(7);
+    } finally {
+      unlinkSync(failureFlag);
+    }
+    const retried = await get('map', head, member, 7);
+    assert.equal(retried.statusCode, 200, retried.body);
+    assert.equal(retried.json().revision, head);
+    assert.ok(retried.json().nodes.some((node: { id: string; role?: string; changedFiles?: number }) =>
+      node.id === 'pkg' && node.role === 'changed' && node.changedFiles === 1));
+    for (const number of [9, 10, 999]) {
+      const count = gitCalls();
+      const unavailable = await get('map', head, member, number);
+      assert.equal(unavailable.statusCode, 404, unavailable.body);
+      assert.equal(gitCalls(), count);
+    }
   });
 
   await t.test('older PR overlay remains independent of head pin; warmed map cannot outlive the catalogue', async () => {
