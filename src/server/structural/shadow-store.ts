@@ -348,10 +348,13 @@ export class StructuralShadow {
     requireStructural(sameMarker(markerOf(this.directory), this.marker), 'staging marker physical identity changed');
     const m = readMeta(this.db); stateShape(m, this.marker, this.scope); requireStructural(m.attempt === this.attempt, 'staging attempt superseded'); return m;
   }
-  private tx<T>(write: (m: Meta) => T): T {
-    this.check(); this.db.exec('BEGIN IMMEDIATE');
-    try { const result = write(this.check()); this.check(); this.db.exec('COMMIT'); return result; }
-    catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  private tx<T>(write: (m: Meta) => T, signal?: AbortSignal): T {
+    this.check(); signal?.throwIfAborted(); this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const m = this.check(); signal?.throwIfAborted();
+      const result = write(m); this.check(); signal?.throwIfAborted();
+      this.db.exec('COMMIT'); return result;
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
   progress(): StructuralStageProgress {
     const m = this.check(), cp = parseCheckpoint(m.checkpoint, this.scope);
@@ -367,7 +370,7 @@ export class StructuralShadow {
         requireStructural(this.db.prepare('SELECT sealed FROM metadata_objects WHERE oid=?').get(oid)?.sealed === 0, 'metadata tree not provisional');
         const insert = this.db.prepare('INSERT INTO tree_members VALUES(?,?,?,?,?,?)');
         for (const e of batch) insert.run(oid, e.name, nativeKey(e.name, e.type), e.mode, e.type, e.oid);
-      }); batch = []; bytes = 0;
+      }, signal); batch = []; bytes = 0;
     };
     const emit = (row: TreeMember) => {
       const cost = treeMemberBytes(row); requireStructural(cost <= limits.bytes, 'single member exceeds batch bytes');
@@ -378,17 +381,19 @@ export class StructuralShadow {
         const old = this.db.prepare('SELECT sealed FROM metadata_objects WHERE oid=?').get(oid);
         requireStructural(!old || old.sealed === 0, 'attempt to rewrite verified object');
         this.db.prepare('INSERT INTO metadata_objects VALUES(?,?,0) ON CONFLICT(oid) DO UPDATE SET bytes=excluded.bytes').run(oid, header.bytes);
-      });
+      }, signal);
       // Retire stale unsealed object rows in bounded transactions before retry.
-      while (this.tx(() => this.db.prepare('DELETE FROM tree_members WHERE tree=? AND name IN (SELECT name FROM tree_members WHERE tree=? ORDER BY name LIMIT ?)').run(oid, oid, limits.rows).changes) > 0) {
+      while (this.tx(() => this.db.prepare('DELETE FROM tree_members WHERE tree=? AND name IN (SELECT name FROM tree_members WHERE tree=? ORDER BY name LIMIT ?)').run(oid, oid, limits.rows).changes, signal) > 0) {
         signal?.throwIfAborted();
       }
     };
     const header = await streamMetadata(reader, { oid, type: 'tree' }, width, () => { this.check(); }, (_h, chunk) => parser.accept(chunk, emit), signal, begin);
+    signal?.throwIfAborted();
     parser.finish(); flush(); this.check(); verifyTree(this.db, oid, header.bytes, width, () => { signal?.throwIfAborted(); this.check(); });
-    this.tx(() => { requireStructural(this.db.prepare('UPDATE metadata_objects SET sealed=1 WHERE oid=? AND sealed=0 AND bytes=?').run(oid, header.bytes).changes === 1, 'tree seal CAS lost'); });
+    signal?.throwIfAborted();
+    this.tx(() => { requireStructural(this.db.prepare('UPDATE metadata_objects SET sealed=1 WHERE oid=? AND sealed=0 AND bytes=?').run(oid, header.bytes).changes === 1, 'tree seal CAS lost'); }, signal);
   }
-  private walkBatch(): string | null {
+  private walkBatch(signal?: AbortSignal): string | null {
     return this.tx(m => {
       const cp = parseCheckpoint(m.checkpoint, this.scope); if (cp.phase === 'complete') return null;
       const lo = cp.next, hash = createHash('sha256'); let actions = 0, rows = 0, bytes = 0, needOid: string | null = null;
@@ -412,7 +417,7 @@ export class StructuralShadow {
         this.db.prepare('UPDATE shadow_meta SET checkpoint=?,waves=?,chain=? WHERE id=1').run(next, addCounter(m.waves), chain);
       }
       return needOid;
-    });
+    }, signal);
   }
   /** One bounded row wave and, if needed, a streamed metadata object with
    * bounded writes. Scheduler explicitly requests further steps; no row cap. */
@@ -422,13 +427,19 @@ export class StructuralShadow {
       signal?.throwIfAborted();
       if (!this.commitVerified) {
         await verifyStructuralCommit(reader, this.scope.revision, this.scope.tree, this.scope.tree.length as 40 | 64, () => { this.check(); }, signal);
+        signal?.throwIfAborted();
         this.tx(m => { if (parseCheckpoint(m.checkpoint, this.scope).phase === 'need-commit')
-          this.db.prepare('UPDATE shadow_meta SET checkpoint=? WHERE id=1').run(checkpointText(initial(this.scope.tree))); });
-        this.commitVerified = true; return this.progress();
+          this.db.prepare('UPDATE shadow_meta SET checkpoint=? WHERE id=1').run(checkpointText(initial(this.scope.tree))); }, signal);
+        this.commitVerified = true;
+        const p = this.progress(); signal?.throwIfAborted(); return p;
       }
-      if (this.check().seal !== null && this.sealedVersion !== undefined) { this.checkSealed(); return this.progress(); }
-      const needed = this.walkBatch(); if (needed !== null) await this.stageTree(reader, needed, signal);
-      const p = this.progress();
+      const state = this.check(); signal?.throwIfAborted();
+      if (state.seal !== null && this.sealedVersion !== undefined) {
+        this.checkSealed(); const p = this.progress(); signal?.throwIfAborted(); return p;
+      }
+      const needed = this.walkBatch(signal); if (needed !== null) await this.stageTree(reader, needed, signal);
+      signal?.throwIfAborted();
+      const p = this.progress(); signal?.throwIfAborted();
       if (p.phase === 'complete') {
         // Complete immutable-candidate verification AND seal use the same locked
         // snapshot. This is a private staging DB, not a production Store lock.
@@ -440,10 +451,10 @@ export class StructuralShadow {
           requireStructural(m.seal === null || m.seal === receipt, 'final candidate receipt changed');
           this.db.prepare('UPDATE shadow_meta SET seal=? WHERE id=1').run(receipt);
           return dataVersion(this.db);
-        });
+        }, signal);
         this.bindSealed(version);
       }
-      return this.progress();
+      const result = this.progress(); signal?.throwIfAborted(); return result;
     } finally { this.busy = false; }
   }
   private bindSealed(version: number): void {
