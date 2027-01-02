@@ -327,3 +327,41 @@ test('peer mutation inside last post-read authority callback is rejected before 
     await finish(s,r.read);armed=true;throws(()=>s.receipt(),/physical generation changed/);equal(calls,3);
   }finally{peer.close();s.close();}
 });
+
+
+for (const kind of ['commit','tree'] as const) test('abort after complete '+kind+' read cannot advance its checkpoint or seal', async t=>{
+  const x=mixed(40),scope=scopeFor(x.root,x.revision),dir=directory(t),controller=new AbortController();
+  let terminal=false,queued=false,sealedAbort:AbortController|undefined;
+  const s=StructuralShadow.create({directory:dir,scope,attempt:'one',currentAuthority:()=>{
+    // The transport terminal has returned; abort after the final synchronous
+    // authority check but before the outer await can write the checkpoint/seal.
+    if(terminal&&!queued){queued=true;queueMicrotask(()=>controller.abort(new Error('post-terminal boundary abort')));}
+    if(sealedAbort){const abort=sealedAbort;sealedAbort=undefined;abort.abort(new Error('sealed progress cancelled'));}
+    return true;
+  }});
+  const raw=reader(x.f);
+  const guarded:StructuralMetadataReader={
+    header:(request,signal)=>raw.read.header(request,signal),
+    async body(h,signal){
+      const inner=await raw.read.body(h,signal);
+      return {...inner,async finish(){const result=await inner.finish();if(h.type===kind)terminal=true;return result;}};
+    },
+  };
+  const peer=new DatabaseSync(join(dir,'structural-shadow.sqlite'),{readOnly:true});
+  try{
+    if(kind==='tree')await s.step(guarded,controller.signal);
+    const previous=s.progress();
+    await rejects(s.step(guarded,controller.signal),/post-terminal boundary abort/);
+    ok(controller.signal.aborted);ok(queued);equal(raw.counts().finished,kind==='tree'?2:1);equal(raw.counts().drained,0);
+    const after=s.progress();equal(after.phase,previous.phase);equal(after.checkpointSHA256,previous.checkpointSHA256);
+    if(kind==='tree')equal(peer.prepare('SELECT sealed FROM metadata_objects WHERE oid=?').get(x.root)?.sealed,0);
+    else equal(after.phase,'need-commit');
+    throws(()=>s.receipt());terminal=false;
+    const clean=reader(x.f);await finish(s,clean.read);
+    const sealed=s.receipt(),requests=clean.headers.length;equal(sealed.rows,14);
+    // An authority callback may cancel even an already-sealed read-only step.
+    const abort=new AbortController();sealedAbort=abort;
+    await rejects(s.step(clean.read,abort.signal),/sealed progress cancelled/);
+    equal(clean.headers.length,requests);deepEqual(s.receipt(),sealed);
+  }finally{peer.close();s.close();}
+});
